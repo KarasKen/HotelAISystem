@@ -1,0 +1,73 @@
+import { z } from "zod";
+import { idSchema } from "./common.js";
+import { accountRoleSchema } from "./enums.js";
+
+export const AuthPurpose = {
+  OPS: "ops",
+  HOTEL_OWNER: "hotel_owner",
+  BRANCH_ADMIN: "branch_admin",
+  STAFF: "staff",
+  AI: "ai",
+  GUEST: "guest",
+} as const;
+
+export const authPurposeSchema = z.enum([
+  AuthPurpose.OPS,
+  AuthPurpose.HOTEL_OWNER,
+  AuthPurpose.BRANCH_ADMIN,
+  AuthPurpose.STAFF,
+  AuthPurpose.AI,
+  AuthPurpose.GUEST,
+]);
+
+export const loginRequestSchema = z.object({
+  purpose: authPurposeSchema,
+  login_name: z.string().min(1),
+  password: z.string().min(1),
+  hotel_id: idSchema.optional(),
+});
+
+export const refreshRequestSchema = z.object({
+  refresh_token: z.string().min(1),
+});
+
+export const logoutRequestSchema = z.object({
+  refresh_token: z.string().min(1).optional(),
+});
+
+export const tokenPairSchema = z.object({
+  access_token: z.string().min(1),
+  refresh_token: z.string().min(1),
+  token_type: z.literal("Bearer"),
+  expires_in: z.number().int().positive(),
+});
+
+export const authPrincipalSchema = z.object({
+  account_id: idSchema,
+  hotel_owner_id: idSchema.nullable(),
+  hotel_id: idSchema.nullable(),
+  branch_id: idSchema.nullable(),
+  role: accountRoleSchema,
+  purpose: authPurposeSchema,
+  session_version: z.number().int().nonnegative(),
+  capabilities: z.array(z.string()),
+});
+
+export const loginResponseSchema = z.object({
+  tokens: tokenPairSchema,
+  principal: authPrincipalSchema,
+  account: z.object({
+    id: idSchema,
+    display_name: z.string(),
+    role: accountRoleSchema,
+    status: z.string(),
+  }),
+});
+
+export type LoginRequest = z.infer<typeof loginRequestSchema>;
+export type RefreshRequest = z.infer<typeof refreshRequestSchema>;
+export type LogoutRequest = z.infer<typeof logoutRequestSchema>;
+export type TokenPair = z.infer<typeof tokenPairSchema>;
+export type AuthPrincipal = z.infer<typeof authPrincipalSchema>;
+export type LoginResponse = z.infer<typeof loginResponseSchema>;
+export type AuthPurpose = z.infer<typeof authPurposeSchema>;
