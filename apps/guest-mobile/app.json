@@ -1,0 +1,17 @@
+{
+  "expo": {
+    "name": "旅客 App",
+    "slug": "hotel-guest",
+    "version": "0.0.1",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E8EEF5"
+      }
+    }
+  }
+}

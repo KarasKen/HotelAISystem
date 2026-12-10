@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+dist
+build
+coverage
+.expo
+node_modules
+*.min.js
