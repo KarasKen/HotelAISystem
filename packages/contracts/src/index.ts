@@ -5,3 +5,5 @@ export * from "./dto.js";
 export * from "./parse.js";
 export * from "./health.js";
 export * from "./auth.js";
+export * from "./intent.js";
+
