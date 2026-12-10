@@ -4,6 +4,7 @@ import { HealthController } from "./health.controller";
 import { AccessControlModule } from "./modules/access-control";
 import { AuditModule } from "./modules/audit/audit.module";
 import { AuthModule } from "./modules/auth/auth.module";
+import { ConfigurationModule } from "./modules/configuration/configuration.module";
 import { PrismaModule } from "./prisma/prisma.module";
 
 @Module({
@@ -13,6 +14,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     AuthModule,
     AccessControlModule,
     AuditModule,
+    ConfigurationModule,
   ],
   controllers: [HealthController],
 })
