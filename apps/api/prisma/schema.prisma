@@ -169,6 +169,7 @@ model Account {
   taskEvents         TaskEvent[]
   notifications      Notification[]
   auditLogs          AuditLog[] @relation("AuditActor")
+  authSessions       AuthSession[]
 
   @@unique([hotelId, loginName])
   @@index([hotelOwnerId, hotelId, branchId])
@@ -588,4 +589,22 @@ model IdempotencyKey {
 
   @@unique([hotelId, operation, key])
   @@map("idempotency_keys")
+}
+
+/// Refresh-token sessions. Access tokens carry session_version; revoke by bumping account.sessionVersion or revoking this row.
+model AuthSession {
+  id                String    @id @default(cuid())
+  accountId         String    @map("account_id")
+  purpose           String
+  refreshTokenHash  String    @map("refresh_token_hash")
+  sessionVersion    Int       @map("session_version")
+  expiresAt         DateTime  @map("expires_at")
+  revokedAt         DateTime? @map("revoked_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([accountId, revokedAt])
+  @@unique([refreshTokenHash])
+  @@map("auth_sessions")
 }

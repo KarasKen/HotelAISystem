@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { NestFactory } from "@nestjs/core";
 import { loadApiEnv } from "@hotel/config";
 import { AppModule } from "./app.module";
+import { ApiExceptionFilter } from "./common/http/api-exception.filter";
 
 // Load repo-root .env for local development; production injects real env vars.
 loadDotenv({ path: resolve(__dirname, "../../../.env") });
@@ -14,6 +15,7 @@ async function bootstrap() {
     logger: ["error", "warn", "log"],
   });
 
+  app.useGlobalFilters(new ApiExceptionFilter());
   app.enableCors({
     origin: env.CORS_ORIGINS,
     credentials: true,
