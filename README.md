@@ -40,3 +40,15 @@ pnpm dev
 ```
 
 密钥只通过环境变量读取，勿把真实 `.env` 提交进仓库。
+
+## 大模型（火山 / DeepSeek）
+
+系统默认使用本地 Mock。系统管理员（`system_admin` / `ops_admin`）可在管理后台「llm」页或 API 配置：
+
+- `GET/PUT /v1/system/llm-providers`
+- `PUT /v1/system/llm-providers/volcano` — `api_key`、`model`（方舟接入点 `ep-...`）、`base_url`
+- `PUT /v1/system/llm-providers/deepseek` — `api_key`、`model`（如 `deepseek-chat`）
+- `POST /v1/system/llm-providers/:provider/default` — 设为默认
+- `POST /v1/system/llm-providers/:provider/test` — 探测调用
+
+也可在 `.env` 用 `VOLCANO_*` / `DEEPSEEK_*` 做引导（见 `.env.example`）；API 配置优先写入数据库（密钥加密存储，响应只回掩码）。

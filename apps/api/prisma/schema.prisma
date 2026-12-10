@@ -713,3 +713,26 @@ model AuthSession {
   @@unique([refreshTokenHash])
   @@map("auth_sessions")
 }
+
+/// Platform LLM provider settings — system admin configures keys; plaintext never returned by API.
+model LlmProviderSetting {
+  id                 String   @id @default(cuid())
+  /// volcano | deepseek | mock
+  provider           String   @unique
+  displayName        String   @map("display_name")
+  baseUrl            String   @map("base_url")
+  model              String
+  /// AES-GCM ciphertext (base64). Empty means not configured yet.
+  apiKeyCiphertext   String?  @map("api_key_ciphertext")
+  apiKeyLast4        String?  @map("api_key_last4")
+  enabled            Boolean  @default(false)
+  isDefault          Boolean  @default(false) @map("is_default")
+  /// Provider-specific extras (e.g. volcano endpoint / region).
+  extra              Json?
+  updatedByAccountId String?  @map("updated_by_account_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@index([isDefault, enabled])
+  @@map("llm_provider_settings")
+}
