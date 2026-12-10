@@ -1,14 +1,6 @@
-/**
- * Shared API contracts scaffold.
- * Domain DTOs and runtime schemas land in C002+.
- */
-
-export const CONTRACTS_PACKAGE = "@hotel/contracts" as const;
-
-export type HealthStatus = "ok" | "degraded" | "down";
-
-export interface HealthResponse {
-  status: HealthStatus;
-  service: string;
-  timestamp: string;
-}
+export * from "./common.js";
+export * from "./enums.js";
+export * from "./errors.js";
+export * from "./dto.js";
+export * from "./parse.js";
+export * from "./health.js";
