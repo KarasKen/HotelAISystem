@@ -483,6 +483,8 @@ model ServiceItem {
   code             String
   departmentId     String?  @map("department_id")
   configVersionId  String?  @map("config_version_id")
+  /// Required params, options, units, confirm strategy, hours, SLA, notification template.
+  rules            Json?
   status           String   @default("draft")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
