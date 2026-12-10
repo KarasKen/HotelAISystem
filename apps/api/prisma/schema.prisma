@@ -201,6 +201,7 @@ model AIInstance {
 
   contacts Contact[]
   tasks    Task[] @relation("TaskSourceAI")
+  bindingHistory AiBindingHistory[]
 
   @@index([hotelId, branchId])
   @@index([branchId, createdByAdminId])
@@ -254,11 +255,53 @@ model PadDevice {
   branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
   room   Room?       @relation(fields: [roomId], references: [id], onDelete: SetNull)
 
+  bindingHistory PadBindingHistory[]
+
   @@unique([hotelId, deviceCode])
   /// One active binding per device (unbound_at IS NULL enforced in app + partial index via raw SQL if needed)
   @@index([roomId, status])
   @@index([branchId])
   @@map("pad_devices")
+}
+
+/// Append-only Room↔Pad binding history (rebind keeps history).
+model PadBindingHistory {
+  id           String    @id @default(cuid())
+  hotelOwnerId String    @map("hotel_owner_id")
+  hotelId      String    @map("hotel_id")
+  branchId     String    @map("branch_id")
+  padDeviceId  String    @map("pad_device_id")
+  roomId       String?   @map("room_id")
+  action       String
+  boundAt      DateTime? @map("bound_at")
+  unboundAt    DateTime? @map("unbound_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  padDevice PadDevice @relation(fields: [padDeviceId], references: [id], onDelete: Restrict)
+
+  @@index([hotelId, roomId, createdAt])
+  @@index([padDeviceId, createdAt])
+  @@map("pad_binding_history")
+}
+
+/// Append-only Room↔AI binding history.
+model AiBindingHistory {
+  id            String    @id @default(cuid())
+  hotelOwnerId  String    @map("hotel_owner_id")
+  hotelId       String    @map("hotel_id")
+  branchId      String    @map("branch_id")
+  aiInstanceId  String    @map("ai_instance_id")
+  roomId        String?   @map("room_id")
+  action        String
+  boundAt       DateTime? @map("bound_at")
+  unboundAt     DateTime? @map("unbound_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  aiInstance AIInstance @relation(fields: [aiInstanceId], references: [id], onDelete: Restrict)
+
+  @@index([hotelId, roomId, createdAt])
+  @@index([aiInstanceId, createdAt])
+  @@map("ai_binding_history")
 }
 
 model Stay {
