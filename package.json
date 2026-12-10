@@ -21,7 +21,7 @@
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
     "infra:logs": "docker compose logs -f",
-    "prepare": "pnpm --filter @hotel/config --filter @hotel/contracts --filter @hotel/domain --filter @hotel/ui run build"
+    "prepare": "pnpm --filter @hotel/config --filter @hotel/contracts --filter @hotel/domain --filter @hotel/ui --filter @hotel/api-client --filter @hotel/realtime-client run build"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

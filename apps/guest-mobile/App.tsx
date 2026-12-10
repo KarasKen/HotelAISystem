@@ -1,45 +1,35 @@
-import { StatusBar } from "expo-status-bar";
-import { StyleSheet, Text, View } from "react-native";
-import { loadClientEnv } from "@hotel/config";
+import { useState } from "react";
+import { SafeAreaView, StatusBar } from "react-native";
+import { BindingScreen } from "./src/features/binding/BindingScreen";
+import { RemoteChatScreen } from "./src/features/chat/RemoteChatScreen";
 
-const clientEnv = loadClientEnv({
-  API_BASE_URL:
-    process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://localhost:3000",
-});
+export default function App() {
+  const [token, setToken] = useState<string | null>(null);
+  const [page, setPage] = useState<"bind" | "chat">("bind");
 
-export function App() {
   return (
-    <View style={styles.container}>
-      <Text style={styles.brand}>HotelAISystem</Text>
-      <Text style={styles.title}>旅客 App</Text>
-      <Text style={styles.sub}>骨架已就绪 · API {clientEnv.API_BASE_URL}</Text>
-      <StatusBar style="dark" />
-    </View>
+    <SafeAreaView>
+      <StatusBar />
+      {page === "bind" || !token ? (
+        <BindingScreen
+          storeToken={async (t) => setToken(t)}
+          consume={async () => ({ restricted_token: "demo" })}
+          onBound={() => setPage("chat")}
+        />
+      ) : (
+        <RemoteChatScreen
+          bindingValid={Boolean(token)}
+          onRebind={() => {
+            setToken(null);
+            setPage("bind");
+          }}
+          onUnbind={async () => {
+            setToken(null);
+            setPage("bind");
+          }}
+          onSend={() => undefined}
+        />
+      )}
+    </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#E8EEF5",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24,
-  },
-  brand: {
-    letterSpacing: 2,
-    textTransform: "uppercase",
-    opacity: 0.7,
-    marginBottom: 8,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: "600",
-    color: "#1A2330",
-    marginBottom: 8,
-  },
-  sub: {
-    color: "#3A4656",
-    textAlign: "center",
-  },
-});
