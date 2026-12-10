@@ -9,10 +9,15 @@ import { OrganizationModule } from "./modules/organization/organization.module";
 import { RoomDeviceModule } from "./modules/room-device/room-device.module";
 import { AiConfigModule } from "./modules/ai-config/ai-config.module";
 import { AiOrchestrationModule } from "./modules/ai-orchestration/ai-orchestration.module";
+import { AssignmentModule } from "./modules/assignment/assignment.module";
 import { ConversationModule } from "./modules/conversation/conversation.module";
 import { KnowledgeModule } from "./modules/knowledge/knowledge.module";
 import { LlmModule } from "./modules/llm/llm.module";
+import { NotificationModule } from "./modules/notification/notification.module";
+import { RealtimeModule } from "./modules/realtime/realtime.module";
 import { ServiceCatalogModule } from "./modules/service-catalog/service-catalog.module";
+import { SlaModule } from "./modules/sla/sla.module";
+import { TaskModule } from "./modules/task/task.module";
 import { PrismaModule } from "./prisma/prisma.module";
 
 @Module({
@@ -31,10 +36,16 @@ import { PrismaModule } from "./prisma/prisma.module";
     LlmModule,
     ConversationModule,
     AiOrchestrationModule,
+    NotificationModule,
+    TaskModule,
+    AssignmentModule,
+    SlaModule,
+    RealtimeModule,
   ],
   controllers: [HealthController],
 })
 export class AppModule {}
+
 
 
 
