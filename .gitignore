@@ -1,0 +1,40 @@
+# dependencies
+node_modules
+.pnpm-store
+
+# builds
+dist
+build
+.turbo
+.expo
+web-build
+*.tsbuildinfo
+**/*.tsbuildinfo
+
+# env / secrets — never commit real values
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# logs / caches
+*.log
+npm-debug.log*
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json
+
+# prisma
+apps/api/prisma/*.db
+apps/api/prisma/*.db-journal
+
+# mobile
+**/android/app/build
+**/ios/build
+**/ios/Pods
+
+# misc
+coverage
+tmp
+temp

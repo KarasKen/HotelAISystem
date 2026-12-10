@@ -1,0 +1,19 @@
+// Prisma schema scaffold for C001.
+// Full domain models and migrations land in C003.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Placeholder so `prisma generate` works before C003 models land.
+model SchemaBootstrap {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("_schema_bootstrap")
+}
