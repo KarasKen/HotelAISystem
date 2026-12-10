@@ -8,6 +8,7 @@ import { ConfigurationModule } from "./modules/configuration/configuration.modul
 import { OrganizationModule } from "./modules/organization/organization.module";
 import { RoomDeviceModule } from "./modules/room-device/room-device.module";
 import { AiConfigModule } from "./modules/ai-config/ai-config.module";
+import { AiOrchestrationModule } from "./modules/ai-orchestration/ai-orchestration.module";
 import { ConversationModule } from "./modules/conversation/conversation.module";
 import { KnowledgeModule } from "./modules/knowledge/knowledge.module";
 import { LlmModule } from "./modules/llm/llm.module";
@@ -29,10 +30,12 @@ import { PrismaModule } from "./prisma/prisma.module";
     AiConfigModule,
     LlmModule,
     ConversationModule,
+    AiOrchestrationModule,
   ],
   controllers: [HealthController],
 })
 export class AppModule {}
+
 
 
 
