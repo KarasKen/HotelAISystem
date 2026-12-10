@@ -15,7 +15,9 @@
     "@hotel/contracts": "workspace:*",
     "@hotel/ui": "workspace:*",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "@hotel/api-client": "workspace:*",
+    "@hotel/realtime-client": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "^19.2.2",

@@ -1,45 +1,36 @@
-import { StatusBar } from "expo-status-bar";
-import { StyleSheet, Text, View } from "react-native";
-import { loadClientEnv } from "@hotel/config";
+import { useState } from "react";
+import { SafeAreaView, StatusBar } from "react-native";
+import { RootNav, type StaffPage } from "./src/navigation/RootNav";
+import { TaskPanel } from "./src/features/tasks/TaskPanel";
+import { StaffChat } from "./src/features/chat/StaffChat";
 
-const clientEnv = loadClientEnv({
-  API_BASE_URL:
-    process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://localhost:3000",
-});
+export default function App() {
+  const [page, setPage] = useState<StaffPage>("tasks");
+  const [filter, setFilter] = useState<"pending" | "in_service" | "overtime" | "mine">("pending");
 
-export function App() {
   return (
-    <View style={styles.container}>
-      <Text style={styles.brand}>HotelAISystem</Text>
-      <Text style={styles.title}>服务员 App</Text>
-      <Text style={styles.sub}>骨架已就绪 · API {clientEnv.API_BASE_URL}</Text>
-      <StatusBar style="dark" />
-    </View>
+    <SafeAreaView>
+      <StatusBar />
+      <RootNav
+        page={page}
+        onChange={setPage}
+        tasks={
+          <TaskPanel
+            filter={filter}
+            onFilter={setFilter}
+            onAction={() => undefined}
+          />
+        }
+        chat={
+          <StaffChat
+            conversations={[
+              { id: "ai1", title: "Room AI", unread: 1, canSend: false, isAi: true },
+              { id: "s1", title: "同事", unread: 0, canSend: true, isAi: false },
+            ]}
+            onSend={async () => undefined}
+          />
+        }
+      />
+    </SafeAreaView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#E8EEF5",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24,
-  },
-  brand: {
-    letterSpacing: 2,
-    textTransform: "uppercase",
-    opacity: 0.7,
-    marginBottom: 8,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: "600",
-    color: "#1A2330",
-    marginBottom: 8,
-  },
-  sub: {
-    color: "#3A4656",
-    textAlign: "center",
-  },
-});

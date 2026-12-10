@@ -18,6 +18,13 @@ import { RealtimeModule } from "./modules/realtime/realtime.module";
 import { ServiceCatalogModule } from "./modules/service-catalog/service-catalog.module";
 import { SlaModule } from "./modules/sla/sla.module";
 import { TaskModule } from "./modules/task/task.module";
+import { StayBindingModule } from "./modules/stay-binding/stay-binding.module";
+import { GuestAccessModule } from "./modules/guest-access/guest-access.module";
+import { DeviceHealthModule } from "./modules/device-health/device-health.module";
+import { PrivacyModule } from "./modules/privacy/privacy.module";
+import { MetricsModule } from "./modules/metrics/metrics.module";
+import { ChatModule } from "./modules/chat/chat.module";
+import { HotelFinanceModule } from "./modules/hotel-finance/hotel-finance.module";
 import { PrismaModule } from "./prisma/prisma.module";
 
 @Module({
@@ -41,6 +48,13 @@ import { PrismaModule } from "./prisma/prisma.module";
     AssignmentModule,
     SlaModule,
     RealtimeModule,
+    StayBindingModule,
+    GuestAccessModule,
+    DeviceHealthModule,
+    PrivacyModule,
+    MetricsModule,
+    ChatModule,
+    HotelFinanceModule,
   ],
   controllers: [HealthController],
 })

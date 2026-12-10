@@ -249,6 +249,11 @@ model PadDevice {
   status       String   @default("active")
   boundAt      DateTime? @map("bound_at")
   unboundAt    DateTime? @map("unbound_at")
+  /// Independent device credential (hashed). Heartbeat cannot change room binding.
+  credentialHash String?  @map("credential_hash")
+  appVersion     String?  @map("app_version")
+  onlineStatus   String   @default("unknown") @map("online_status")
+  lastHeartbeatAt DateTime? @map("last_heartbeat_at")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
@@ -262,6 +267,7 @@ model PadDevice {
   /// One active binding per device (unbound_at IS NULL enforced in app + partial index via raw SQL if needed)
   @@index([roomId, status])
   @@index([branchId])
+  @@index([onlineStatus, lastHeartbeatAt])
   @@map("pad_devices")
 }
 
@@ -322,12 +328,34 @@ model Stay {
   room   Room        @relation(fields: [roomId], references: [id], onDelete: Restrict)
 
   guestBindings GuestBinding[]
+  bindingCodes  StayBindingCode[]
   conversations Conversation[]
   tasks         Task[]
 
   @@index([hotelId, branchId, status])
   @@index([roomId, status])
   @@map("stays")
+}
+
+/// One-time remote binding code: hotel+room+stay scoped, short-lived, single consume.
+model StayBindingCode {
+  id           String    @id @default(cuid())
+  hotelOwnerId String    @map("hotel_owner_id")
+  hotelId      String    @map("hotel_id")
+  branchId     String    @map("branch_id")
+  stayId       String    @map("stay_id")
+  roomId       String    @map("room_id")
+  codeHash     String    @map("code_hash")
+  expiresAt    DateTime  @map("expires_at")
+  consumedAt   DateTime? @map("consumed_at")
+  revokedAt    DateTime? @map("revoked_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  stay Stay @relation(fields: [stayId], references: [id], onDelete: Restrict)
+
+  @@index([stayId, consumedAt])
+  @@index([hotelId, expiresAt])
+  @@map("stay_binding_codes")
 }
 
 model GuestBinding {
@@ -338,8 +366,15 @@ model GuestBinding {
   stayId          String    @map("stay_id")
   guestAccountId  String    @map("guest_account_id")
   roomId          String    @map("room_id")
+  /// Minimal guest label only — never full PII dump.
+  guestLabel      String?   @map("guest_label")
+  /// Restricted access token hash (plaintext never stored).
+  tokenHash       String    @map("token_hash")
+  status          String    @default("active")
+  writeEnabled    Boolean   @default(true) @map("write_enabled")
   boundAt         DateTime  @map("bound_at")
   unboundAt       DateTime? @map("unbound_at")
+  revokeReason    String?   @map("revoke_reason")
   createdAt       DateTime  @default(now()) @map("created_at")
 
   hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
@@ -348,9 +383,11 @@ model GuestBinding {
   guest  Account     @relation(fields: [guestAccountId], references: [id], onDelete: Restrict)
   room   Room        @relation(fields: [roomId], references: [id], onDelete: Restrict)
 
+  @@unique([tokenHash])
   @@index([stayId])
   @@index([guestAccountId, unboundAt])
   @@index([branchId])
+  @@index([status, unboundAt])
   @@map("guest_bindings")
 }
 

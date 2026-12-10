@@ -41,12 +41,18 @@ importers:
 
   apps/admin-web:
     dependencies:
+      '@hotel/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@hotel/config':
         specifier: workspace:*
         version: link:../../packages/config
       '@hotel/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@hotel/realtime-client':
+        specifier: workspace:*
+        version: link:../../packages/realtime-client
       '@hotel/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -169,12 +175,18 @@ importers:
 
   apps/frontdesk-web:
     dependencies:
+      '@hotel/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@hotel/config':
         specifier: workspace:*
         version: link:../../packages/config
       '@hotel/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@hotel/realtime-client':
+        specifier: workspace:*
+        version: link:../../packages/realtime-client
       '@hotel/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -203,12 +215,18 @@ importers:
 
   apps/guest-mobile:
     dependencies:
+      '@hotel/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@hotel/config':
         specifier: workspace:*
         version: link:../../packages/config
       '@hotel/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@hotel/realtime-client':
+        specifier: workspace:*
+        version: link:../../packages/realtime-client
       expo:
         specifier: ~54.0.20
         version: 54.0.38(@babel/core@7.29.17)(react-native@0.81.5(@babel/core@7.29.17)(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)(typescript@5.9.3)
@@ -231,12 +249,18 @@ importers:
 
   apps/pad-web:
     dependencies:
+      '@hotel/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@hotel/config':
         specifier: workspace:*
         version: link:../../packages/config
       '@hotel/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@hotel/realtime-client':
+        specifier: workspace:*
+        version: link:../../packages/realtime-client
       '@hotel/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -265,12 +289,18 @@ importers:
 
   apps/staff-mobile:
     dependencies:
+      '@hotel/api-client':
+        specifier: workspace:*
+        version: link:../../packages/api-client
       '@hotel/config':
         specifier: workspace:*
         version: link:../../packages/config
       '@hotel/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@hotel/realtime-client':
+        specifier: workspace:*
+        version: link:../../packages/realtime-client
       expo:
         specifier: ~54.0.20
         version: 54.0.38(@babel/core@7.29.17)(react-native@0.81.5(@babel/core@7.29.17)(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)(typescript@5.9.3)
@@ -287,6 +317,22 @@ importers:
       '@types/react':
         specifier: ~19.1.10
         version: 19.1.17
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/api-client:
+    dependencies:
+      '@hotel/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+    devDependencies:
+      tsup:
+        specifier: ^8.5.0
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.34)(typescript@5.9.3)(yaml@2.9.1)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -321,6 +367,22 @@ importers:
         version: 5.9.3
 
   packages/domain:
+    devDependencies:
+      tsup:
+        specifier: ^8.5.0
+        version: 8.5.1(jiti@2.7.0)(postcss@8.5.34)(typescript@5.9.3)(yaml@2.9.1)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/realtime-client:
+    dependencies:
+      '@hotel/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      socket.io-client:
+        specifier: ^4.8.4
+        version: 4.8.4
     devDependencies:
       tsup:
         specifier: ^8.5.0
@@ -2862,6 +2924,9 @@ packages:
     resolution: {integrity: sha512-mIteYONiEfc4xWf2F1WXovh1c8npzS00vNeiUPdwFF+QlVJni+gNvpQltLMQhob8rew/bWWc/bGTuUr0EUGt0w==}
     engines: {node: '>= 0.8'}
 
+  engine.io-client@6.6.8:
+    resolution: {integrity: sha512-DPN6+2uNi3A2cbSR3gqJepLVOnSQmbaJT4USgU+TgGPczEqLQT0i6t05jHrf4TT6rcxABrGp/1As0FyqwIZlGg==}
+
   engine.io-parser@5.2.3:
     resolution: {integrity: sha512-HqD3yTBfnBxIrbnM1DoD6Pcq8NECnh8d4As1Qgh0z5Gg3jRRIqijury0CL3ghu/edArpUYiYqQiDUQBIs4np3Q==}
     engines: {node: '>=10.0.0'}
@@ -4576,6 +4641,10 @@ packages:
   socket.io-adapter@2.5.9:
     resolution: {integrity: sha512-SEuWaysGaqPiGApa6nvwVI5u/7k0U6em6XF4A4RbR8GY1kZUbNDAzw6v9HK/cZ0UQFcdayjLjBYxKjaB1/yPQw==}
 
+  socket.io-client@4.8.4:
+    resolution: {integrity: sha512-7wjKAvVXYOJsbmUgkWbnhPD4bFpkqrUR0++XOjpGFmqDqsqV1CI93VTraeExLxpjxEqrWgFoSRZu1ihjLWfkAA==}
+    engines: {node: '>=10.0.0'}
+
   socket.io-parser@4.2.7:
     resolution: {integrity: sha512-IH/iSeO9T6gz1KkFleGDWkG9N3dl4jXVYUtMhIqH10Md0ttMer8nUNWiP1DKuNrybD2xBrixLJdCC9J6ECoYkg==}
     engines: {node: '>=10.0.0'}
@@ -5102,6 +5171,18 @@ packages:
       utf-8-validate:
         optional: true
 
+  ws@8.21.3:
+    resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   ws@8.23.2:
     resolution: {integrity: sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g==}
     engines: {node: '>=10.0.0'}
@@ -5129,6 +5210,10 @@ packages:
   xmlbuilder@15.1.1:
     resolution: {integrity: sha512-yMqGBqtXyeN1e3TGYvgNgDVZ3j84W4cwkOXQswghol6APgZWaff9lnbvN7MHYJOiXsvGPXtjTYJEiC9J2wv9Eg==}
     engines: {node: '>=8.0'}
+
+  xmlhttprequest-ssl@2.1.2:
+    resolution: {integrity: sha512-TEU+nJVUUnA4CYJFLvK5X9AOeH4KvDvhIfm0vV1GaQRtchnG0hgK5p8hw/xjv8cunWYCsiPCSDzObPyhEwq3KQ==}
+    engines: {node: '>=0.4.0'}
 
   y18n@5.0.8:
     resolution: {integrity: sha512-0pfFzegeDWJHJIAmTLRP2DwHjdF5s7jo9tuztdQxAhINCdvS+3nGINqPd00AphqJR/0LhANUS6/+7SCb98YOfA==}
@@ -7993,6 +8078,18 @@ snapshots:
 
   encodeurl@2.0.3: {}
 
+  engine.io-client@6.6.8:
+    dependencies:
+      '@socket.io/component-emitter': 3.1.2
+      debug: 4.4.3
+      engine.io-parser: 5.2.3
+      ws: 8.21.3
+      xmlhttprequest-ssl: 2.1.2
+    transitivePeerDependencies:
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+
   engine.io-parser@5.2.3: {}
 
   engine.io@6.6.13:
@@ -10087,6 +10184,17 @@ snapshots:
       - supports-color
       - utf-8-validate
 
+  socket.io-client@4.8.4:
+    dependencies:
+      '@socket.io/component-emitter': 3.1.2
+      debug: 4.4.3
+      engine.io-client: 6.6.8
+      socket.io-parser: 4.2.7
+    transitivePeerDependencies:
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+
   socket.io-parser@4.2.7:
     dependencies:
       '@socket.io/component-emitter': 3.1.2
@@ -10554,6 +10662,8 @@ snapshots:
 
   ws@7.5.15: {}
 
+  ws@8.21.3: {}
+
   ws@8.23.2: {}
 
   xcode@4.0.0:
@@ -10568,6 +10678,8 @@ snapshots:
   xmlbuilder@11.0.1: {}
 
   xmlbuilder@15.1.1: {}
+
+  xmlhttprequest-ssl@2.1.2: {}
 
   y18n@5.0.8: {}
 

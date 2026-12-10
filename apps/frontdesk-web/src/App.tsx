@@ -1,5 +1,6 @@
 import { loadClientEnv } from "@hotel/config";
 import { AppShell } from "@hotel/ui";
+import { AlertPanel } from "./features/alerts/AlertPanel";
 
 const clientEnv = loadClientEnv({
   API_BASE_URL: import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000",
@@ -7,11 +8,20 @@ const clientEnv = loadClientEnv({
 
 export function App() {
   return (
-    <AppShell
-      title="前台工作台"
-      subtitle={`骨架已就绪 · API ${clientEnv.API_BASE_URL}`}
-    >
-      <p>工程初始化（C001）。业务页面由后续任务接入。</p>
+    <AppShell title="前台屏" subtitle={`API ${clientEnv.API_BASE_URL}`}>
+      <AlertPanel
+        alerts={[
+          {
+            event_id: "n1",
+            task_id: "t1",
+            title: "新任务",
+            priority: "normal",
+            sanitized_body: "房间 A101 · 送物（已脱敏）",
+          },
+        ]}
+        onAck={() => undefined}
+        onOpenWorkbench={() => undefined}
+      />
     </AppShell>
   );
 }

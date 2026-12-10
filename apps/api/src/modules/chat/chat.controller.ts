@@ -1,0 +1,85 @@
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
+import type { AuthPrincipal } from "@hotel/contracts";
+import { AuthGuard } from "../auth/auth.guard";
+import { CurrentPrincipal } from "../auth/current-principal.decorator";
+import { ChatDirectoryService } from "./directory/chat-directory.service";
+import { ChatConversationsService } from "./conversations/chat-conversations.service";
+import { ChatMessagesService } from "./messages/chat-messages.service";
+import { ChatUnreadService } from "./unread/chat-unread.service";
+
+@Controller("v1/chat")
+@UseGuards(AuthGuard)
+export class ChatController {
+  constructor(
+    private readonly directory: ChatDirectoryService,
+    private readonly conversations: ChatConversationsService,
+    private readonly messages: ChatMessagesService,
+    private readonly unread: ChatUnreadService,
+  ) {}
+
+  @Get("contacts")
+  contacts(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Query() query: { hotel_id?: string; branch_id?: string },
+  ) {
+    return this.directory.listContacts(principal, query);
+  }
+
+  @Get("conversations")
+  listConversations(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Query() query: { hotel_id?: string; branch_id?: string },
+  ) {
+    return this.conversations.list(principal, query);
+  }
+
+  @Post("conversations")
+  createConversation(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Body()
+    body: {
+      hotel_id: string;
+      branch_id: string;
+      type: string;
+      peer_account_id?: string;
+      peer_ai_instance_id?: string;
+      contact_id?: string;
+    },
+  ) {
+    return this.conversations.createOrReuse(principal, body);
+  }
+
+  @Get("conversations/:id/messages")
+  listMessages(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Query("cursor") cursor?: string,
+    @Query("limit") limit?: string,
+  ) {
+    return this.conversations.listMessages(principal, id, cursor, limit ? Number(limit) : 50);
+  }
+
+  @Post("messages")
+  send(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Body()
+    body: {
+      conversation_id: string;
+      client_message_id: string;
+      body: string;
+      action?: string;
+      receiver_account_id?: string;
+    },
+  ) {
+    return this.messages.send(principal, body);
+  }
+
+  @Post("conversations/:id/read")
+  markRead(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { last_read_message_id: string },
+  ) {
+    return this.unread.markRead(principal, id, body);
+  }
+}
