@@ -52,8 +52,9 @@ model Hotel {
   tasks          Task[]
   taskEvents     TaskEvent[]
   notifications  Notification[]
-  auditLogs      AuditLog[]
-  finance        HotelFinance?
+  auditLogs         AuditLog[]
+  finance           HotelFinance?
+  knowledgeEntries  KnowledgeEntry[]
 
   @@index([hotelOwnerId])
   @@map("hotels")
@@ -620,6 +621,28 @@ model AuditLog {
   @@index([actorAccountId, createdAt])
   @@index([targetType, targetId])
   @@map("audit_logs")
+}
+
+model KnowledgeEntry {
+  id           String    @id @default(cuid())
+  hotelOwnerId String    @map("hotel_owner_id")
+  hotelId      String    @map("hotel_id")
+  branchId     String?   @map("branch_id")
+  topic        String
+  body         String
+  source       String?
+  status       String    @default("draft")
+  validFrom    DateTime? @map("valid_from")
+  validTo      DateTime? @map("valid_to")
+  publishedAt  DateTime? @map("published_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+
+  @@index([hotelId, status, topic])
+  @@index([hotelId, validTo])
+  @@map("knowledge_entries")
 }
 
 /// Idempotency records for business writes (C004 will use this).

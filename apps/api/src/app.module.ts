@@ -7,6 +7,7 @@ import { AuthModule } from "./modules/auth/auth.module";
 import { ConfigurationModule } from "./modules/configuration/configuration.module";
 import { OrganizationModule } from "./modules/organization/organization.module";
 import { RoomDeviceModule } from "./modules/room-device/room-device.module";
+import { KnowledgeModule } from "./modules/knowledge/knowledge.module";
 import { ServiceCatalogModule } from "./modules/service-catalog/service-catalog.module";
 import { PrismaModule } from "./prisma/prisma.module";
 
@@ -21,6 +22,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     OrganizationModule,
     RoomDeviceModule,
     ServiceCatalogModule,
+    KnowledgeModule,
   ],
   controllers: [HealthController],
 })
