@@ -1,5 +1,5 @@
-// Prisma schema scaffold for C001.
-// Full domain models and migrations land in C003.
+// Core schema for HotelAISystem (C003).
+// Historical task / message / audit / task_event rows must NOT cascade-delete.
 
 generator client {
   provider = "prisma-client-js"
@@ -10,10 +10,582 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// Placeholder so `prisma generate` works before C003 models land.
-model SchemaBootstrap {
-  id        String   @id @default(cuid())
-  createdAt DateTime @default(now()) @map("created_at")
+// ─── Organization ───────────────────────────────────────────────────────────
 
-  @@map("_schema_bootstrap")
+model HotelOwner {
+  id          String   @id @default(cuid())
+  displayName String   @map("display_name")
+  status      String   @default("active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  hotels   Hotel[]
+  accounts Account[]
+  finance  HotelFinance?
+
+  @@map("hotel_owners")
+}
+
+model Hotel {
+  id           String   @id @default(cuid())
+  hotelOwnerId String   @map("hotel_owner_id")
+  displayName  String   @map("display_name")
+  status       String   @default("active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  hotelOwner HotelOwner @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
+
+  branches       HotelBranch[]
+  accounts       Account[]
+  departments    Department[]
+  rooms          Room[]
+  padDevices     PadDevice[]
+  aiInstances    AIInstance[]
+  stays          Stay[]
+  guestBindings  GuestBinding[]
+  contacts       Contact[]
+  conversations  Conversation[]
+  messages       Message[]
+  serviceItems   ServiceItem[]
+  configVersions ConfigVersion[]
+  tasks          Task[]
+  taskEvents     TaskEvent[]
+  notifications  Notification[]
+  auditLogs      AuditLog[]
+  finance        HotelFinance?
+
+  @@index([hotelOwnerId])
+  @@map("hotels")
+}
+
+model HotelBranch {
+  id           String   @id @default(cuid())
+  hotelOwnerId String   @map("hotel_owner_id")
+  hotelId      String   @map("hotel_id")
+  displayName  String   @map("display_name")
+  status       String   @default("active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+
+  accounts      Account[]
+  departments   Department[]
+  rooms         Room[]
+  padDevices    PadDevice[]
+  aiInstances   AIInstance[]
+  stays         Stay[]
+  guestBindings GuestBinding[]
+  contacts      Contact[]
+  conversations Conversation[]
+  messages      Message[]
+  serviceItems  ServiceItem[]
+  tasks         Task[]
+  taskEvents    TaskEvent[]
+  notifications Notification[]
+  auditLogs     AuditLog[]
+
+  @@index([hotelOwnerId, hotelId])
+  @@index([hotelId])
+  @@map("hotel_branches")
+}
+
+model Department {
+  id           String   @id @default(cuid())
+  hotelOwnerId String   @map("hotel_owner_id")
+  hotelId      String   @map("hotel_id")
+  branchId     String   @map("branch_id")
+  displayName  String   @map("display_name")
+  code         String?
+  status       String   @default("active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  accounts     Account[]
+  serviceItems ServiceItem[]
+  tasks        Task[]
+
+  @@index([branchId])
+  @@index([hotelId, branchId])
+  @@map("departments")
+}
+
+/// Sensitive commercial balances — isolated from general API projections.
+model HotelFinance {
+  id             String   @id @default(cuid())
+  hotelOwnerId   String   @unique @map("hotel_owner_id")
+  hotelId        String   @unique @map("hotel_id")
+  pointsBalance  Int      @default(0) @map("points_balance")
+  moneyBalanceCents BigInt @default(0) @map("money_balance_cents")
+  version        Int      @default(1)
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  hotelOwner HotelOwner @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
+  hotel      Hotel      @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+
+  @@map("hotel_finances")
+}
+
+// ─── Accounts & AI ──────────────────────────────────────────────────────────
+
+model Account {
+  id               String   @id @default(cuid())
+  hotelOwnerId     String   @map("hotel_owner_id")
+  hotelId          String?  @map("hotel_id")
+  branchId         String?  @map("branch_id")
+  role             String
+  displayName      String   @map("display_name")
+  loginName        String?  @map("login_name")
+  passwordHash     String?  @map("password_hash")
+  createdByAdminId String?  @map("created_by_admin_id")
+  departmentId     String?  @map("department_id")
+  status           String   @default("active")
+  sessionVersion   Int      @default(0) @map("session_version")
+  capabilities     String[] @default([])
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  hotelOwner HotelOwner  @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
+  hotel      Hotel?      @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch     HotelBranch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  createdByAdmin Account? @relation("AccountCreatedBy", fields: [createdByAdminId], references: [id], onDelete: Restrict)
+  createdAccounts Account[] @relation("AccountCreatedBy")
+
+  aiInstancesCreated AIInstance[] @relation("AICreatedByAdmin")
+  contactsAsAccount  Contact[]    @relation("ContactAccount")
+  contactsCreated    Contact[]    @relation("ContactCreatedByAdmin")
+  conversationMembers ConversationMember[]
+  conversationsCreated Conversation[] @relation("ConversationCreatedByAdmin")
+  messagesSent       Message[] @relation("MessageSender")
+  messagesReceived   Message[] @relation("MessageReceiver")
+  guestBindings      GuestBinding[]
+  tasksAssigned      Task[] @relation("TaskAssignee")
+  tasksSourceAdmin   Task[] @relation("TaskSourceAdmin")
+  taskEvents         TaskEvent[]
+  notifications      Notification[]
+  auditLogs          AuditLog[] @relation("AuditActor")
+
+  @@unique([hotelId, loginName])
+  @@index([hotelOwnerId, hotelId, branchId])
+  @@index([branchId, createdByAdminId])
+  @@index([role, status])
+  @@map("accounts")
+}
+
+model AIInstance {
+  id                  String   @id @default(cuid())
+  hotelOwnerId        String   @map("hotel_owner_id")
+  hotelId             String   @map("hotel_id")
+  branchId            String   @map("branch_id")
+  displayName         String   @map("display_name")
+  role                String   @default("ai")
+  createdByAdminId    String   @map("created_by_admin_id")
+  roomId              String?  @map("room_id")
+  personaVersionId    String?  @map("persona_version_id")
+  knowledgeVersionId  String?  @map("knowledge_version_id")
+  skillVersionId      String?  @map("skill_version_id")
+  status              String   @default("active")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  createdByAdmin Account @relation("AICreatedByAdmin", fields: [createdByAdminId], references: [id], onDelete: Restrict)
+  room   Room? @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  contacts Contact[]
+  tasks    Task[] @relation("TaskSourceAI")
+
+  @@index([hotelId, branchId])
+  @@index([branchId, createdByAdminId])
+  @@index([roomId])
+  @@map("ai_instances")
+}
+
+// ─── Rooms & devices ────────────────────────────────────────────────────────
+
+model Room {
+  id           String   @id @default(cuid())
+  hotelOwnerId String   @map("hotel_owner_id")
+  hotelId      String   @map("hotel_id")
+  branchId     String   @map("branch_id")
+  displayName  String   @map("display_name")
+  roomNumber   String   @map("room_number")
+  status       String   @default("active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+
+  padDevices  PadDevice[]
+  aiInstances AIInstance[]
+  stays       Stay[]
+  guestBindings GuestBinding[]
+  tasks       Task[]
+
+  /// Room number is scoped by hotel — never a global key.
+  @@unique([hotelId, roomNumber])
+  @@index([branchId])
+  @@map("rooms")
+}
+
+model PadDevice {
+  id           String   @id @default(cuid())
+  hotelOwnerId String   @map("hotel_owner_id")
+  hotelId      String   @map("hotel_id")
+  branchId     String   @map("branch_id")
+  displayName  String   @map("display_name")
+  deviceCode   String   @map("device_code")
+  roomId       String?  @map("room_id")
+  status       String   @default("active")
+  boundAt      DateTime? @map("bound_at")
+  unboundAt    DateTime? @map("unbound_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  room   Room?       @relation(fields: [roomId], references: [id], onDelete: SetNull)
+
+  @@unique([hotelId, deviceCode])
+  /// One active binding per device (unbound_at IS NULL enforced in app + partial index via raw SQL if needed)
+  @@index([roomId, status])
+  @@index([branchId])
+  @@map("pad_devices")
+}
+
+model Stay {
+  id           String    @id @default(cuid())
+  hotelOwnerId String    @map("hotel_owner_id")
+  hotelId      String    @map("hotel_id")
+  branchId     String    @map("branch_id")
+  roomId       String    @map("room_id")
+  checkInAt    DateTime  @map("check_in_at")
+  checkOutAt   DateTime? @map("check_out_at")
+  status       String    @default("active")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  room   Room        @relation(fields: [roomId], references: [id], onDelete: Restrict)
+
+  guestBindings GuestBinding[]
+  conversations Conversation[]
+  tasks         Task[]
+
+  @@index([hotelId, branchId, status])
+  @@index([roomId, status])
+  @@map("stays")
+}
+
+model GuestBinding {
+  id              String    @id @default(cuid())
+  hotelOwnerId    String    @map("hotel_owner_id")
+  hotelId         String    @map("hotel_id")
+  branchId        String    @map("branch_id")
+  stayId          String    @map("stay_id")
+  guestAccountId  String    @map("guest_account_id")
+  roomId          String    @map("room_id")
+  boundAt         DateTime  @map("bound_at")
+  unboundAt       DateTime? @map("unbound_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  stay   Stay        @relation(fields: [stayId], references: [id], onDelete: Restrict)
+  guest  Account     @relation(fields: [guestAccountId], references: [id], onDelete: Restrict)
+  room   Room        @relation(fields: [roomId], references: [id], onDelete: Restrict)
+
+  @@index([stayId])
+  @@index([guestAccountId, unboundAt])
+  @@index([branchId])
+  @@map("guest_bindings")
+}
+
+// ─── Chat ───────────────────────────────────────────────────────────────────
+
+model Contact {
+  id               String   @id @default(cuid())
+  hotelOwnerId     String   @map("hotel_owner_id")
+  hotelId          String   @map("hotel_id")
+  branchId         String   @map("branch_id")
+  displayName      String   @map("display_name")
+  accountId        String?  @map("account_id")
+  aiInstanceId     String?  @map("ai_instance_id")
+  role             String
+  createdByAdminId String?  @map("created_by_admin_id")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  account Account?   @relation("ContactAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  aiInstance AIInstance? @relation(fields: [aiInstanceId], references: [id], onDelete: Restrict)
+  createdByAdmin Account? @relation("ContactCreatedByAdmin", fields: [createdByAdminId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, createdByAdminId])
+  @@index([hotelId, branchId, role])
+  @@map("contacts")
+}
+
+model Conversation {
+  id               String    @id @default(cuid())
+  hotelOwnerId     String    @map("hotel_owner_id")
+  hotelId          String    @map("hotel_id")
+  branchId         String    @map("branch_id")
+  type             String
+  createdByAdminId String?   @map("created_by_admin_id")
+  stayId           String?   @map("stay_id")
+  lastMessageAt    DateTime? @map("last_message_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  stay   Stay?       @relation(fields: [stayId], references: [id], onDelete: SetNull)
+  createdByAdmin Account? @relation("ConversationCreatedByAdmin", fields: [createdByAdminId], references: [id], onDelete: Restrict)
+
+  members       ConversationMember[]
+  messages      Message[]
+  notifications Notification[]
+
+  @@index([branchId, createdByAdminId])
+  @@index([branchId, lastMessageAt])
+  @@index([hotelId, type])
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id                 String    @id @default(cuid())
+  conversationId     String    @map("conversation_id")
+  accountId          String    @map("account_id")
+  unreadCount        Int       @default(0) @map("unread_count")
+  lastReadMessageId  String?   @map("last_read_message_id")
+  canSend            Boolean   @default(true) @map("can_send")
+  joinedAt           DateTime  @default(now()) @map("joined_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  account      Account      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId, accountId])
+  @@index([accountId, unreadCount])
+  @@map("conversation_members")
+}
+
+model Message {
+  id                 String   @id @default(cuid())
+  conversationId     String   @map("conversation_id")
+  hotelOwnerId       String   @map("hotel_owner_id")
+  hotelId            String   @map("hotel_id")
+  branchId           String   @map("branch_id")
+  senderType         String   @map("sender_type")
+  senderAccountId    String?  @map("sender_account_id")
+  receiverAccountId  String?  @map("receiver_account_id")
+  clientMessageId    String   @map("client_message_id")
+  action             String
+  body               String
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  hotel        Hotel        @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch       HotelBranch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sender       Account?     @relation("MessageSender", fields: [senderAccountId], references: [id], onDelete: Restrict)
+  receiver     Account?     @relation("MessageReceiver", fields: [receiverAccountId], references: [id], onDelete: Restrict)
+
+  /// Idempotency: same sender + client_message_id cannot insert twice.
+  @@unique([senderAccountId, clientMessageId])
+  @@index([conversationId, createdAt])
+  @@index([branchId, createdAt])
+  @@map("messages")
+}
+
+// ─── Config & services ──────────────────────────────────────────────────────
+
+model ConfigVersion {
+  id           String   @id @default(cuid())
+  hotelOwnerId String   @map("hotel_owner_id")
+  hotelId      String   @map("hotel_id")
+  branchId     String?  @map("branch_id")
+  kind         String
+  version      Int
+  status       String   @default("draft")
+  payload      Json
+  publishedAt  DateTime? @map("published_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+
+  serviceItems ServiceItem[]
+
+  @@unique([hotelId, kind, version])
+  @@index([hotelId, kind, status])
+  @@map("config_versions")
+}
+
+model ServiceItem {
+  id               String   @id @default(cuid())
+  hotelOwnerId     String   @map("hotel_owner_id")
+  hotelId          String   @map("hotel_id")
+  branchId         String?  @map("branch_id")
+  displayName      String   @map("display_name")
+  code             String
+  departmentId     String?  @map("department_id")
+  configVersionId  String?  @map("config_version_id")
+  status           String   @default("draft")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  hotel          Hotel          @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch         HotelBranch?   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  department     Department?    @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  configVersion  ConfigVersion? @relation(fields: [configVersionId], references: [id], onDelete: Restrict)
+
+  tasks Task[]
+
+  @@index([hotelId, code, status])
+  @@index([branchId])
+  @@map("service_items")
+}
+
+// ─── Tasks ──────────────────────────────────────────────────────────────────
+
+model Task {
+  id                        String   @id @default(cuid())
+  hotelOwnerId              String   @map("hotel_owner_id")
+  hotelId                   String   @map("hotel_id")
+  branchId                  String   @map("branch_id")
+  sourceAiCreatedByAdminId  String?  @map("source_ai_created_by_admin_id")
+  sourceAiInstanceId        String?  @map("source_ai_instance_id")
+  serviceItemId             String   @map("service_item_id")
+  serviceCode               String   @map("service_code")
+  status                    String
+  channel                   String
+  priority                  String   @default("normal")
+  roomId                    String?  @map("room_id")
+  stayId                    String?  @map("stay_id")
+  assigneeId                String?  @map("assignee_id")
+  departmentId              String?  @map("department_id")
+  configSnapshot            Json?    @map("config_snapshot")
+  version                   Int      @default(1)
+  createdAt                 DateTime @default(now()) @map("created_at")
+  updatedAt                 DateTime @updatedAt @map("updated_at")
+
+  hotel      Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch     HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  serviceItem ServiceItem @relation(fields: [serviceItemId], references: [id], onDelete: Restrict)
+  room       Room?       @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  stay       Stay?       @relation(fields: [stayId], references: [id], onDelete: SetNull)
+  assignee   Account?    @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  sourceAi   AIInstance? @relation("TaskSourceAI", fields: [sourceAiInstanceId], references: [id], onDelete: Restrict)
+  sourceAdmin Account?   @relation("TaskSourceAdmin", fields: [sourceAiCreatedByAdminId], references: [id], onDelete: Restrict)
+
+  events        TaskEvent[]
+  notifications Notification[]
+
+  /// Task queue indexes — branch + creator + status for admin dual-scope.
+  @@index([branchId, sourceAiCreatedByAdminId, status])
+  @@index([branchId, departmentId, status, priority])
+  @@index([assigneeId, status])
+  @@index([hotelId, status, createdAt])
+  @@map("tasks")
+}
+
+/// Append-only task timeline. No update/delete APIs; FK Restrict keeps history.
+model TaskEvent {
+  id              String   @id @default(cuid())
+  taskId          String   @map("task_id")
+  hotelOwnerId    String   @map("hotel_owner_id")
+  hotelId         String   @map("hotel_id")
+  branchId        String   @map("branch_id")
+  fromStatus      String?  @map("from_status")
+  toStatus        String   @map("to_status")
+  action          String
+  actorAccountId  String?  @map("actor_account_id")
+  reasonCode      String?  @map("reason_code")
+  reasonText      String?  @map("reason_text")
+  payload         Json?
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  task   Task        @relation(fields: [taskId], references: [id], onDelete: Restrict)
+  hotel  Hotel       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  actor  Account?    @relation(fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@index([taskId, createdAt])
+  @@index([branchId, createdAt])
+  @@map("task_events")
+}
+
+model Notification {
+  id                  String    @id @default(cuid())
+  hotelOwnerId        String    @map("hotel_owner_id")
+  hotelId             String    @map("hotel_id")
+  branchId            String    @map("branch_id")
+  recipientAccountId  String    @map("recipient_account_id")
+  title               String
+  body                String
+  taskId              String?   @map("task_id")
+  conversationId      String?   @map("conversation_id")
+  readAt              DateTime? @map("read_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  hotel        Hotel         @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch       HotelBranch   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  recipient    Account       @relation(fields: [recipientAccountId], references: [id], onDelete: Restrict)
+  task         Task?         @relation(fields: [taskId], references: [id], onDelete: Restrict)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+
+  @@index([recipientAccountId, readAt, createdAt])
+  @@index([branchId, createdAt])
+  @@map("notifications")
+}
+
+/// Append-only audit trail — never cascade-deleted with business entities.
+model AuditLog {
+  id             String   @id @default(cuid())
+  hotelOwnerId   String?  @map("hotel_owner_id")
+  hotelId        String?  @map("hotel_id")
+  branchId       String?  @map("branch_id")
+  actorAccountId String?  @map("actor_account_id")
+  action         String
+  targetType     String   @map("target_type")
+  targetId       String   @map("target_id")
+  beforeSummary  Json?    @map("before_summary")
+  afterSummary   Json?    @map("after_summary")
+  reason         String?
+  requestId      String?  @map("request_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  hotel  Hotel?       @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  actor  Account?     @relation("AuditActor", fields: [actorAccountId], references: [id], onDelete: Restrict)
+
+  @@index([hotelId, createdAt])
+  @@index([branchId, createdAt])
+  @@index([actorAccountId, createdAt])
+  @@index([targetType, targetId])
+  @@map("audit_logs")
+}
+
+/// Idempotency records for business writes (C004 will use this).
+model IdempotencyKey {
+  id           String   @id @default(cuid())
+  hotelId      String   @map("hotel_id")
+  operation    String
+  key          String
+  responseHash String?  @map("response_hash")
+  responseBody Json?    @map("response_body")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@unique([hotelId, operation, key])
+  @@map("idempotency_keys")
 }
