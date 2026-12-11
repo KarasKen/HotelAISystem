@@ -30,6 +30,8 @@ model Hotel {
   id           String   @id @default(cuid())
   hotelOwnerId String   @map("hotel_owner_id")
   displayName  String   @map("display_name")
+  /// System-assigned public hotel ID used by subordinate accounts at login. Immutable after assignment.
+  publicHotelId String? @unique @map("public_hotel_id")
   status       String   @default("active")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
@@ -173,6 +175,7 @@ model Account {
   authSessions       AuthSession[]
 
   @@unique([hotelId, loginName])
+  @@index([loginName])
   @@index([hotelOwnerId, hotelId, branchId])
   @@index([branchId, createdByAdminId])
   @@index([role, status])
@@ -423,6 +426,8 @@ model Conversation {
   hotelId          String    @map("hotel_id")
   branchId         String    @map("branch_id")
   type             String
+  /// Stable key for direct chats and AI threads, for example direct:a:b or ai:instance:account.
+  peerKey          String?   @map("peer_key")
   createdByAdminId String?   @map("created_by_admin_id")
   stayId           String?   @map("stay_id")
   lastMessageAt    DateTime? @map("last_message_at")
@@ -441,6 +446,7 @@ model Conversation {
   @@index([branchId, createdByAdminId])
   @@index([branchId, lastMessageAt])
   @@index([hotelId, type])
+  @@index([hotelId, peerKey])
   @@map("conversations")
 }
 

@@ -36,6 +36,9 @@ export class ChatMessagesService {
     if (!me && actor.role !== AccountRole.HOTEL_OWNER && actor.role !== AccountRole.AI) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Not a member");
     }
+    if (conv.type.startsWith("group_") && actor.role === AccountRole.AI) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "群聊只用于人员沟通");
+    }
 
     const targetIsAi =
       conv.type === ConversationType.AI_STAFF ||
@@ -89,7 +92,7 @@ export class ChatMessagesService {
             senderAccountId: actor.account_id,
             receiverAccountId: input.receiver_account_id ?? null,
             clientMessageId: input.client_message_id,
-            action: input.action ?? "chat",
+            action: input.action ?? "text",
             body: input.body.slice(0, 4000),
           },
         });

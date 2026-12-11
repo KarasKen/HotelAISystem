@@ -14,7 +14,7 @@ export const apiEnvSchema = z.object({
   API_PORT: z.coerce.number().int().positive().default(3000),
   CORS_ORIGINS: z
     .string()
-    .default("http://localhost:5173")
+    .default("http://localhost:3000,http://localhost:5173,http://localhost:5174,http://localhost:5175,http://localhost:5176,http://localhost:8081")
     .transform((value) =>
       value
         .split(",")

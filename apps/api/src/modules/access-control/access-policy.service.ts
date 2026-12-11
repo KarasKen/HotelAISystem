@@ -105,11 +105,23 @@ export class AccessPolicyService {
       return { allowed: false, reason: "owner hotel mismatch" };
     }
 
+    if (String(target.conversation_type).startsWith("group_")) {
+      if (
+        actor.role === AccountRole.BRANCH_ADMIN ||
+        actor.role === AccountRole.STAFF
+      ) {
+        return { allowed: true };
+      }
+      return { allowed: false, reason: "group chat is for personnel accounts" };
+    }
+
     if (actor.role === AccountRole.BRANCH_ADMIN) {
       if (
-        actor.branch_id === target.branch_id &&
-        (target.created_by_admin_id === null ||
-          target.created_by_admin_id === actor.account_id)
+        target.conversation_type === ConversationType.STAFF_STAFF ||
+        target.conversation_type === ConversationType.AI_STAFF ||
+        (actor.branch_id === target.branch_id &&
+          (target.created_by_admin_id === null ||
+            target.created_by_admin_id === actor.account_id))
       ) {
         return { allowed: true };
       }
@@ -120,7 +132,10 @@ export class AccessPolicyService {
     }
 
     if (actor.branch_id && actor.branch_id === target.branch_id) {
-      if (target.conversation_type === ConversationType.STAFF_STAFF) {
+      if (
+        target.conversation_type === ConversationType.STAFF_STAFF ||
+        String(target.conversation_type).startsWith("group_")
+      ) {
         return { allowed: true };
       }
       if (actor.role === AccountRole.GUEST && target.conversation_type === ConversationType.GUEST_AI) {

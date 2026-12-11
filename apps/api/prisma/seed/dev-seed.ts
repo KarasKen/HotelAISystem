@@ -1,18 +1,70 @@
 /**
  * Local development seed — fictional data only (C040).
- * Run: npx tsx prisma/seed/dev-seed.ts (requires DATABASE_URL)
+ * Run: pnpm --filter @hotel/api prisma:seed
  */
-import { PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { config as loadDotenv } from "dotenv";
+import { hash } from "bcryptjs";
+import { PrismaClient } from "@prisma/client";
+
+loadDotenv({ path: resolve(process.cwd(), "../../.env") });
+loadDotenv({ path: resolve(process.cwd(), ".env") });
 
 const prisma = new PrismaClient();
 
-function hash(pw: string) {
-  // bcrypt preferred in app; seed uses placeholder marker for docs
-  return `seed$${createHash("sha256").update(pw).digest("hex")}`;
+async function passwordHash(pw: string) {
+  return hash(pw, 12);
+}
+
+function codeHash(value: string) {
+  return createHash("sha256").update(value).digest("hex");
 }
 
 async function main() {
+  const existing = await prisma.account.findFirst({ where: { loginName: "owner.ada" } });
+  if (existing?.hotelId) {
+    await prisma.hotel.update({
+      where: { id: existing.hotelId },
+      data: { publicHotelId: "demohotel" },
+    });
+  }
+  if (existing) {
+    const demo = [
+      ["owner.ada", "demo-owner"],
+      ["admin.alice", "demo-admin"],
+      ["admin.bob", "demo-admin"],
+      ["staff.a", "demo-staff"],
+      ["staff.b", "demo-staff"],
+      ["sys.admin", "demo-sys"],
+      ["ops.admin", "demo-ops"],
+      ["ops.sub", "demo-ops"],
+      ["ai.a", "demo-ai"],
+      ["ai.b", "demo-ai"],
+    ] as const;
+    for (const [loginName, password] of demo) {
+      await prisma.account.updateMany({
+        where: { loginName },
+        data: { passwordHash: await passwordHash(password) },
+      });
+    }
+    const demoCode = await prisma.stayBindingCode.findFirst({
+      where: { codeHash: codeHash("DEMO01") },
+    });
+    if (demoCode) {
+      await prisma.stayBindingCode.update({
+        where: { id: demoCode.id },
+        data: {
+          consumedAt: null,
+          revokedAt: null,
+          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        },
+      });
+    }
+    console.log("seed accounts already exist; demo password hashes and guest code refreshed");
+    return;
+  }
+
   const owner = await prisma.hotelOwner.create({
     data: { displayName: "Demo Hotel Group", status: "active" },
   });
@@ -20,6 +72,7 @@ async function main() {
     data: {
       hotelOwnerId: owner.id,
       displayName: "Demo City Hotel",
+      publicHotelId: "demohotel",
       status: "active",
     },
   });
@@ -40,14 +93,46 @@ async function main() {
     },
   });
 
-  const ownerAccount = await prisma.account.create({
+  await prisma.account.create({
+    data: {
+      hotelOwnerId: owner.id,
+      role: "system_admin",
+      displayName: "System Admin",
+      loginName: "sys.admin",
+      passwordHash: await passwordHash("demo-sys"),
+      status: "active",
+      capabilities: ["view_audit"],
+    },
+  });
+  await prisma.account.create({
+    data: {
+      hotelOwnerId: owner.id,
+      role: "ops_admin",
+      displayName: "Ops Admin",
+      loginName: "ops.admin",
+      passwordHash: await passwordHash("demo-ops"),
+      status: "active",
+    },
+  });
+  await prisma.account.create({
+    data: {
+      hotelOwnerId: owner.id,
+      role: "sub_ops_admin",
+      displayName: "Sub Ops",
+      loginName: "ops.sub",
+      passwordHash: await passwordHash("demo-ops"),
+      status: "active",
+    },
+  });
+
+  await prisma.account.create({
     data: {
       hotelOwnerId: owner.id,
       hotelId: hotel.id,
       role: "hotel_owner",
       displayName: "Owner Ada",
       loginName: "owner.ada",
-      passwordHash: hash("demo-owner"),
+      passwordHash: await passwordHash("demo-owner"),
       status: "active",
       capabilities: ["view_points", "view_balance"],
     },
@@ -61,7 +146,7 @@ async function main() {
       role: "branch_admin",
       displayName: "Admin Alice",
       loginName: "admin.alice",
-      passwordHash: hash("demo-admin"),
+      passwordHash: await passwordHash("demo-admin"),
       status: "active",
     },
   });
@@ -73,10 +158,13 @@ async function main() {
       role: "branch_admin",
       displayName: "Admin Bob",
       loginName: "admin.bob",
-      passwordHash: hash("demo-admin"),
+      passwordHash: await passwordHash("demo-admin"),
       status: "active",
     },
   });
+
+  let demoRoomId = "";
+  let demoBranchId = branchA.id;
 
   for (const [admin, branch, suffix] of [
     [adminA, branchA, "A"],
@@ -99,9 +187,22 @@ async function main() {
         role: "staff",
         displayName: `Staff ${suffix}`,
         loginName: `staff.${suffix.toLowerCase()}`,
-        passwordHash: hash("demo-staff"),
+        passwordHash: await passwordHash("demo-staff"),
         createdByAdminId: admin.id,
         departmentId: dept.id,
+        status: "active",
+      },
+    });
+    const aiAccount = await prisma.account.create({
+      data: {
+        hotelOwnerId: owner.id,
+        hotelId: hotel.id,
+        branchId: branch.id,
+        role: "ai",
+        displayName: `Room AI ${suffix}`,
+        loginName: `ai.${suffix.toLowerCase()}`,
+        passwordHash: await passwordHash("demo-ai"),
+        createdByAdminId: admin.id,
         status: "active",
       },
     });
@@ -137,6 +238,17 @@ async function main() {
         createdByAdminId: admin.id,
       },
     });
+    await prisma.contact.create({
+      data: {
+        hotelOwnerId: owner.id,
+        hotelId: hotel.id,
+        branchId: branch.id,
+        displayName: aiAccount.displayName,
+        accountId: aiAccount.id,
+        role: "ai",
+        createdByAdminId: admin.id,
+      },
+    });
     const room = await prisma.room.create({
       data: {
         hotelOwnerId: owner.id,
@@ -146,6 +258,10 @@ async function main() {
         roomNumber: `${suffix}101`,
       },
     });
+    if (suffix === "A") {
+      demoRoomId = room.id;
+      demoBranchId = branch.id;
+    }
     await prisma.padDevice.create({
       data: {
         hotelOwnerId: owner.id,
@@ -155,6 +271,30 @@ async function main() {
         deviceCode: `PAD-${suffix}-101`,
         roomId: room.id,
         onlineStatus: "unknown",
+      },
+    });
+  }
+
+  if (demoRoomId) {
+    const stay = await prisma.stay.create({
+      data: {
+        hotelOwnerId: owner.id,
+        hotelId: hotel.id,
+        branchId: demoBranchId,
+        roomId: demoRoomId,
+        checkInAt: new Date(),
+        status: "active",
+      },
+    });
+    await prisma.stayBindingCode.create({
+      data: {
+        hotelOwnerId: owner.id,
+        hotelId: hotel.id,
+        branchId: demoBranchId,
+        stayId: stay.id,
+        roomId: demoRoomId,
+        codeHash: codeHash("DEMO01"),
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       },
     });
   }
@@ -171,9 +311,13 @@ async function main() {
   console.log(
     JSON.stringify(
       {
-        owner_login: "owner.ada",
-        admin_a: "admin.alice",
-        admin_b: "admin.bob",
+        system_admin: "sys.admin / demo-sys",
+        ops_admin: "ops.admin / demo-ops",
+        owner_login: "owner.ada / demo-owner",
+        admin_a: "admin.alice / demo-admin",
+        staff_a: "staff.a / demo-staff",
+        ai_a: "ai.a / demo-ai",
+        guest_code: "DEMO01",
         note: "fictional seed only; no real PII",
       },
       null,

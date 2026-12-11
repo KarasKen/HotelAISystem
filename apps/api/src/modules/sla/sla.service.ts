@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import { Socket } from "node:net";
 import { Queue, Worker, type Job } from "bullmq";
 import { loadApiEnv } from "@hotel/config";
 import { TaskAction, TaskStatus } from "@hotel/domain";
@@ -24,16 +25,27 @@ export class SlaService implements OnModuleInit, OnModuleDestroy {
     private readonly notifications: NotificationService,
   ) {}
 
-  onModuleInit() {
+  async onModuleInit() {
     try {
       const env = loadApiEnv();
-      const connection = { url: env.REDIS_URL };
+      if (!(await redisReachable(env.REDIS_URL))) {
+        this.logger.warn("Redis unavailable; SLA queue stays disabled");
+        return;
+      }
+      const connection = {
+        url: env.REDIS_URL,
+        maxRetriesPerRequest: 2,
+        enableOfflineQueue: false,
+        retryStrategy: (times: number) => (times > 3 ? null : Math.min(times * 200, 1000)),
+      };
       this.queue = new Queue("task-sla", { connection });
       this.worker = new Worker(
         "task-sla",
         async (job: Job) => this.handleJob(job),
         { connection },
       );
+      this.queue.on("error", (err) => this.logger.warn(`sla queue error: ${err.message}`));
+      this.worker.on("error", (err) => this.logger.warn(`sla worker error: ${err.message}`));
       this.worker.on("failed", (job, err) => {
         this.logger.warn(`sla job failed id=${job?.id} ${err.message}`);
       });
@@ -143,4 +155,25 @@ export class SlaService implements OnModuleInit, OnModuleDestroy {
       });
     }
   }
+}
+
+function redisReachable(url: string, timeoutMs = 400): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const parsed = new URL(url);
+      const socket = new Socket();
+      const done = (ok: boolean) => {
+        socket.removeAllListeners();
+        socket.destroy();
+        resolve(ok);
+      };
+      socket.setTimeout(timeoutMs);
+      socket.once("connect", () => done(true));
+      socket.once("timeout", () => done(false));
+      socket.once("error", () => done(false));
+      socket.connect(Number(parsed.port || 6379), parsed.hostname || "127.0.0.1");
+    } catch {
+      resolve(false);
+    }
+  });
 }

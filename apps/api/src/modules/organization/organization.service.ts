@@ -1,15 +1,17 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, type OnModuleInit } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AccountRole, AccountStatus, ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { AccessPolicyService } from "../access-control/access-policy.service";
 import { AuditActions, AuditService } from "../audit/audit.service";
 import { AuthService } from "../auth/auth.service";
+import { normalizePublicHotelId } from "../auth/auth.service";
 import { PasswordService } from "../auth/password.service";
 import { PrismaService } from "../../prisma/prisma.service";
+import { ensurePublicHotelId, generatePublicHotelId, isPublicHotelIdConflict } from "./public-hotel-id";
 
 @Injectable()
-export class OrganizationService {
+export class OrganizationService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly policies: AccessPolicyService,
@@ -17,6 +19,16 @@ export class OrganizationService {
     private readonly auth: AuthService,
     private readonly passwords: PasswordService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    const missing = await this.prisma.hotel.findMany({
+      where: { publicHotelId: null },
+      select: { id: true },
+    });
+    for (const hotel of missing) {
+      await ensurePublicHotelId(this.prisma, hotel.id);
+    }
+  }
 
   async createHotelOwner(actor: AuthPrincipal, input: {
     display_name: string;
@@ -32,33 +44,15 @@ export class OrganizationService {
     }
 
     const passwordHash = await this.passwords.hash(input.password);
-    const created = await this.prisma.$transaction(async (tx) => {
-      const ownerOrg = await tx.hotelOwner.create({
-        data: { displayName: input.display_name, status: AccountStatus.ACTIVE },
-      });
-      const hotel = await tx.hotel.create({
-        data: {
-          hotelOwnerId: ownerOrg.id,
-          displayName: input.hotel_display_name,
-          status: AccountStatus.ACTIVE,
-        },
-      });
-      const account = await tx.account.create({
-        data: {
-          hotelOwnerId: ownerOrg.id,
-          hotelId: hotel.id,
-          branchId: null,
-          role: AccountRole.HOTEL_OWNER,
-          displayName: input.display_name,
-          loginName: input.login_name,
-          passwordHash,
-          createdByAdminId: null,
-          status: AccountStatus.ACTIVE,
-          capabilities: ["view_points", "view_balance", "manage_accounts", "view_audit"],
-        },
-      });
-      return { ownerOrg, hotel, account };
-    });
+    let created;
+    try {
+      created = await this.createHotelOwnerRecords(input, passwordHash);
+    } catch (err) {
+      if (typeof err === "object" && err && "code" in err && (err as { code?: string }).code === "P2002") {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "登录名已被使用");
+      }
+      throw err;
+    }
 
     await this.audit.append({
       actor,
@@ -71,6 +65,160 @@ export class OrganizationService {
     });
 
     return this.accountDto(created.account);
+  }
+
+  private async createHotelOwnerRecords(
+    input: {
+      display_name: string;
+      login_name: string;
+      password: string;
+      hotel_display_name: string;
+    },
+    passwordHash: string,
+  ) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          const ownerOrg = await tx.hotelOwner.create({
+            data: { displayName: input.display_name, status: AccountStatus.ACTIVE },
+          });
+          const hotel = await tx.hotel.create({
+            data: {
+              hotelOwnerId: ownerOrg.id,
+              displayName: input.hotel_display_name,
+              publicHotelId: generatePublicHotelId(),
+              status: AccountStatus.ACTIVE,
+            },
+          });
+          const account = await tx.account.create({
+            data: {
+              hotelOwnerId: ownerOrg.id,
+              hotelId: hotel.id,
+              branchId: null,
+              role: AccountRole.HOTEL_OWNER,
+              displayName: input.display_name,
+              loginName: input.login_name,
+              passwordHash,
+              createdByAdminId: null,
+              status: AccountStatus.ACTIVE,
+              capabilities: ["view_points", "view_balance", "manage_accounts", "view_audit"],
+            },
+          });
+          return { ownerOrg, hotel, account };
+        });
+      } catch (err) {
+        if (isPublicHotelIdConflict(err) && attempt < 7) continue;
+        throw err;
+      }
+    }
+    throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "暂时无法分配酒店 ID，请稍后重试");
+  }
+
+  async listHotelProfile(actor: AuthPrincipal) {
+    if (actor.role !== AccountRole.HOTEL_OWNER || !actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有酒店老板可以查看酒店 ID");
+    }
+    const hotels = await this.prisma.hotel.findMany({
+      where: { hotelOwnerId: actor.hotel_owner_id },
+      orderBy: { createdAt: "asc" },
+    });
+    const items = [];
+    for (const hotel of hotels) {
+      const publicHotelId = hotel.publicHotelId ?? (await ensurePublicHotelId(this.prisma, hotel.id));
+      items.push({
+        hotel_id: hotel.id,
+        display_name: hotel.displayName,
+        public_hotel_id: publicHotelId,
+      });
+    }
+    const account = await this.prisma.account.findUnique({ where: { id: actor.account_id } });
+    return {
+      owner_display_name: account?.displayName ?? "",
+      items,
+    };
+  }
+
+  async updateHotelProfile(
+    actor: AuthPrincipal,
+    input: {
+      hotel_id?: string;
+      public_hotel_id?: string;
+      display_name?: string;
+      hotel_display_name?: string;
+    },
+  ) {
+    if (actor.role !== AccountRole.HOTEL_OWNER || !actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有酒店老板可以修改账号设置");
+    }
+    const hotelId = input.hotel_id || actor.hotel_id;
+    if (!hotelId) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "当前账号没有可设置的酒店");
+    }
+    const hotel = await this.prisma.hotel.findUnique({ where: { id: hotelId } });
+    if (!hotel || hotel.hotelOwnerId !== actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能设置本酒店的账号资料");
+    }
+
+    const nextName = input.display_name?.trim();
+    if (nextName !== undefined && nextName.length > 64) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "老板姓名不能超过 64 个字符");
+    }
+    const nextHotelName = input.hotel_display_name?.trim();
+    if (nextHotelName !== undefined && nextHotelName.length > 64) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "酒店名称不能超过 64 个字符");
+    }
+
+    const assignedId = hotel.publicHotelId ?? (await ensurePublicHotelId(this.prisma, hotel.id));
+    if (input.public_hotel_id !== undefined) {
+      const requestedId = normalizePublicHotelId(input.public_hotel_id);
+      if (requestedId && requestedId !== assignedId) {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "酒店 ID 由系统分配，生成后不能修改");
+      }
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (nextName) {
+        await tx.account.update({
+          where: { id: actor.account_id },
+          data: { displayName: nextName },
+        });
+        await tx.hotelOwner.update({
+          where: { id: actor.hotel_owner_id ?? hotel.hotelOwnerId },
+          data: { displayName: nextName },
+        });
+      }
+      return tx.hotel.update({
+        where: { id: hotel.id },
+        data: {
+          ...(nextHotelName ? { displayName: nextHotelName } : {}),
+        },
+      });
+    });
+
+    const account = await this.prisma.account.findUnique({ where: { id: actor.account_id } });
+    await this.audit.append({
+      actor,
+      hotelOwnerId: hotel.hotelOwnerId,
+      hotelId: hotel.id,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Hotel",
+      targetId: hotel.id,
+      beforeSummary: {
+        public_hotel_id: hotel.publicHotelId,
+        display_name: hotel.displayName,
+      },
+      afterSummary: {
+        public_hotel_id: updated.publicHotelId,
+        display_name: updated.displayName,
+        owner_display_name: account?.displayName ?? null,
+      },
+    });
+    return {
+      hotel_id: updated.id,
+      display_name: updated.displayName,
+      public_hotel_id: updated.publicHotelId,
+      owner_display_name: account?.displayName ?? "",
+    };
   }
 
   async createBranch(actor: AuthPrincipal, input: {
@@ -125,6 +273,7 @@ export class OrganizationService {
     role: string;
     hotel_id: string;
     branch_id?: string | null;
+    branch_display_name?: string;
     department_id?: string | null;
   }) {
     if (actor.role === AccountRole.STAFF) {
@@ -149,15 +298,18 @@ export class OrganizationService {
           "Owner creates branch admins via this API; staff/AI via admin",
         );
       }
-      if (!input.branch_id) {
-        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "branch_id required");
+      if (!input.branch_id && !input.branch_display_name?.trim()) {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写该经理所代表的分店酒店名称");
       }
     } else if (actor.role === AccountRole.BRANCH_ADMIN) {
-      if (input.role !== AccountRole.STAFF) {
+      if (input.role !== AccountRole.STAFF && input.role !== AccountRole.AI) {
         throw new PersistenceError(
           ErrorReasonCode.FORBIDDEN,
-          "Branch admin may only create staff accounts",
+          "酒店经理只能生成服务员账号和 AI 账号",
         );
+      }
+      if (!input.branch_id) {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "branch_id required");
       }
       if (input.branch_id !== actor.branch_id) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cannot create outside own branch");
@@ -175,24 +327,105 @@ export class OrganizationService {
 
     const hotel = await this.prisma.hotel.findUnique({ where: { id: input.hotel_id } });
     if (!hotel) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Hotel not found");
+    if (actor.role === AccountRole.HOTEL_OWNER && hotel.hotelOwnerId !== actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能在本酒店生成账号");
+    }
+    if (actor.role === AccountRole.BRANCH_ADMIN && hotel.id !== actor.hotel_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能在本酒店生成账号");
+    }
+    if (input.branch_id) {
+      const branch = await this.prisma.hotelBranch.findUnique({ where: { id: input.branch_id } });
+      if (!branch || branch.hotelId !== hotel.id) {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "分店不属于该酒店");
+      }
+    }
+    const loginName = input.login_name.trim();
+    if (!loginName) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写登录账号");
+    }
+    if (!input.display_name.trim()) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写姓名");
+    }
+    if (!input.password || input.password.length < 6) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "初始密码至少 6 位");
+    }
+    const duplicate = await this.prisma.account.findFirst({
+      where: { hotelId: hotel.id, loginName },
+    });
+    if (duplicate) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该酒店内登录名已被使用");
+    }
 
     const passwordHash = await this.passwords.hash(input.password);
-    const account = await this.prisma.account.create({
-      data: {
-        hotelOwnerId: hotel.hotelOwnerId,
-        hotelId: hotel.id,
-        branchId: input.branch_id ?? null,
-        role: input.role,
-        displayName: input.display_name,
-        loginName: input.login_name,
-        passwordHash,
-        createdByAdminId:
-          actor.role === AccountRole.BRANCH_ADMIN ? actor.account_id : null,
-        departmentId: input.department_id ?? null,
-        status: AccountStatus.ACTIVE,
-        capabilities: [],
-      },
+    const createsOwnBranch =
+      actor.role === AccountRole.HOTEL_OWNER &&
+      input.role === AccountRole.BRANCH_ADMIN &&
+      !input.branch_id;
+    const branchName = input.branch_display_name?.trim() ?? "";
+    if (createsOwnBranch && (branchName.length < 1 || branchName.length > 64)) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "分店酒店名称需为 1 到 64 个字符");
+    }
+
+    const account = await this.prisma.$transaction(async (tx) => {
+      let branchId = input.branch_id ?? null;
+      if (createsOwnBranch) {
+        const branch = await tx.hotelBranch.create({
+          data: {
+            hotelOwnerId: hotel.hotelOwnerId,
+            hotelId: hotel.id,
+            displayName: branchName,
+            status: AccountStatus.ACTIVE,
+          },
+        });
+        branchId = branch.id;
+      }
+      return tx.account.create({
+        data: {
+          hotelOwnerId: hotel.hotelOwnerId,
+          hotelId: hotel.id,
+          branchId,
+          role: input.role,
+          displayName: input.display_name.trim(),
+          loginName,
+          passwordHash,
+          createdByAdminId:
+            actor.role === AccountRole.BRANCH_ADMIN ? actor.account_id : null,
+          departmentId: input.department_id ?? null,
+          status: AccountStatus.ACTIVE,
+          capabilities: [],
+        },
+      });
     });
+
+    if (account.hotelId && account.branchId && (account.role === AccountRole.STAFF || account.role === AccountRole.AI)) {
+      let aiInstanceId: string | null = null;
+      if (account.role === AccountRole.AI) {
+        const ai = await this.prisma.aIInstance.create({
+          data: {
+            hotelOwnerId: account.hotelOwnerId,
+            hotelId: account.hotelId,
+            branchId: account.branchId,
+            displayName: account.displayName,
+            role: AccountRole.AI,
+            createdByAdminId: actor.account_id,
+            status: AccountStatus.ACTIVE,
+          },
+        });
+        aiInstanceId = ai.id;
+      }
+      await this.prisma.contact.create({
+        data: {
+          hotelOwnerId: account.hotelOwnerId,
+          hotelId: account.hotelId,
+          branchId: account.branchId,
+          displayName: account.displayName,
+          accountId: account.id,
+          aiInstanceId,
+          role: account.role,
+          createdByAdminId: account.createdByAdminId,
+        },
+      });
+    }
 
     await this.audit.append({
       actor,
@@ -253,8 +486,15 @@ export class OrganizationService {
       where,
       orderBy: { createdAt: "desc" },
       take: 100,
+      include: { branch: { select: { displayName: true } } },
     });
-    return { items: rows.map((row) => this.accountDto(row)) };
+    return {
+      items: rows.map((row) => ({
+        ...this.accountDto(row),
+        branch_display_name: row.branch?.displayName ?? null,
+        login_name: row.loginName,
+      })),
+    };
   }
 
   async getAccount(actor: AuthPrincipal, id: string) {

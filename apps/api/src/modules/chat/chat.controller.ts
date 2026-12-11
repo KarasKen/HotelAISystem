@@ -6,6 +6,7 @@ import { ChatDirectoryService } from "./directory/chat-directory.service";
 import { ChatConversationsService } from "./conversations/chat-conversations.service";
 import { ChatMessagesService } from "./messages/chat-messages.service";
 import { ChatUnreadService } from "./unread/chat-unread.service";
+import { ChatInboxService } from "./inbox/chat-inbox.service";
 
 @Controller("v1/chat")
 @UseGuards(AuthGuard)
@@ -15,7 +16,26 @@ export class ChatController {
     private readonly conversations: ChatConversationsService,
     private readonly messages: ChatMessagesService,
     private readonly unread: ChatUnreadService,
+    private readonly inbox: ChatInboxService,
   ) {}
+
+  @Get("inbox")
+  listInbox(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.inbox.inbox(principal);
+  }
+
+  @Post("direct")
+  openDirect(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Body() body: { peer_account_id?: string; peer_ai_instance_id?: string },
+  ) {
+    return this.inbox.openDirect(principal, body);
+  }
+
+  @Get("conversations/:id/context")
+  conversationContext(@CurrentPrincipal() principal: AuthPrincipal, @Param("id") id: string) {
+    return this.inbox.context(principal, id);
+  }
 
   @Get("contacts")
   contacts(

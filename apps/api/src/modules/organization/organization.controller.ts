@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
@@ -21,6 +21,25 @@ export class OrganizationController {
     },
   ) {
     return this.org.createHotelOwner(principal, body);
+  }
+
+  @Get("hotel-profile")
+  listHotelProfile(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.org.listHotelProfile(principal);
+  }
+
+  @Put("hotel-profile")
+  updateHotelProfile(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Body()
+    body: {
+      hotel_id?: string;
+      public_hotel_id?: string;
+      display_name?: string;
+      hotel_display_name?: string;
+    },
+  ) {
+    return this.org.updateHotelProfile(principal, body);
   }
 
   @Post("branches")
@@ -50,6 +69,7 @@ export class OrganizationController {
       role: string;
       hotel_id: string;
       branch_id?: string | null;
+      branch_display_name?: string;
       department_id?: string | null;
     },
   ) {

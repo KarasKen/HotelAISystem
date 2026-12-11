@@ -6,8 +6,10 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "pnpm -r --parallel --filter \"./apps/*\" run dev",
+    "dev": "pnpm --parallel --filter @hotel/api --filter @hotel/portal-web --filter @hotel/mobile run dev",
     "dev:api": "pnpm --filter @hotel/api dev",
+    "dev:portal": "pnpm --filter @hotel/portal-web dev",
+    "dev:mobile": "pnpm --filter @hotel/mobile start",
     "dev:admin": "pnpm --filter @hotel/admin-web dev",
     "dev:pad": "pnpm --filter @hotel/pad-web dev",
     "dev:frontdesk": "pnpm --filter @hotel/frontdesk-web dev",

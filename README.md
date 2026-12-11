@@ -2,16 +2,21 @@
 
 智能酒店服务平台 monorepo。
 
-## 应用
+所有角色使用同一个网页入口和同一个移动端 App。登录后按身份显示对应权限页面。网页使用侧栏排版，App 使用底部导航排版。
 
-| 包名 | 说明 |
+## 统一入口
+
+| 入口 | 说明 |
 | --- | --- |
+| 网站 | `http://localhost:3000`（API 同时提供网页和接口） |
+| 统一 App | `@hotel/mobile`，直连同一服务器地址 |
 | `@hotel/api` | NestJS API（Prisma + PostgreSQL） |
-| `@hotel/admin-web` | 管理后台（React + Vite） |
-| `@hotel/pad-web` | 客房 Pad（React + Vite） |
-| `@hotel/frontdesk-web` | 前台工作台（React + Vite） |
-| `@hotel/staff-mobile` | 服务员 App（Expo / React Native） |
-| `@hotel/guest-mobile` | 旅客 App（Expo / React Native） |
+
+开发时先启动门户，再启动 API。浏览器打开 `http://localhost:3000`。
+
+## 其他应用
+
+旧的分端入口仍保留，便于对照：管理后台、客房 Pad、前台屏、服务员 App、旅客 App。日常使用走统一入口。
 
 ## 共享包
 
@@ -28,22 +33,36 @@
 cp .env.example .env
 pnpm install
 pnpm --filter @hotel/config --filter @hotel/contracts --filter @hotel/domain --filter @hotel/ui run build
-pnpm infra:up          # PostgreSQL + Redis（需 Docker）
-pnpm dev:api           # API :3000
-pnpm dev:admin         # 管理后台 :5173
-pnpm dev:pad           # Pad :5174
-pnpm dev:frontdesk     # 前台 :5175
-pnpm dev:staff         # 服务员 App
-pnpm dev:guest         # 旅客 App
-# 或统一并行：
-pnpm dev
+pnpm infra:up
+pnpm --filter @hotel/api prisma:generate
+pnpm --filter @hotel/api prisma:migrate
+pnpm --filter @hotel/api prisma:seed
+pnpm dev:portal
+pnpm dev:api
+pnpm dev:mobile
 ```
+
+网站地址：http://localhost:3000
+
+统一 App 直连同一服务器。手机上的 `localhost` 指向手机自身，真机调试时把 `EXPO_PUBLIC_API_BASE_URL` 设为电脑的局域网地址，例如 `http://192.168.1.8:3000`。本机也可以打开 http://localhost:8081 查看 App 排版。
+
+演示账号：
+
+- 系统管理员 `sys.admin` / `demo-sys`
+- 运营 `ops.admin` / `demo-ops`
+- 子运营 `ops.sub` / `demo-ops`
+- 酒店老板 `owner.ada` / `demo-owner`（登录不用填酒店 ID）
+- 分店管理员 `admin.alice` / `demo-admin`，酒店 ID `DEMOHOTEL`
+- 服务员 `staff.a` / `demo-staff`，酒店 ID `DEMOHOTEL`
+- 客房 AI `ai.a` / `demo-ai`，酒店 ID `DEMOHOTEL`
+- 首页注册只创建酒店老板账号。酒店 ID 由系统分配，生成后不能修改，酒店账号只能在「组织与账号」里查看。酒店经理、服务员和 AI 账号由上级生成，登录时填写该酒店 ID。
+- 旅客入住码 `DEMO01`
 
 密钥只通过环境变量读取，勿把真实 `.env` 提交进仓库。
 
 ## 大模型（火山 / DeepSeek）
 
-系统默认使用本地 Mock。系统管理员（`system_admin` / `ops_admin`）可在管理后台「llm」页或 API 配置：
+系统默认使用本地 Mock。系统管理员（`system_admin` / `ops_admin`）可在统一网页的「大模型」页或 API 配置：
 
 - `GET/PUT /v1/system/llm-providers`
 - `PUT /v1/system/llm-providers/volcano` — `api_key`、`model`（方舟接入点 `ep-...`）、`base_url`

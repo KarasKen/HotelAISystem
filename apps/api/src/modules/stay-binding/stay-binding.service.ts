@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
+import { loadApiEnv } from "@hotel/config";
 import { AccountRole, ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { AuditActions, AuditService } from "../audit/audit.service";
@@ -208,6 +209,7 @@ export class StayBindingService {
       return { guest, binding };
     });
 
+    const sessionId = this.tokens.newSessionId();
     const pair = this.tokens.buildTokenPair({
       accountId: result.guest.id,
       hotelOwnerId: result.binding.hotelOwnerId,
@@ -217,7 +219,17 @@ export class StayBindingService {
       purpose: "guest",
       sessionVersion: 0,
       capabilities: [`binding:${result.binding.id}`, `stay:${result.binding.stayId}`],
-      sessionId: this.tokens.newSessionId(),
+      sessionId,
+    });
+    await this.prisma.authSession.create({
+      data: {
+        id: sessionId,
+        accountId: result.guest.id,
+        purpose: "guest",
+        refreshTokenHash: this.tokens.hashRefreshToken(pair.refresh_token),
+        sessionVersion: 0,
+        expiresAt: new Date(Date.now() + loadApiEnv().JWT_REFRESH_TTL_SECONDS * 1000),
+      },
     });
 
     await this.audit.append({

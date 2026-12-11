@@ -8,6 +8,7 @@ import { ChatConversationsService } from "./conversations/chat-conversations.ser
 import { ChatMessagesService } from "./messages/chat-messages.service";
 import { ChatUnreadService } from "./unread/chat-unread.service";
 import { ChatController } from "./chat.controller";
+import { ChatInboxService } from "./inbox/chat-inbox.service";
 
 @Module({
   imports: [AuthModule, AccessControlModule, AuditModule, RealtimeModule],
@@ -17,12 +18,14 @@ import { ChatController } from "./chat.controller";
     ChatConversationsService,
     ChatMessagesService,
     ChatUnreadService,
+    ChatInboxService,
   ],
   exports: [
     ChatDirectoryService,
     ChatConversationsService,
     ChatMessagesService,
     ChatUnreadService,
+    ChatInboxService,
   ],
 })
 export class ChatModule {}

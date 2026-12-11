@@ -82,8 +82,18 @@ export class HotelApiClient {
     return body as T;
   }
 
-  login(body: { purpose: string; login_name: string; password: string; hotel_id?: string }) {
+  login(body: { purpose?: string; login_name: string; password: string; hotel_id?: string }) {
     return this.request("POST", "/v1/auth/login", { body, auth: "none" });
+  }
+
+  register(body: {
+    login_name: string;
+    password: string;
+    display_name?: string;
+    hotel_display_name?: string;
+    role?: string;
+  }) {
+    return this.request("POST", "/v1/auth/register", { body, auth: "none" });
   }
 
   listTasks(query: Record<string, string | number | undefined>) {

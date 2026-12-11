@@ -14,6 +14,12 @@ export class AuthController {
     return this.auth.login(body);
   }
 
+  @Post("register")
+  @HttpCode(201)
+  register(@Body() body: unknown) {
+    return this.auth.register(body);
+  }
+
   @Post("refresh")
   @HttpCode(200)
   refresh(@Body() body: unknown) {

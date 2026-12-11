@@ -1,4 +1,5 @@
-import { Module } from "@nestjs/common";
+import { Module, RequestMethod, type MiddlewareConsumer, type NestModule } from "@nestjs/common";
+import { portalMiddleware } from "./portal.middleware";
 import { PersistenceModule } from "./common/persistence";
 import { HealthController } from "./health.controller";
 import { AccessControlModule } from "./modules/access-control";
@@ -58,7 +59,14 @@ import { PrismaModule } from "./prisma/prisma.module";
   ],
   controllers: [HealthController],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer.apply(portalMiddleware()).forRoutes(
+      { path: "/", method: RequestMethod.ALL },
+      { path: "*", method: RequestMethod.ALL },
+    );
+  }
+}
 
 
 

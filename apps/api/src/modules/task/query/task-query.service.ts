@@ -108,6 +108,9 @@ export class TaskQueryService {
         { assigneeId: actor.account_id },
         ...(query.department_id ? [{ departmentId: query.department_id }] : []),
       ];
+    } else if (actor.role === AccountRole.AI) {
+      where.branchId = actor.branch_id ?? undefined;
+      where.hotelId = actor.hotel_id ?? undefined;
     } else if (actor.role === AccountRole.GUEST) {
       where.branchId = actor.branch_id ?? undefined;
       // Guest sees own stay tasks via stay filter when provided

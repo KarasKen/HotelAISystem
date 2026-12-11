@@ -21,10 +21,23 @@ export const authPurposeSchema = z.enum([
 ]);
 
 export const loginRequestSchema = z.object({
-  purpose: authPurposeSchema,
+  /** Optional. Unified login omits this; the server derives purpose from the account role. */
+  purpose: authPurposeSchema.optional(),
   login_name: z.string().min(1),
   password: z.string().min(1),
-  hotel_id: idSchema.optional(),
+  /** System-assigned public hotel ID. Required for branch admin, staff, and AI login. */
+  hotel_id: z.string().trim().min(1).max(128).optional(),
+});
+
+export const registerRequestSchema = z.object({
+  login_name: z.string().trim().min(1).max(64),
+  password: z.string().min(6).max(72),
+  /** Optional at registration; the owner can fill this later in account settings. */
+  display_name: z.string().trim().max(64).optional(),
+  /** Optional at registration; the owner can fill this later in account settings. */
+  hotel_display_name: z.string().trim().max(64).optional(),
+  /** Registration always creates a hotel owner. Other roles are rejected. */
+  role: z.string().optional(),
 });
 
 export const refreshRequestSchema = z.object({
@@ -65,6 +78,7 @@ export const loginResponseSchema = z.object({
 });
 
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
+export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 export type RefreshRequest = z.infer<typeof refreshRequestSchema>;
 export type LogoutRequest = z.infer<typeof logoutRequestSchema>;
 export type TokenPair = z.infer<typeof tokenPairSchema>;

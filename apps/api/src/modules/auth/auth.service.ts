@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import type { Account } from "@prisma/client";
 import {
   AuthPurpose,
@@ -8,6 +8,7 @@ import {
   parseContract,
   loginRequestSchema,
   refreshRequestSchema,
+  registerRequestSchema,
 } from "@hotel/contracts";
 import { AccountRole, AccountStatus, ErrorReasonCode, SensitiveCapability } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
@@ -15,6 +16,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { PasswordService } from "./password.service";
 import { TokenService } from "./token.service";
 import { loadApiEnv } from "@hotel/config";
+import { generatePublicHotelId, isPublicHotelIdConflict } from "../organization/public-hotel-id";
 
 const STAFF_DENIED_CAPABILITIES = new Set<string>([
   SensitiveCapability.MANAGE_ACCOUNTS,
@@ -23,9 +25,29 @@ const STAFF_DENIED_CAPABILITIES = new Set<string>([
   SensitiveCapability.VIEW_AUDIT,
 ]);
 
+const HOTEL_ID_LOGIN_ROLES = new Set<string>([
+  AccountRole.BRANCH_ADMIN,
+  AccountRole.STAFF,
+  AccountRole.AI,
+]);
+
+const OWNER_LOGIN_ROLES = [
+  AccountRole.HOTEL_OWNER,
+  AccountRole.SYSTEM_ADMIN,
+  AccountRole.OPS_ADMIN,
+  AccountRole.SUB_OPS_ADMIN,
+];
+
+export function normalizePublicHotelId(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function isPublicHotelId(value: string): boolean {
+  return /^[a-z0-9_\-\u4e00-\u9fff]{2,32}$/.test(value);
+}
+
 @Injectable()
 export class AuthService {
-  private readonly logger = new Logger(AuthService.name);
   private readonly env = loadApiEnv();
 
   constructor(
@@ -37,11 +59,98 @@ export class AuthService {
   async login(raw: unknown): Promise<LoginResponse> {
     const input = parseContract(loginRequestSchema, raw, "Invalid login request");
     const account = await this.findAccountForLogin(input);
-    await this.assertCredentials(account, input.password);
     this.assertAccountActive(account);
-    this.assertPurposeMatchesRole(input.purpose, account.role);
+    const purpose = input.purpose ?? this.purposeForRole(account.role);
+    if (input.purpose) this.assertPurposeMatchesRole(input.purpose, account.role);
+    return this.issueLogin(account, purpose);
+  }
 
-    const capabilities = this.capabilitiesFor(input.purpose, account);
+  async register(raw: unknown): Promise<LoginResponse> {
+    const input = parseContract(registerRequestSchema, raw, "注册信息不完整");
+    if (input.role && input.role !== AccountRole.HOTEL_OWNER) {
+      throw new PersistenceError(
+        ErrorReasonCode.FORBIDDEN,
+        "注册只能创建酒店老板账号，酒店经理、AI 账号和服务员由酒店内部生成",
+      );
+    }
+
+    const loginName = input.login_name.trim();
+    const taken = await this.prisma.account.findFirst({
+      where: { loginName, role: { in: [...OWNER_LOGIN_ROLES] } },
+    });
+    if (taken) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "登录名已被使用");
+    }
+
+    const passwordHash = await this.passwords.hash(input.password);
+    const displayName = input.display_name?.trim() || loginName;
+    const hotelDisplayName = input.hotel_display_name?.trim() || "未命名酒店";
+    let account;
+    try {
+      account = await this.createRegisteredOwner(loginName, passwordHash, displayName, hotelDisplayName);
+    } catch (err) {
+      if (typeof err === "object" && err && "code" in err && (err as { code?: string }).code === "P2002") {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "登录名已被使用");
+      }
+      throw err;
+    }
+
+    return this.issueLogin(account, AuthPurpose.HOTEL_OWNER);
+  }
+
+  private async createRegisteredOwner(
+    loginName: string,
+    passwordHash: string,
+    displayName: string,
+    hotelDisplayName: string,
+  ) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          const ownerOrg = await tx.hotelOwner.create({
+            data: { displayName, status: AccountStatus.ACTIVE },
+          });
+          const hotel = await tx.hotel.create({
+            data: {
+              hotelOwnerId: ownerOrg.id,
+              displayName: hotelDisplayName,
+              publicHotelId: generatePublicHotelId(),
+              status: AccountStatus.ACTIVE,
+            },
+          });
+          await tx.hotelFinance.create({
+            data: {
+              hotelOwnerId: ownerOrg.id,
+              hotelId: hotel.id,
+              pointsBalance: 0,
+              moneyBalanceCents: 0n,
+            },
+          });
+          return tx.account.create({
+            data: {
+              hotelOwnerId: ownerOrg.id,
+              hotelId: hotel.id,
+              branchId: null,
+              role: AccountRole.HOTEL_OWNER,
+              displayName,
+              loginName,
+              passwordHash,
+              createdByAdminId: null,
+              status: AccountStatus.ACTIVE,
+              capabilities: ["view_points", "view_balance", "manage_accounts", "view_audit"],
+            },
+          });
+        });
+      } catch (err) {
+        if (isPublicHotelIdConflict(err) && attempt < 7) continue;
+        throw err;
+      }
+    }
+    throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "暂时无法分配酒店 ID，请稍后重试");
+  }
+
+  private async issueLogin(account: Account, purpose: AuthPurpose): Promise<LoginResponse> {
+    const capabilities = this.capabilitiesFor(purpose, account);
     const sessionId = this.tokens.newSessionId();
     const pair = this.tokens.buildTokenPair({
       accountId: account.id,
@@ -49,7 +158,7 @@ export class AuthService {
       hotelId: account.hotelId,
       branchId: account.branchId,
       role: account.role,
-      purpose: input.purpose,
+      purpose,
       sessionVersion: account.sessionVersion,
       capabilities,
       sessionId,
@@ -59,18 +168,16 @@ export class AuthService {
       data: {
         id: sessionId,
         accountId: account.id,
-        purpose: input.purpose,
+        purpose,
         refreshTokenHash: this.tokens.hashRefreshToken(pair.refresh_token),
         sessionVersion: account.sessionVersion,
         expiresAt: new Date(Date.now() + this.env.JWT_REFRESH_TTL_SECONDS * 1000),
       },
     });
 
-    this.logger.log(`login ok account=${account.id} purpose=${input.purpose}`);
-
     return {
       tokens: pair,
-      principal: this.toPrincipal(account, input.purpose, capabilities),
+      principal: this.toPrincipal(account, purpose, capabilities),
       account: {
         id: account.id,
         display_name: account.displayName,
@@ -78,6 +185,27 @@ export class AuthService {
         status: account.status,
       },
     };
+  }
+
+  private purposeForRole(role: string): AuthPurpose {
+    switch (role) {
+      case AccountRole.SYSTEM_ADMIN:
+      case AccountRole.OPS_ADMIN:
+      case AccountRole.SUB_OPS_ADMIN:
+        return AuthPurpose.OPS;
+      case AccountRole.HOTEL_OWNER:
+        return AuthPurpose.HOTEL_OWNER;
+      case AccountRole.BRANCH_ADMIN:
+        return AuthPurpose.BRANCH_ADMIN;
+      case AccountRole.STAFF:
+        return AuthPurpose.STAFF;
+      case AccountRole.AI:
+        return AuthPurpose.AI;
+      case AccountRole.GUEST:
+        return AuthPurpose.GUEST;
+      default:
+        throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Invalid credentials");
+    }
   }
 
   async refresh(raw: unknown): Promise<LoginResponse> {
@@ -199,26 +327,58 @@ export class AuthService {
   }
 
   private async findAccountForLogin(input: LoginRequest): Promise<Account> {
-    const account = await this.prisma.account.findFirst({
-      where: {
-        loginName: input.login_name,
-        ...(input.hotel_id ? { hotelId: input.hotel_id } : {}),
-      },
-    });
-    if (!account || !account.passwordHash) {
-      // Do not reveal whether login_name exists.
-      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Invalid credentials");
+    const loginName = input.login_name.trim();
+    const publicHotelId = input.hotel_id ? normalizePublicHotelId(input.hotel_id) : "";
+
+    if (publicHotelId) {
+      const hotel = await this.prisma.hotel.findUnique({ where: { publicHotelId } });
+      if (hotel) {
+        const scoped = await this.prisma.account.findFirst({
+          where: { loginName, hotelId: hotel.id },
+        });
+        if (scoped && HOTEL_ID_LOGIN_ROLES.has(scoped.role) && scoped.passwordHash) {
+          const ok = await this.passwords.verify(input.password, scoped.passwordHash);
+          if (ok) return scoped;
+        }
+      }
+      const owner = await this.matchOwnerLogin(loginName, input.password);
+      if (owner) return owner;
+      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "账号、密码或酒店 ID 不正确");
     }
-    return account;
+
+    const owner = await this.matchOwnerLogin(loginName, input.password);
+    if (owner) return owner;
+
+    const subordinates = await this.prisma.account.findMany({
+      where: { loginName, role: { in: [...HOTEL_ID_LOGIN_ROLES] } },
+    });
+    for (const account of subordinates) {
+      if (!account.passwordHash) continue;
+      const ok = await this.passwords.verify(input.password, account.passwordHash);
+      if (ok) {
+        throw new PersistenceError(
+          ErrorReasonCode.VALIDATION_FAILED,
+          "酒店经理、AI 账号和服务员登录时需要填写酒店 ID",
+        );
+      }
+    }
+
+    throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Invalid credentials");
   }
 
-  private async assertCredentials(account: Account, password: string): Promise<void> {
-    const ok = account.passwordHash
-      ? await this.passwords.verify(password, account.passwordHash)
-      : false;
-    if (!ok) {
-      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Invalid credentials");
+  private async matchOwnerLogin(loginName: string, password: string): Promise<Account | null> {
+    const candidates = await this.prisma.account.findMany({
+      where: {
+        loginName,
+        role: { notIn: [...HOTEL_ID_LOGIN_ROLES] },
+      },
+    });
+    for (const account of candidates) {
+      if (!account.passwordHash) continue;
+      const ok = await this.passwords.verify(password, account.passwordHash);
+      if (ok) return account;
     }
+    return null;
   }
 
   private assertAccountActive(account: Account): void {
