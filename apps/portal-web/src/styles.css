@@ -438,6 +438,32 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   align-items: center;
   gap: 12px;
 }
+.pager .linkish:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pager-jump {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.pager-jump-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: #5c6b7a;
+  font-size: 14px;
+}
+.pager-input {
+  width: 64px;
+  border: 1px solid #d5dbe3;
+  border-radius: 8px;
+  padding: 6px 8px;
+  text-align: center;
+}
 
 @media (max-width: 860px) {
   .wx-shell { grid-template-columns: 1fr; padding-bottom: 64px; }

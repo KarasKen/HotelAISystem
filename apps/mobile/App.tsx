@@ -887,6 +887,7 @@ function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   async function reload() {
@@ -908,6 +909,7 @@ function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
 
   useEffect(() => {
     setPage(1);
+    setPageInput("1");
   }, [query]);
 
   const filtered = useMemo(
@@ -920,6 +922,21 @@ function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
     (currentPage - 1) * ACCOUNT_PAGE_SIZE,
     currentPage * ACCOUNT_PAGE_SIZE,
   );
+
+  useEffect(() => {
+    setPageInput(String(currentPage));
+  }, [currentPage]);
+
+  function goToPage(raw: string) {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed)) {
+      setPageInput(String(currentPage));
+      return;
+    }
+    const next = Math.min(totalPages, Math.max(1, parsed));
+    setPage(next);
+    setPageInput(String(next));
+  }
   const groups = useMemo(() => {
     const map = new Map<string, ManagedAccount[]>();
     for (const item of pageItems) {
@@ -1127,9 +1144,24 @@ function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
           >
             <Text style={currentPage <= 1 ? styles.muted : styles.link}>上一页</Text>
           </Pressable>
-          <Text style={styles.muted}>
-            {currentPage} / {totalPages} · 共 {filtered.length} 人
-          </Text>
+          <View style={styles.pagerJump}>
+            <Text style={styles.muted}>第</Text>
+            <TextInput
+              style={styles.pagerInput}
+              value={pageInput}
+              onChangeText={setPageInput}
+              onBlur={() => goToPage(pageInput)}
+              onSubmitEditing={() => goToPage(pageInput)}
+              keyboardType="number-pad"
+              returnKeyType="done"
+              selectTextOnFocus
+            />
+            <Text style={styles.muted}>/ {totalPages} 页</Text>
+            <Pressable onPress={() => goToPage(pageInput)}>
+              <Text style={styles.link}>跳转</Text>
+            </Pressable>
+            <Text style={styles.muted}>共 {filtered.length} 人</Text>
+          </View>
           <Pressable
             disabled={currentPage >= totalPages}
             onPress={() => setPage((n) => Math.min(totalPages, n + 1))}
@@ -1359,6 +1391,26 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 8,
+    flexWrap: "wrap",
+  },
+  pagerJump: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+    justifyContent: "center",
+    flex: 1,
+  },
+  pagerInput: {
+    width: 56,
+    backgroundColor: "white",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#d5dbe3",
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    textAlign: "center",
   },
   tabs: {
     flexDirection: "row",

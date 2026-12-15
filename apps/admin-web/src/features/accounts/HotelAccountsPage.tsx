@@ -149,6 +149,7 @@ export function HotelAccountsPage() {
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
   const [expandedHotels, setExpandedHotels] = useState<Record<string, boolean>>({});
   const [expandedBranches, setExpandedBranches] = useState<Record<string, boolean>>({});
   const [expandedManagers, setExpandedManagers] = useState<Record<string, boolean>>({});
@@ -176,6 +177,7 @@ export function HotelAccountsPage() {
 
   useEffect(() => {
     setPage(1);
+    setPageInput("1");
   }, [query]);
 
   const groups = useMemo(() => {
@@ -222,6 +224,21 @@ export function HotelAccountsPage() {
     (currentPage - 1) * HOTEL_PAGE_SIZE,
     currentPage * HOTEL_PAGE_SIZE,
   );
+
+  useEffect(() => {
+    setPageInput(String(currentPage));
+  }, [currentPage]);
+
+  function goToPage(raw: string) {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed)) {
+      setPageInput(String(currentPage));
+      return;
+    }
+    const next = Math.min(totalPages, Math.max(1, parsed));
+    setPage(next);
+    setPageInput(String(next));
+  }
 
   useEffect(() => {
     if (!query.trim()) return;
@@ -510,9 +527,32 @@ export function HotelAccountsPage() {
           >
             上一页
           </button>
-          <span className="muted">
-            {currentPage} / {totalPages} · 共 {groups.length} 家酒店
-          </span>
+          <div className="pager-jump">
+            <label className="pager-jump-label">
+              第
+              <input
+                className="pager-input"
+                type="number"
+                min={1}
+                max={totalPages}
+                value={pageInput}
+                onChange={(event) => setPageInput(event.target.value)}
+                onBlur={() => goToPage(pageInput)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    goToPage(pageInput);
+                  }
+                }}
+                aria-label="跳转到页码"
+              />
+              / {totalPages} 页
+            </label>
+            <button type="button" className="linkish" onClick={() => goToPage(pageInput)}>
+              跳转
+            </button>
+            <span className="muted">共 {groups.length} 家酒店</span>
+          </div>
           <button
             type="button"
             className="linkish"

@@ -741,6 +741,7 @@ function HotelManagedAccountList(props: { session: Session; onBack: () => void }
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   async function reload() {
@@ -762,6 +763,7 @@ function HotelManagedAccountList(props: { session: Session; onBack: () => void }
 
   useEffect(() => {
     setPage(1);
+    setPageInput("1");
   }, [query]);
 
   const filtered = useMemo(() => {
@@ -797,6 +799,21 @@ function HotelManagedAccountList(props: { session: Session; onBack: () => void }
     (currentPage - 1) * HOTEL_ACCOUNT_PAGE_SIZE,
     currentPage * HOTEL_ACCOUNT_PAGE_SIZE,
   );
+
+  useEffect(() => {
+    setPageInput(String(currentPage));
+  }, [currentPage]);
+
+  function goToPage(raw: string) {
+    const parsed = Number.parseInt(raw.trim(), 10);
+    if (!Number.isFinite(parsed)) {
+      setPageInput(String(currentPage));
+      return;
+    }
+    const next = Math.min(totalPages, Math.max(1, parsed));
+    setPage(next);
+    setPageInput(String(next));
+  }
   const groups = useMemo(() => {
     const map = new Map<string, ManagedHotelAccount[]>();
     for (const item of pageItems) {
@@ -992,9 +1009,32 @@ function HotelManagedAccountList(props: { session: Session; onBack: () => void }
           >
             上一页
           </button>
-          <span className="muted">
-            {currentPage} / {totalPages} · 共 {filtered.length} 人
-          </span>
+          <div className="pager-jump">
+            <label className="pager-jump-label">
+              第
+              <input
+                className="pager-input"
+                type="number"
+                min={1}
+                max={totalPages}
+                value={pageInput}
+                onChange={(event) => setPageInput(event.target.value)}
+                onBlur={() => goToPage(pageInput)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    goToPage(pageInput);
+                  }
+                }}
+                aria-label="跳转到页码"
+              />
+              / {totalPages} 页
+            </label>
+            <button type="button" className="linkish" onClick={() => goToPage(pageInput)}>
+              跳转
+            </button>
+            <span className="muted">共 {filtered.length} 人</span>
+          </div>
           <button
             type="button"
             className="linkish"
