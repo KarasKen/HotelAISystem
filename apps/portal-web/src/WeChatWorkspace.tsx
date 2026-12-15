@@ -117,6 +117,30 @@ function roleClass(role: string): string {
   return "person";
 }
 
+function isAiSession(item: { kind: string; role: string }): boolean {
+  return item.kind === "ai" || item.role === "ai";
+}
+
+/** 会话列表预览：AI 通知只留摘要，避免整段占版面 */
+function previewSessionMessage(item: { kind: string; role: string; last_message: string }): string {
+  const raw = item.last_message?.trim() || "";
+  if (!isAiSession(item) || !raw) return raw;
+  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (const line of lines) {
+    const matched = line.match(/^摘要[：:]\s*(.+)$/);
+    if (matched?.[1]) return matched[1].trim();
+  }
+  const useful = lines.find(
+    (line) =>
+      !/^【/.test(line) &&
+      !/^客人原话[：:]/.test(line) &&
+      !/^任务编号[：:]/.test(line) &&
+      !/^请安排|^请直接/.test(line),
+  );
+  const pick = useful || lines[0] || raw;
+  return pick.length > 48 ? `${pick.slice(0, 48)}…` : pick;
+}
+
 function formatTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
@@ -540,9 +564,9 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                       <strong>{item.title}</strong>
                       <time>{formatTime(item.last_message_at)}</time>
                     </span>
-                    <span className="wx-row-sub">
+                    <span className={`wx-row-sub ${isAiSession(item) ? "ai-preview" : ""}`}>
                       {item.pinned ? "置顶 · " : ""}
-                      {item.last_message}
+                      {previewSessionMessage(item)}
                     </span>
                   </span>
                   {item.unread_count > 0 ? <span className="wx-badge">{item.unread_count}</span> : null}

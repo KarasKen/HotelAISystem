@@ -67,6 +67,30 @@ type ChatMessage = {
   body: string;
 };
 
+function isAiSession(item: { kind: string; role: string }): boolean {
+  return item.kind === "ai" || item.role === "ai";
+}
+
+/** 会话列表预览：AI 通知只留摘要 */
+function previewSessionMessage(item: { kind: string; role: string; last_message: string }): string {
+  const raw = item.last_message?.trim() || "";
+  if (!isAiSession(item) || !raw) return raw;
+  const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  for (const line of lines) {
+    const matched = line.match(/^摘要[：:]\s*(.+)$/);
+    if (matched?.[1]) return matched[1].trim();
+  }
+  const useful = lines.find(
+    (line) =>
+      !/^【/.test(line) &&
+      !/^客人原话[：:]/.test(line) &&
+      !/^任务编号[：:]/.test(line) &&
+      !/^请安排|^请直接/.test(line),
+  );
+  const pick = useful || lines[0] || raw;
+  return pick.length > 48 ? `${pick.slice(0, 48)}…` : pick;
+}
+
 const SERVICE_LABEL: Record<string, string> = {
   delivery: "客房送物",
   cleaning: "客房清扫",
@@ -475,7 +499,9 @@ export function MobileWeChat(props: {
                   </View>
                   <View style={styles.rowMain}>
                     <Text style={styles.name}>{item.pinned ? "置顶 · " : ""}{item.title}</Text>
-                    <Text style={styles.muted}>{item.last_message}</Text>
+                    <Text style={isAiSession(item) ? styles.aiPreview : styles.muted} numberOfLines={1}>
+                      {previewSessionMessage(item)}
+                    </Text>
                   </View>
                   {item.unread_count > 0 ? <Text style={styles.badge}>{item.unread_count}</Text> : null}
                 </Pressable>
@@ -643,6 +669,7 @@ const styles = StyleSheet.create({
   channel: { letterSpacing: 1, color: "#d7e3ee", marginBottom: 4 },
   title: { color: "white", fontSize: 20, fontWeight: "700" },
   muted: { color: "#5c6b7a" },
+  aiPreview: { color: "#5b4db8", fontWeight: "500" },
   body: { padding: 12, gap: 8, paddingBottom: 24 },
   card: { backgroundColor: "white", borderRadius: 12, padding: 12, gap: 8 },
   cardTitle: { fontSize: 18, fontWeight: "700", color: "#1c2430" },

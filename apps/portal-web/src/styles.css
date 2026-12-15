@@ -458,6 +458,10 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   font-style: normal;
 }
 .wx-row-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wx-row-sub.ai-preview {
+  color: #5b4db8;
+  font-weight: 500;
+}
 .wx-avatar.owner { background: #3d6b8c; }
 .wx-avatar.manager { background: #c27b3a; }
 .wx-avatar.staff { background: #4f8a62; }

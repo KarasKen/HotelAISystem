@@ -10,6 +10,7 @@ type TaskItem = {
   service_code: string;
   status: string;
   room_id: string | null;
+  summary?: string | null;
 };
 
 type NoticeItem = {
@@ -142,11 +143,16 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
     const serviceNotices: NoticeItem[] = tasks
       .filter((task) => ACTIVE_STATUS.has(task.status))
       .filter((task) => !roomId || !task.room_id || task.room_id === roomId)
-      .map((task) => ({
-        id: task.id,
-        kind: "service" as const,
-        text: `${SERVICE_LABEL[task.service_code] ?? task.service_code} · ${STATUS_HINT[task.status] ?? task.status}`,
-      }));
+      .map((task) => {
+        const label = SERVICE_LABEL[task.service_code] ?? task.service_code;
+        const status = STATUS_HINT[task.status] ?? task.status;
+        const summary = task.summary?.trim();
+        return {
+          id: task.id,
+          kind: "service" as const,
+          text: summary ? `${label} · ${status} · ${summary}` : `${label} · ${status}`,
+        };
+      });
     return [...serviceNotices, ...HOTEL_NOTICES];
   }, [tasks, props.session.roomId]);
 
