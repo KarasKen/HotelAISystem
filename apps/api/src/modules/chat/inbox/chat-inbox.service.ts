@@ -92,12 +92,18 @@ export class ChatInboxService {
 
     const isAi = peer.role === AccountRole.AI || Boolean(peer.ai_instance_id && !peer.account_id);
     const peerAccountId = peer.account_id;
-    const peerKey = this.directKey(actor.account_id, peerAccountId, peer.ai_instance_id);
     const branchId = await this.resolveBranchId(actor, peer.branch_id);
     const hotelId = actor.hotel_id;
     if (!hotelId || !actor.hotel_owner_id) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "当前账号没有酒店范围");
     }
+
+    // 前台真人：与同分区经理共用 AI 会话（同一数据 + 同一发送权）
+    if (actor.role === AccountRole.FRONT_DESK && isAi && peer.ai_instance_id) {
+      return this.openFrontDeskSharedAi(actor, peer, hotelId, branchId);
+    }
+
+    const peerKey = this.directKey(actor.account_id, peerAccountId, peer.ai_instance_id);
 
     let conversation = await this.prisma.conversation.findFirst({
       where: { hotelId, peerKey, archiveStatus: ConversationArchiveStatus.ACTIVE },
@@ -131,8 +137,7 @@ export class ChatInboxService {
     }
 
     if (!conversation) {
-      const staffReadsAi =
-        (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) && isAi;
+      const staffReadsAi = actor.role === AccountRole.STAFF && isAi;
       conversation = await this.prisma.$transaction(async (tx) => {
         const created = await tx.conversation.create({
           data: {
@@ -171,10 +176,7 @@ export class ChatInboxService {
       await this.ensureMember(
         conversation.id,
         actor.account_id,
-        !(
-          (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) &&
-          isAi
-        ),
+        !(actor.role === AccountRole.STAFF && isAi),
       );
       if (peerAccountId) await this.ensureMember(conversation.id, peerAccountId, true);
       if (!conversation.peerKey) {
@@ -210,6 +212,13 @@ export class ChatInboxService {
 
   async context(actor: AuthPrincipal, conversationId: string) {
     const conv = await this.conversations.requireMember(actor, conversationId);
+    // 前台在 AI 会话中与经理同权：纠正历史只读成员位
+    if (
+      actor.role === AccountRole.FRONT_DESK &&
+      (conv.type === "ai_staff" || conv.peerKey?.startsWith("ai:"))
+    ) {
+      await this.ensureMember(conversationId, actor.account_id, true);
+    }
     const members = await this.prisma.conversationMember.findMany({
       where: { conversationId },
       include: { account: true },
@@ -263,12 +272,16 @@ export class ChatInboxService {
       title = `${branch?.displayName ?? "分店"} · 分店群`;
     }
     const tasks = aiInstanceId ? await this.tasksForAi(actor, aiInstanceId) : [];
+    const frontDeskCanSendAi =
+      actor.role === AccountRole.FRONT_DESK &&
+      (kind === "ai" || conv.type === "ai_staff");
     return {
       conversation_id: conv.id,
       title,
       role,
       kind,
-      can_send: me?.canSend ?? actor.role === AccountRole.HOTEL_OWNER,
+      can_send:
+        me?.canSend ?? (frontDeskCanSendAi || actor.role === AccountRole.HOTEL_OWNER),
       peer_account_id: peer?.id ?? null,
       peer_ai_instance_id: aiInstanceId,
       ai_kind: aiKind,
@@ -340,8 +353,24 @@ export class ChatInboxService {
       if (person.ai_kind === "room" && person.stay_open === false) continue;
       seenAi.add(person.ai_instance_id);
       const pin = pinned.get(person.ai_instance_id)!;
-      const existing = conversations.find((conv) => conv.peerKey === this.directKey(actor.account_id, person.account_id, person.ai_instance_id)
-        || (person.account_id && conv.members.some((member) => member.accountId === person.account_id) && conv.members.some((member) => member.accountId === actor.account_id) && conv.type === "ai_staff"));
+      const existing = conversations.find((conv) => {
+        if (actor.role === AccountRole.FRONT_DESK && person.ai_instance_id) {
+          // 前台看经理共享会话，不认自己的历史独立副本
+          if (this.isLegacyFrontDeskAiPeerKey(conv.peerKey, actor.account_id)) return false;
+          return (
+            Boolean(conv.peerKey?.startsWith(`ai:${person.ai_instance_id}:`)) &&
+            conv.members.some((member) => member.accountId === actor.account_id)
+          );
+        }
+        return (
+          conv.peerKey ===
+            this.directKey(actor.account_id, person.account_id, person.ai_instance_id) ||
+          (Boolean(person.account_id) &&
+            conv.members.some((member) => member.accountId === person.account_id) &&
+            conv.members.some((member) => member.accountId === actor.account_id) &&
+            conv.type === "ai_staff")
+        );
+      });
       const me = existing?.members.find((member) => member.accountId === actor.account_id);
       const messageBody = existing?.messages[0]?.body?.trim() || "";
       const sharedNotify = person.ai_instance_id
@@ -356,7 +385,7 @@ export class ChatInboxService {
         role: AccountRole.AI,
         unread_count: me?.unreadCount ?? 0,
         pinned: true,
-        // 本人会话已有正文就用正文；缺通知时用同一 AI 在其他账号里的全文，避免前台只剩任务摘要
+        // 本人会话已有正文就用正文；缺通知时用同一 AI 在其他账号里的全文
         last_message: this.preferSharedAiNotify(messageBody, sharedNotify, pin.preview),
         last_message_at: (existing?.lastMessageAt ?? pin.latest).toISOString(),
         peer_account_id: person.account_id,
@@ -366,14 +395,20 @@ export class ChatInboxService {
         branch_id: person.branch_id,
         branch_name: person.branch_name,
         open_task_count: pin.count,
-        can_send:
-          actor.role !== AccountRole.STAFF && actor.role !== AccountRole.FRONT_DESK,
+        can_send: actor.role !== AccountRole.STAFF,
       });
     }
 
     for (const conv of conversations) {
       const isGroup = conv.type.startsWith("group_");
       if (!isGroup && !conv.messages.length && !conv.peerKey) continue;
+      // 前台历史独立 AI 副本不再进列表
+      if (
+        actor.role === AccountRole.FRONT_DESK &&
+        this.isLegacyFrontDeskAiPeerKey(conv.peerKey, actor.account_id)
+      ) {
+        continue;
+      }
       const me = conv.members.find((member) => member.accountId === actor.account_id);
       const peerMember = conv.members.find((member) => member.accountId !== actor.account_id);
       const peerPerson = people.find((person) => person.account_id && person.account_id === peerMember?.accountId);
@@ -772,8 +807,181 @@ export class ChatInboxService {
     await this.prisma.conversationMember.upsert({
       where: { conversationId_accountId: { conversationId, accountId } },
       create: { conversationId, accountId, canSend, unreadCount: 0 },
-      update: {},
+      update: { canSend },
     });
+  }
+
+  /**
+   * 前台打开客房/前台/播报 AI：复用同分区经理（或老板）的 AI 会话，可发送。
+   */
+  private async openFrontDeskSharedAi(
+    actor: AuthPrincipal,
+    peer: Person,
+    hotelId: string,
+    branchId: string,
+  ) {
+    const aiInstanceId = peer.ai_instance_id!;
+    const peerAccountId = peer.account_id;
+    const manager = await this.resolveBranchManager(hotelId, branchId, peer.created_by_admin_id);
+    const peerKey = `ai:${aiInstanceId}:${manager.id}`;
+    const roomClosed =
+      (peer.ai_kind ?? "room") === "room" && peer.stay_open === false;
+
+    let conversation = await this.prisma.conversation.findFirst({
+      where: { hotelId, peerKey, archiveStatus: ConversationArchiveStatus.ACTIVE },
+      include: { members: true, messages: { take: 1, orderBy: { createdAt: "desc" } } },
+    });
+    if (!conversation) {
+      conversation = await this.prisma.conversation.findFirst({
+        where: {
+          hotelId,
+          archiveStatus: ConversationArchiveStatus.ACTIVE,
+          type: "ai_staff",
+          peerKey: { startsWith: `ai:${aiInstanceId}:` },
+          members: { some: { accountId: manager.id } },
+        },
+        include: { members: true, messages: { take: 1, orderBy: { createdAt: "desc" } } },
+        orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
+      });
+    }
+    // 已是成员的共享会话（可能 peerKey 挂在其他经理上）
+    if (!conversation) {
+      conversation = await this.prisma.conversation.findFirst({
+        where: {
+          hotelId,
+          archiveStatus: ConversationArchiveStatus.ACTIVE,
+          type: "ai_staff",
+          peerKey: { startsWith: `ai:${aiInstanceId}:` },
+          members: { some: { accountId: actor.account_id } },
+          NOT: { peerKey: { endsWith: `:${actor.account_id}` } },
+        },
+        include: { members: true, messages: { take: 1, orderBy: { createdAt: "desc" } } },
+        orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
+      });
+    }
+
+    if (roomClosed && conversation && conversation.messages.length > 0) {
+      await this.prisma.conversation.update({
+        where: { id: conversation.id },
+        data: {
+          archiveStatus: ConversationArchiveStatus.RECYCLED,
+          recycledAt: new Date(),
+        },
+      });
+      conversation = null;
+    }
+
+    if (!conversation) {
+      conversation = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.conversation.create({
+          data: {
+            hotelOwnerId: actor.hotel_owner_id!,
+            hotelId,
+            branchId,
+            type: "ai_staff",
+            peerKey,
+            createdByAdminId: null,
+          },
+        });
+        const memberRows = [
+          { conversationId: created.id, accountId: manager.id, canSend: true, unreadCount: 0 },
+          { conversationId: created.id, accountId: actor.account_id, canSend: true, unreadCount: 0 },
+        ];
+        if (peerAccountId && peerAccountId !== manager.id && peerAccountId !== actor.account_id) {
+          memberRows.push({
+            conversationId: created.id,
+            accountId: peerAccountId,
+            canSend: true,
+            unreadCount: 0,
+          });
+        }
+        await tx.conversationMember.createMany({ data: memberRows, skipDuplicates: true });
+        return tx.conversation.findUniqueOrThrow({
+          where: { id: created.id },
+          include: { members: true, messages: { take: 1, orderBy: { createdAt: "desc" } } },
+        });
+      });
+    } else {
+      await this.ensureMember(conversation.id, manager.id, true);
+      await this.ensureMember(conversation.id, actor.account_id, true);
+      if (peerAccountId) await this.ensureMember(conversation.id, peerAccountId, true);
+      if (!conversation.peerKey || conversation.peerKey !== peerKey) {
+        await this.prisma.conversation.update({
+          where: { id: conversation.id },
+          data: { peerKey },
+        });
+      }
+    }
+
+    if (!conversation) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "会话不存在");
+    }
+
+    const me = await this.prisma.conversationMember.findUnique({
+      where: {
+        conversationId_accountId: {
+          conversationId: conversation.id,
+          accountId: actor.account_id,
+        },
+      },
+    });
+    const tasks = await this.tasksForAi(actor, aiInstanceId);
+    return {
+      conversation_id: conversation.id,
+      title: peer.display_name,
+      role: peer.role,
+      kind: "ai",
+      can_send: me?.canSend ?? true,
+      peer_account_id: peer.account_id,
+      peer_ai_instance_id: peer.ai_instance_id,
+      ai_kind: peer.ai_kind,
+      stay_open: peer.stay_open ?? null,
+      branch_name: peer.branch_name,
+      tasks,
+    };
+  }
+
+  /** 同分区经理优先，其次创建该 AI 的管理员，再次酒店老板 */
+  private async resolveBranchManager(
+    hotelId: string,
+    branchId: string,
+    createdByAdminId: string | null,
+  ) {
+    if (createdByAdminId) {
+      const creator = await this.prisma.account.findFirst({
+        where: {
+          id: createdByAdminId,
+          hotelId,
+          status: AccountStatus.ACTIVE,
+          role: { in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER] },
+        },
+      });
+      if (creator) return creator;
+    }
+    const branchAdmin = await this.prisma.account.findFirst({
+      where: {
+        hotelId,
+        branchId,
+        role: AccountRole.BRANCH_ADMIN,
+        status: AccountStatus.ACTIVE,
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    if (branchAdmin) return branchAdmin;
+    const owner = await this.prisma.account.findFirst({
+      where: {
+        hotelId,
+        role: AccountRole.HOTEL_OWNER,
+        status: AccountStatus.ACTIVE,
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    if (owner) return owner;
+    throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "未找到可共享的经理或老板账号");
+  }
+
+  private isLegacyFrontDeskAiPeerKey(peerKey: string | null | undefined, frontDeskAccountId: string) {
+    return Boolean(peerKey?.startsWith("ai:") && peerKey.endsWith(`:${frontDeskAccountId}`));
   }
 
   private async resolveBranchId(actor: AuthPrincipal, peerBranchId: string | null) {

@@ -185,11 +185,8 @@ export class StaffBridgeService {
     return conversation;
   }
 
-  /**
-   * 本店只读接收人：服务员和前台。
-   * 与经理、老板收到同一段通知正文，避免前台列表只能落到任务摘要。
-   */
-  private async listBranchReaders(input: {
+  /** 本店只读接收人：仅服务员。前台并入经理会话，不再单独建副本。 */
+  private async listBranchStaffReaders(input: {
     hotel_id: string;
     branch_id: string;
   }) {
@@ -197,10 +194,26 @@ export class StaffBridgeService {
       where: {
         hotelId: input.hotel_id,
         branchId: input.branch_id,
-        role: { in: [AccountRole.STAFF, AccountRole.FRONT_DESK] },
+        role: AccountRole.STAFF,
         status: "active",
       },
       select: { id: true, displayName: true, role: true },
+    });
+  }
+
+  /** 同分区前台：加入经理 AI 会话，共享正文与发送权 */
+  private async listBranchFrontDesks(input: {
+    hotel_id: string;
+    branch_id: string;
+  }) {
+    return this.prisma.account.findMany({
+      where: {
+        hotelId: input.hotel_id,
+        branchId: input.branch_id,
+        role: AccountRole.FRONT_DESK,
+        status: "active",
+      },
+      select: { id: true },
     });
   }
 
@@ -240,6 +253,17 @@ export class StaffBridgeService {
     const conv = await this.ensureConversation(actor, manager.id, input.branch_id, {
       peerCanSend: true,
     });
+    // 前台与经理共用同一会话：先入会再发消息，未读与正文自然共享
+    const frontDesks = await this.listBranchFrontDesks({
+      hotel_id: actor.hotel_id!,
+      branch_id: input.branch_id,
+    });
+    let frontDeskJoined = 0;
+    for (const desk of frontDesks) {
+      if (desk.id === manager.id) continue;
+      await this.ensureMember(conv.id, desk.id, true);
+      frontDeskJoined += 1;
+    }
     try {
       const sent = await this.messages.send(actor, {
         conversation_id: conv.id,
@@ -279,13 +303,12 @@ export class StaffBridgeService {
         }
       }
 
-      // 同步给本店服务员和前台：只读 AI 会话，正文与经理相同
-      const readers = await this.listBranchReaders({
+      // 同步给本店服务员：只读 AI 会话副本
+      const readers = await this.listBranchStaffReaders({
         hotel_id: actor.hotel_id!,
         branch_id: input.branch_id,
       });
       let staffNotified = 0;
-      let frontDeskNotified = 0;
       for (const reader of readers) {
         if (reader.id === manager.id) continue;
         try {
@@ -299,8 +322,7 @@ export class StaffBridgeService {
             action,
             receiver_account_id: reader.id,
           });
-          if (reader.role === AccountRole.FRONT_DESK) frontDeskNotified += 1;
-          else staffNotified += 1;
+          staffNotified += 1;
         } catch (error) {
           this.logger.warn(
             `notify ${reader.role} ${reader.id} failed: ${error instanceof Error ? error.message : "unknown"}`,
@@ -315,7 +337,7 @@ export class StaffBridgeService {
         message_id: sent.message_id,
         owner_notified: ownerNotified,
         staff_notified: staffNotified,
-        front_desk_notified: frontDeskNotified,
+        front_desk_joined: frontDeskJoined,
       };
     } catch (error) {
       this.logger.warn(
@@ -350,7 +372,9 @@ export class StaffBridgeService {
         where: {
           conversationId: { in: convIds },
           senderAccountId: { not: actor.account_id },
-          senderType: { in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER] },
+          senderType: {
+            in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER, AccountRole.FRONT_DESK],
+          },
         },
         orderBy: { createdAt: "desc" },
       });
@@ -362,7 +386,9 @@ export class StaffBridgeService {
       where: {
         conversationId: { in: convIds },
         senderAccountId: { not: actor.account_id },
-        senderType: { in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER] },
+        senderType: {
+          in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER, AccountRole.FRONT_DESK],
+        },
         ...(after ? { createdAt: { gt: after.createdAt } } : {}),
       },
       orderBy: { createdAt: "asc" },
@@ -375,7 +401,10 @@ export class StaffBridgeService {
         message_id: row.id,
         body: row.body,
         created_at: row.createdAt.toISOString(),
-        paraphrase: `经理回复：${row.body}`,
+        paraphrase:
+          row.senderType === AccountRole.FRONT_DESK
+            ? `前台回复：${row.body}`
+            : `经理回复：${row.body}`,
       }));
     return {
       items,

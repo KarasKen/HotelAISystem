@@ -97,14 +97,13 @@ export class AccessPolicyService {
     }
 
     if (
-      (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) &&
-      target.target_is_ai
+      actor.role === AccountRole.STAFF &&
+      target.target_is_ai &&
+      (target.conversation_type === ConversationType.GUEST_AI ||
+        target.conversation_type === ConversationType.AI_STAFF)
     ) {
-      // Staff/前台 → AI 业务会话只读
-      if (target.conversation_type === ConversationType.GUEST_AI ||
-          target.conversation_type === ConversationType.AI_STAFF) {
-        return { allowed: false, reason: "staff cannot send to AI business sessions" };
-      }
+      // 服务员 → AI 业务会话只读；前台与经理共用 AI 会话，可发送
+      return { allowed: false, reason: "staff cannot send to AI business sessions" };
     }
 
     if (actor.role === AccountRole.HOTEL_OWNER) {
@@ -137,6 +136,17 @@ export class AccessPolicyService {
         allowed: false,
         reason: "branch admin message requires branch + creator scope",
       };
+    }
+
+    // 前台：同分区 AI 会话与人员会话均可发（与经理同权）
+    if (actor.role === AccountRole.FRONT_DESK && actor.branch_id === target.branch_id) {
+      if (
+        target.conversation_type === ConversationType.AI_STAFF ||
+        target.conversation_type === ConversationType.STAFF_STAFF ||
+        String(target.conversation_type).startsWith("group_")
+      ) {
+        return { allowed: true };
+      }
     }
 
     if (actor.branch_id && actor.branch_id === target.branch_id) {
