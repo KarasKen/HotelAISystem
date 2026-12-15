@@ -53,16 +53,9 @@ export function navForRole(role: string): NavItem[] {
         { id: "profile", label: "设置" },
       ];
     case "ai":
-      return [
-        { id: "pad", label: "客房" },
-        { id: "tasks", label: "进度" },
-        { id: "profile", label: "设置" },
-      ];
+      return [{ id: "pad", label: "客房" }];
     case "guest":
-      return [
-        { id: "guest", label: "服务" },
-        { id: "tasks", label: "进度" },
-      ];
+      return [{ id: "guest", label: "服务" }];
     default:
       return [{ id: "home", label: "工作台" }];
   }

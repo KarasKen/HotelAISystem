@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { api, rememberMobileAuth, subscribeMobileAuth } from "./src/api";
 import { defaultPage, navForRole, ROLE_LABEL } from "./src/roles";
+import { GuestAiSurface } from "./src/GuestAiSurface";
 import { MobileWeChat, usesWeChatShell } from "./src/WeChatWorkspace";
 
 type Session = {
@@ -183,6 +184,21 @@ export default function App() {
             setSession(null);
           }}
           settings={<MobileSettingsMenu session={session} />}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  if (session.role === "ai" || session.role === "guest") {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <StatusBar />
+        <GuestAiSurface
+          session={session}
+          onLogout={() => {
+            rememberSession(null);
+            setSession(null);
+          }}
         />
       </SafeAreaView>
     );
@@ -420,7 +436,7 @@ function PageBody(props: { page: string; session: Session }) {
 }
 
 function MobileSettingsMenu(props: { session: Session }) {
-  const [view, setView] = useState<"menu" | "personal" | "home" | "org" | "pad">("menu");
+  const [view, setView] = useState<"menu" | "personal" | "home" | "org">("menu");
 
   if (view === "personal") {
     return (
@@ -458,17 +474,6 @@ function MobileSettingsMenu(props: { session: Session }) {
       </View>
     );
   }
-  if (view === "pad") {
-    return (
-      <View>
-        <Pressable onPress={() => setView("menu")}>
-          <Text style={styles.link}>← 返回设置</Text>
-        </Pressable>
-        <PadPage session={props.session} />
-      </View>
-    );
-  }
-
   return (
     <View style={styles.card}>
       <Text style={styles.cardTitle}>设置</Text>
@@ -492,12 +497,6 @@ function MobileSettingsMenu(props: { session: Session }) {
             <Text style={styles.settingsItemTitle}>组织与账号</Text>
             <Text style={styles.muted}>生成下级 · 账号列表</Text>
           </View>
-          <Text style={styles.muted}>›</Text>
-        </Pressable>
-      ) : null}
-      {props.session.role === "ai" ? (
-        <Pressable style={styles.settingsItem} onPress={() => setView("pad")}>
-          <Text style={styles.settingsItemTitle}>客房服务</Text>
           <Text style={styles.muted}>›</Text>
         </Pressable>
       ) : null}
@@ -1195,10 +1194,35 @@ function FinancePage(props: { session: Session }) {
 function LlmPage(props: { session: Session }) {
   const [text, setText] = useState("加载中…");
   useEffect(() => {
-    api<Array<{ display_name: string; model: string }>>("/v1/system/llm-providers", {
+    api<
+      Array<{
+        display_name: string;
+        model: string;
+        endpoint_user?: string;
+        endpoint_system_image?: string;
+        endpoint_system_video?: string;
+        provider: string;
+      }>
+    >("/v1/system/llm-providers", {
       token: props.session.accessToken,
     })
-      .then((rows) => setText(rows.map((row) => `${row.display_name} · ${row.model || "未设置"}`).join("\n")))
+      .then((rows) =>
+        setText(
+          rows
+            .map((row) => {
+              if (row.provider !== "volcano") {
+                return `${row.display_name} · ${row.model || "未设置"}`;
+              }
+              return [
+                `${row.display_name}`,
+                `  用户端对话：${row.endpoint_user || row.model || "未设置"}`,
+                `  系统端图片：${row.endpoint_system_image || "未设置"}`,
+                `  系统端视频：${row.endpoint_system_video || "未设置"}`,
+              ].join("\n");
+            })
+            .join("\n"),
+        ),
+      )
       .catch((err: unknown) => setText(err instanceof Error ? err.message : "加载失败"));
   }, [props.session.accessToken]);
   return (
@@ -1272,41 +1296,11 @@ function ChatPage(props: { session: Session }) {
 }
 
 function PadPage(props: { session: Session }) {
-  const [text, setText] = useState("");
-  const [result, setResult] = useState("");
-  async function send() {
-    try {
-      const res = await api<unknown>("/v1/ai/turns", {
-        method: "POST",
-        token: props.session.accessToken,
-        body: { hotel_id: props.session.hotelId, branch_id: props.session.branchId, text },
-      });
-      setResult(JSON.stringify(res));
-    } catch (err) {
-      setResult(err instanceof Error ? err.message : "发送失败");
-    }
-  }
-  return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle}>客房服务</Text>
-      <TextInput style={styles.input} placeholder="输入需求" value={text} onChangeText={setText} />
-      <Pressable style={styles.button} onPress={() => void send()}>
-        <Text style={styles.buttonText}>发送</Text>
-      </Pressable>
-      {result ? <Text>{result}</Text> : null}
-    </View>
-  );
+  return <GuestAiSurface session={props.session} onLogout={() => undefined} />;
 }
 
 function GuestPage(props: { session: Session }) {
-  return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle}>远程服务</Text>
-      <Text>已绑定当前住次。</Text>
-      <Text style={styles.muted}>住次：{props.session.stayId ?? "-"}</Text>
-      <Text style={styles.muted}>房间：{props.session.roomId ?? "-"}</Text>
-    </View>
-  );
+  return <GuestAiSurface session={props.session} onLogout={() => undefined} />;
 }
 
 const styles = StyleSheet.create({

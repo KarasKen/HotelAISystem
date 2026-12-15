@@ -13,6 +13,20 @@ import { queryVolcengineBalance } from "./volcengine-billing";
 export const LLM_PROVIDERS = ["mock", "volcano", "deepseek"] as const;
 export type LlmProviderId = (typeof LLM_PROVIDERS)[number];
 
+/** Volcano Ark endpoint roles used by the hotel platform. */
+export const VOLCANO_ENDPOINT_ROLES = [
+  "user",
+  "system_image",
+  "system_video",
+] as const;
+export type VolcanoEndpointRole = (typeof VOLCANO_ENDPOINT_ROLES)[number];
+
+const VOLCANO_ENDPOINT_EXTRA_KEYS: Record<VolcanoEndpointRole, string> = {
+  user: "endpoint_user",
+  system_image: "endpoint_system_image",
+  system_video: "endpoint_system_video",
+};
+
 const DEFAULTS: Record<
   LlmProviderId,
   { displayName: string; baseUrl: string; model: string }
@@ -98,6 +112,12 @@ export class LlmSettingsService implements OnModuleInit {
       display_name?: string;
       base_url?: string;
       model?: string;
+      /** 用户端对话接入点（与 model 同步，客人/AI 账户对话用） */
+      endpoint_user?: string;
+      /** 系统端：经理建 AI 账号时生成数字人形象等图片素材 */
+      endpoint_system_image?: string;
+      /** 系统端：经理建 AI 账号时生成视频相关素材 */
+      endpoint_system_video?: string;
       api_key?: string;
       enabled?: boolean;
       make_default?: boolean;
@@ -142,6 +162,30 @@ export class LlmSettingsService implements OnModuleInit {
     let nextExtra: Record<string, unknown> | undefined;
     if (input.extra !== undefined) {
       nextExtra = { ...prevExtra, ...input.extra };
+    }
+    if (provider === "volcano") {
+      const roleUpdates: Array<[VolcanoEndpointRole, string | undefined]> = [
+        ["user", input.endpoint_user],
+        ["system_image", input.endpoint_system_image],
+        ["system_video", input.endpoint_system_video],
+      ];
+      for (const [role, value] of roleUpdates) {
+        if (value === undefined) continue;
+        nextExtra = { ...(nextExtra ?? prevExtra) };
+        nextExtra[VOLCANO_ENDPOINT_EXTRA_KEYS[role]] = value.trim();
+      }
+      // 用户端对话接入点与 model 字段保持一致（运行时客人对话读 model）
+      const userEp =
+        input.endpoint_user !== undefined
+          ? input.endpoint_user.trim()
+          : input.model !== undefined
+            ? input.model.trim()
+            : undefined;
+      if (userEp !== undefined) {
+        nextExtra = { ...(nextExtra ?? prevExtra) };
+        nextExtra[VOLCANO_ENDPOINT_EXTRA_KEYS.user] = userEp;
+        data.model = userEp;
+      }
     }
     if (
       input.billing_access_key_id !== undefined ||
@@ -413,9 +457,30 @@ export class LlmSettingsService implements OnModuleInit {
     return this.upsert(actor, provider, { make_default: true, enabled: true });
   }
 
+  /**
+   * Resolve a Volcano Ark endpoint by role.
+   * - user: 客人/AI 账户对话（与 model 同步）
+   * - system_image / system_video: 经理建 AI 账号时的素材生产
+   */
+  async resolveVolcanoEndpoint(role: VolcanoEndpointRole): Promise<string | null> {
+    await this.ensureSeedRows();
+    const row = await this.prisma.llmProviderSetting.findUnique({
+      where: { provider: "volcano" },
+    });
+    if (!row) return null;
+    const endpoints = readVolcanoEndpoints(row.model, row.extra);
+    const fromDb = endpoints[role]?.trim() || "";
+    if (fromDb) return fromDb;
+    if (role === "user") {
+      return process.env.VOLCANO_MODEL?.trim() || null;
+    }
+    return null;
+  }
+
   /** Build runtime provider from DB (+ env bootstrap fallback). */
   async resolveRuntimeProvider(): Promise<LlmProvider> {
-    if (this.cache && Date.now() - this.cache.at < 5_000) {
+    // 对客对话高频；缓存过短会导致几乎每轮都查库重建 provider
+    if (this.cache && Date.now() - this.cache.at < 60_000) {
       return this.cache.provider;
     }
     return this.refreshActiveProvider();
@@ -423,7 +488,7 @@ export class LlmSettingsService implements OnModuleInit {
 
   async refreshActiveProvider(): Promise<LlmProvider> {
     try {
-      await this.ensureSeedRows();
+      // 不要在热路径反复 upsert 种子行；仅查当前启用提供方
       const row =
         (await this.prisma.llmProviderSetting.findFirst({
           where: { isDefault: true, enabled: true },
@@ -435,6 +500,7 @@ export class LlmSettingsService implements OnModuleInit {
 
       const provider = this.buildProvider(row);
       this.cache = { at: Date.now(), provider, name: provider.name };
+      void this.warmProvider(provider);
       return provider;
     } catch (error) {
       this.logger.warn(
@@ -446,6 +512,18 @@ export class LlmSettingsService implements OnModuleInit {
     }
   }
 
+  /** 预热到方舟的 TLS/连接，避免首句对话承担握手成本 */
+  private async warmProvider(provider: LlmProvider) {
+    if (!(provider instanceof OpenAiCompatProvider)) return;
+    try {
+      await provider.warm();
+    } catch (error) {
+      this.logger.warn(
+        `llm warm failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+    }
+  }
+
   private buildProvider(
     row: {
       provider: string;
@@ -453,6 +531,7 @@ export class LlmSettingsService implements OnModuleInit {
       model: string;
       apiKeyCiphertext: string | null;
       enabled: boolean;
+      extra?: unknown;
     } | null,
   ): LlmProvider {
     if (!row || row.provider === "mock" || !row.enabled) {
@@ -489,7 +568,12 @@ export class LlmSettingsService implements OnModuleInit {
     }
     if (!apiKey && envKey) apiKey = envKey;
 
-    const model = row.model || envModel || "";
+    // 客人对话始终走用户端接入点
+    const userEndpoint =
+      row.provider === "volcano"
+        ? readVolcanoEndpoints(row.model, row.extra).user
+        : row.model;
+    const model = userEndpoint || envModel || "";
     const baseUrl = envBase || row.baseUrl;
 
     if (!apiKey || !model) {
@@ -503,6 +587,9 @@ export class LlmSettingsService implements OnModuleInit {
       baseUrl,
       apiKey,
       model,
+      // 关深度思考提速；fast 档需控制台开通，默认关掉避免 404 整轮掉本地兜底
+      disableThinking: true,
+      serviceTierFast: false,
     });
   }
 
@@ -537,12 +624,19 @@ export class LlmSettingsService implements OnModuleInit {
       delete publicExtra.billing_access_key_id;
     }
 
+    const endpoints =
+      row.provider === "volcano" ? readVolcanoEndpoints(row.model, row.extra) : undefined;
+
     return {
       id: row.id,
       provider: row.provider,
       display_name: row.displayName,
       base_url: row.baseUrl,
-      model: row.model,
+      /** 兼容旧字段：等于用户端对话接入点 */
+      model: endpoints?.user ?? row.model,
+      endpoint_user: endpoints?.user ?? (row.provider === "volcano" ? row.model : undefined),
+      endpoint_system_image: endpoints?.system_image,
+      endpoint_system_video: endpoints?.system_video,
       api_key_configured: Boolean(row.apiKeyCiphertext) || this.envKeyPresent(row.provider),
       api_key_masked: maskSecret(row.apiKeyLast4) ?? (this.envKeyPresent(row.provider) ? "****env" : null),
       billing_ak_configured: row.provider === "volcano" ? billingConfigured : false,
@@ -577,4 +671,23 @@ function asRecord(value: unknown): Record<string, unknown> {
     return { ...(value as Record<string, unknown>) };
   }
   return {};
+}
+
+function readExtraString(extra: Record<string, unknown>, key: string): string {
+  const value = extra[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function readVolcanoEndpoints(
+  model: string,
+  extra: unknown,
+): Record<VolcanoEndpointRole, string> {
+  const record = asRecord(extra);
+  const user =
+    readExtraString(record, VOLCANO_ENDPOINT_EXTRA_KEYS.user) || model.trim() || "";
+  return {
+    user,
+    system_image: readExtraString(record, VOLCANO_ENDPOINT_EXTRA_KEYS.system_image),
+    system_video: readExtraString(record, VOLCANO_ENDPOINT_EXTRA_KEYS.system_video),
+  };
 }

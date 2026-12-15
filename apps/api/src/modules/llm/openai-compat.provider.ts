@@ -1,20 +1,66 @@
+import { arkFetch } from "./ark-http";
+import { normalizeIntentPayload } from "./intent-normalize";
 import {
   type LlmChatMessage,
   type LlmIntentResult,
   type LlmProvider,
   LlmRecoverableError,
-  llmIntentResultSchema,
 } from "./llm.types";
 
-const INTENT_SYSTEM = `你是酒店客房服务意图解析器。只输出 JSON，不要 markdown。
-字段：intent(consult|delivery|cleaning|dining|repair|handoff|emergency|chitchat|unknown),
-service_code(string|null), slots(object), missing_slots(string[]), confidence(0-1),
-risk_flags(string[]), next_action(answer|ask_missing|confirm_task|create_task|handoff|noop),
-reply_text(string 可选)。
-不要编造缺失参数；不确定时放入 missing_slots。紧急/投诉设 risk_flags 并 next_action=handoff。`;
+/** reply_text 放最前，流式时尽早出可展示文案 */
+const INTENT_SYSTEM = `你是酒店客房 AI。只输出一个 JSON 对象，不要 markdown。
+字段顺序：reply_text, staff_summary, route, confidence, risk_flags, slots。
+route 只能是三选一：
+- chitchat：闲聊/问候/玩笑，不通知任何人，你直接自然回复。
+- room_service：客人需要客房侧履约（送水、清扫、送餐、报修、换用品等），系统会通知经理并生成任务。
+- relay：客人有问题/诉求要转达给酒店工作人员（问政策、投诉、找人、非标准服务等），系统会把原话发给经理，由经理聊天回复后你再转述。
+紧急/安全/医疗放入 risk_flags，route 用 relay。
+reply_text=对客自然短句；staff_summary=给经理看的一句话摘要。禁止输出固定菜单式话术。`;
+
+function extractPartialReplyText(buffer: string): string | null {
+  const key = buffer.indexOf('"reply_text"');
+  if (key < 0) return null;
+  const colon = buffer.indexOf(":", key);
+  if (colon < 0) return null;
+  const firstQuote = buffer.indexOf('"', colon + 1);
+  if (firstQuote < 0) return null;
+  let out = "";
+  for (let i = firstQuote + 1; i < buffer.length; i++) {
+    const ch = buffer[i];
+    if (ch === "\\") {
+      if (i + 1 >= buffer.length) break;
+      const next = buffer[i + 1];
+      if (next === "n") out += "\n";
+      else if (next === "t") out += "\t";
+      else if (next === "r") out += "\r";
+      else if (next === '"' || next === "\\") out += next;
+      else out += next;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') return out;
+    out += ch;
+  }
+  return out.length ? out : null;
+}
+
+function parseIntentJson(content: string): LlmIntentResult {
+  let json: unknown;
+  try {
+    json = JSON.parse(content);
+  } catch {
+    const match = content.match(/\{[\s\S]*\}/);
+    if (!match) throw new LlmRecoverableError("non-JSON content");
+    json = JSON.parse(match[0]);
+  }
+  const parsed = normalizeIntentPayload(json);
+  if (!parsed) throw new LlmRecoverableError("schema validation failed");
+  return parsed;
+}
 
 /**
- * OpenAI-compatible chat completions provider (Volcano Ark + DeepSeek).
+ * OpenAI-compatible chat（火山方舟 / DeepSeek）。
+ * 对客意图：stream + 关深度思考 + 同路径预热，缩短首包。
  */
 export class OpenAiCompatProvider implements LlmProvider {
   constructor(
@@ -24,12 +70,37 @@ export class OpenAiCompatProvider implements LlmProvider {
       apiKey: string;
       model: string;
       timeoutMs?: number;
+      disableThinking?: boolean;
+      serviceTierFast?: boolean;
     },
   ) {}
+
+  /** 用极小流式 chat 预热 TLS + 同路径连接 */
+  async warm(): Promise<void> {
+    if (!this.opts.apiKey || !this.opts.baseUrl || !this.opts.model) return;
+    const base = this.opts.baseUrl.replace(/\/$/, "");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4_000);
+    try {
+      const res = await arkFetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.opts.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(this.buildBody([{ role: "user", content: "hi" }], 1, true)),
+        signal: controller.signal,
+      });
+      await this.drainBody(res);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async completeIntent(input: {
     messages: LlmChatMessage[];
     timeoutMs?: number;
+    onReplyDelta?: (text: string) => void;
   }): Promise<LlmIntentResult> {
     if (!this.opts.apiKey) {
       throw new LlmRecoverableError(`${this.name} API key not configured`);
@@ -40,69 +111,167 @@ export class OpenAiCompatProvider implements LlmProvider {
 
     const base = this.opts.baseUrl.replace(/\/$/, "");
     const url = `${base}/chat/completions`;
-    const timeoutMs = input.timeoutMs ?? this.opts.timeoutMs ?? 12_000;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timeoutMs = input.timeoutMs ?? this.opts.timeoutMs ?? 8_000;
+    const started = Date.now();
 
     try {
-      const res = await fetch(url, {
+      // 只关思考；默认不加 service_tier=fast（未开通会 404，整轮被吞成本地兜底）
+      return await this.requestIntent(url, input.messages, timeoutMs, input.onReplyDelta, "think_off");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (/thinking|service_tier|ModelNotOpen|fast mode|unknown field|invalid/i.test(msg)) {
+        return this.requestIntent(url, input.messages, timeoutMs, input.onReplyDelta, "plain");
+      }
+      if (error instanceof LlmRecoverableError) throw error;
+      if (error instanceof Error && error.name === "AbortError") {
+        throw new LlmRecoverableError(
+          `${this.name} timeout after ${Date.now() - started}ms`,
+        );
+      }
+      throw new LlmRecoverableError(`${this.name} request failed`, error);
+    }
+  }
+
+  private async requestIntent(
+    url: string,
+    messages: LlmChatMessage[],
+    timeoutMs: number,
+    onReplyDelta: ((text: string) => void) | undefined,
+    mode: "think_off" | "plain",
+  ): Promise<LlmIntentResult> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await arkFetch(url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${this.opts.apiKey}`,
           "Content-Type": "application/json",
+          Accept: "text/event-stream",
         },
-        body: JSON.stringify({
-          model: this.opts.model,
-          temperature: 0.2,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: INTENT_SYSTEM },
-            ...input.messages.map((m) => ({ role: m.role, content: m.content })),
-          ],
-        }),
+        body: JSON.stringify(this.buildBody(messages, 220, true, mode)),
         signal: controller.signal,
       });
 
       if (!res.ok) {
         const text = await res.text().catch(() => "");
         throw new LlmRecoverableError(
-          `${this.name} HTTP ${res.status}: ${text.slice(0, 200)}`,
+          `${this.name} HTTP ${res.status}: ${text.slice(0, 240)}`,
         );
       }
 
-      const body = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>;
-      };
-      const content = body.choices?.[0]?.message?.content;
-      if (!content) {
+      const content = await this.readSseContent(res, (partial) => {
+        if (!onReplyDelta) return;
+        const reply = extractPartialReplyText(partial);
+        if (reply) onReplyDelta(reply);
+      });
+
+      if (!content.trim()) {
         throw new LlmRecoverableError(`${this.name} empty completion`);
       }
 
-      let json: unknown;
       try {
-        json = JSON.parse(content);
-      } catch {
-        const match = content.match(/\{[\s\S]*\}/);
-        if (!match) throw new LlmRecoverableError(`${this.name} non-JSON content`);
-        json = JSON.parse(match[0]);
+        return parseIntentJson(content);
+      } catch (error) {
+        throw new LlmRecoverableError(
+          `${this.name} ${error instanceof Error ? error.message : "parse failed"}`,
+        );
       }
-
-      const parsed = llmIntentResultSchema.safeParse(json);
-      if (!parsed.success) {
-        throw new LlmRecoverableError(`${this.name} schema validation failed`);
-      }
-      return parsed.data;
-    } catch (error) {
-      if (error instanceof LlmRecoverableError) throw error;
-      if (error instanceof Error && error.name === "AbortError") {
-        throw new LlmRecoverableError(`${this.name} timeout`);
-      }
-      throw new LlmRecoverableError(
-        `${this.name} request failed`,
-        error,
-      );
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  private buildBody(
+    messages: LlmChatMessage[],
+    maxTokens: number,
+    stream: boolean,
+    mode: "think_off" | "plain" = "think_off",
+  ) {
+    const body: Record<string, unknown> = {
+      model: this.opts.model,
+      temperature: 0.1,
+      max_tokens: maxTokens,
+      stream,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: INTENT_SYSTEM },
+        ...messages.map((m) => ({ role: m.role, content: m.content })),
+      ],
+    };
+    if (mode === "think_off" && this.opts.disableThinking !== false) {
+      body.thinking = { type: "disabled" };
+    }
+    // service_tier=fast 仅显式开启；未开通低延迟会 ModelNotOpen
+    if (mode === "think_off" && this.opts.serviceTierFast === true) {
+      body.service_tier = "fast";
+    }
+    return body;
+  }
+
+  private async drainBody(res: Response) {
+    if (!res.body) {
+      await res.text().catch(() => undefined);
+      return;
+    }
+    const reader = res.body.getReader();
+    try {
+      while (true) {
+        const { done } = await reader.read();
+        if (done) break;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  private async readSseContent(
+    res: Response,
+    onPartial: (partial: string) => void,
+  ): Promise<string> {
+    if (!res.body) {
+      return res.text();
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let carry = "";
+    let content = "";
+    let lastEmitted = "";
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        carry += decoder.decode(value, { stream: true });
+        const lines = carry.split(/\r?\n/);
+        carry = lines.pop() ?? "";
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const data = trimmed.slice(5).trim();
+          if (!data || data === "[DONE]") continue;
+          try {
+            const parsed = JSON.parse(data) as {
+              choices?: Array<{ delta?: { content?: string } }>;
+            };
+            const delta = parsed.choices?.[0]?.delta?.content;
+            if (typeof delta === "string" && delta) {
+              content += delta;
+              if (content !== lastEmitted) {
+                lastEmitted = content;
+                onPartial(content);
+              }
+            }
+          } catch {
+            /* skip malformed chunk */
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    return content;
   }
 }

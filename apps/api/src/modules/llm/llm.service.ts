@@ -1,6 +1,4 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { ErrorReasonCode } from "@hotel/domain";
-import { PersistenceError } from "../../common/persistence/errors";
 import { MockLlmProvider } from "./mock.provider";
 import {
   type LlmChatMessage,
@@ -9,10 +7,12 @@ import {
   LlmRecoverableError,
   llmIntentResultSchema,
 } from "./llm.types";
+import { normalizeIntentPayload } from "./intent-normalize";
+import { softLocalClarify } from "./local-intent-fastpath";
 import { LlmSettingsService } from "./llm-settings.service";
 
+/** 关思考后通常数秒内返回；仅整轮失败才本地兜底 */
 const DEFAULT_TIMEOUT_MS = 12_000;
-const MAX_RETRIES = 2;
 
 @Injectable()
 export class LlmService {
@@ -32,38 +32,42 @@ export class LlmService {
   }
 
   /**
-   * Run intent completion with timeout + limited retries.
-   * Never writes tasks — only returns schema-validated intent.
+   * 意图识别：主路走远端流式；超时/失败才 softLocalClarify，不重试连环。
    */
-  async completeIntent(messages: LlmChatMessage[], timeoutMs = DEFAULT_TIMEOUT_MS) {
-    let lastError: unknown;
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
-      const provider = await this.resolveProvider();
-      try {
-        const raw = await this.withTimeout(
-          provider.completeIntent({ messages, timeoutMs }),
+  async completeIntent(
+    messages: LlmChatMessage[],
+    opts?: { timeoutMs?: number; onReplyDelta?: (text: string) => void },
+  ) {
+    const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
+    const provider = await this.resolveProvider();
+    const started = Date.now();
+    try {
+      const raw = await this.withTimeout(
+        provider.completeIntent({
+          messages,
           timeoutMs,
-        );
-        const parsed = llmIntentResultSchema.safeParse(raw);
-        if (!parsed.success) {
-          throw new LlmRecoverableError("LLM output failed schema validation");
-        }
-        return parsed.data;
-      } catch (error) {
-        lastError = error;
-        this.logger.warn(
-          `llm attempt=${attempt} provider=${provider.name} err=${error instanceof Error ? error.message : "unknown"}`,
-        );
+          onReplyDelta: opts?.onReplyDelta,
+        }),
+        timeoutMs,
+      );
+      const parsed =
+        normalizeIntentPayload(raw) ??
+        (() => {
+          const direct = llmIntentResultSchema.safeParse(raw);
+          return direct.success ? direct.data : null;
+        })();
+      if (!parsed) {
+        throw new LlmRecoverableError("LLM output failed schema validation");
       }
+      this.logger.log(`llm ok provider=${provider.name} ms=${Date.now() - started}`);
+      return parsed;
+    } catch (error) {
+      this.logger.warn(
+        `llm fallback provider=${provider.name} ms=${Date.now() - started} err=${error instanceof Error ? error.message : "unknown"}`,
+      );
+      return softLocalClarify(lastUser);
     }
-    throw new PersistenceError(
-      ErrorReasonCode.DEPENDENCY_UNAVAILABLE,
-      "LLM temporarily unavailable",
-      {
-        recoverable: true,
-        detail: lastError instanceof Error ? lastError.message : "unknown",
-      },
-    );
   }
 
   private async resolveProvider(): Promise<LlmProvider> {

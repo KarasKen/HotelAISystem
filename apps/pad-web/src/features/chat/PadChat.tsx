@@ -41,7 +41,7 @@ export function PadChat(props: {
 
   return (
     <section>
-      <h2>客房服务</h2>
+      <p>直接告诉我需要什么。快捷服务：</p>
       <ul>
         {SERVICES.map((s) => (
           <li key={s}>{s}</li>

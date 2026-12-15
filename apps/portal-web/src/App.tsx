@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { defaultPage, navForRole, ROLE_LABEL } from "./roles";
 import { loadSession, saveSession, type Session } from "./session";
+import { GuestAiSurface } from "./GuestAiSurface";
 import { WeChatWorkspace, usesWeChatShell } from "./WeChatWorkspace";
 
 type LoginResponse = {
@@ -61,6 +62,10 @@ export function App() {
 
   if (usesWeChatShell(session.role)) {
     return <WeChatWorkspace session={session} onLogout={logout} />;
+  }
+
+  if (session.role === "ai" || session.role === "guest") {
+    return <GuestAiSurface session={session} onLogout={logout} />;
   }
 
   const items = navForRole(session.role);
@@ -1587,6 +1592,9 @@ type LlmProviderRow = {
   display_name: string;
   base_url: string;
   model: string;
+  endpoint_user?: string;
+  endpoint_system_image?: string;
+  endpoint_system_video?: string;
   api_key_configured: boolean;
   api_key_masked: string | null;
   billing_ak_configured?: boolean;
@@ -1604,21 +1612,47 @@ type LlmUsageRow = {
   message: string;
 };
 
+type LlmDraft = {
+  base_url: string;
+  model: string;
+  endpoint_user: string;
+  endpoint_system_image: string;
+  endpoint_system_video: string;
+  api_key: string;
+  billing_access_key_id: string;
+  billing_secret_access_key: string;
+};
+
+function emptyLlmDraft(): LlmDraft {
+  return {
+    base_url: "",
+    model: "",
+    endpoint_user: "",
+    endpoint_system_image: "",
+    endpoint_system_video: "",
+    api_key: "",
+    billing_access_key_id: "",
+    billing_secret_access_key: "",
+  };
+}
+
+function llmDraftFromRow(row: LlmProviderRow): LlmDraft {
+  return {
+    base_url: row.base_url,
+    model: row.model,
+    endpoint_user: row.endpoint_user || row.model || "",
+    endpoint_system_image: row.endpoint_system_image || "",
+    endpoint_system_video: row.endpoint_system_video || "",
+    api_key: "",
+    billing_access_key_id: "",
+    billing_secret_access_key: "",
+  };
+}
+
 function LlmPage(props: { session: Session }) {
   const [rows, setRows] = useState<LlmProviderRow[]>([]);
   const [usage, setUsage] = useState<Record<string, LlmUsageRow>>({});
-  const [drafts, setDrafts] = useState<
-    Record<
-      string,
-      {
-        base_url: string;
-        model: string;
-        api_key: string;
-        billing_access_key_id: string;
-        billing_secret_access_key: string;
-      }
-    >
-  >({});
+  const [drafts, setDrafts] = useState<Record<string, LlmDraft>>({});
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1656,15 +1690,9 @@ function LlmPage(props: { session: Session }) {
         token: props.session.accessToken,
       });
       setRows(list);
-      const next: typeof drafts = {};
+      const next: Record<string, LlmDraft> = {};
       for (const row of list) {
-        next[row.provider] = {
-          base_url: row.base_url,
-          model: row.model,
-          api_key: "",
-          billing_access_key_id: "",
-          billing_secret_access_key: "",
-        };
+        next[row.provider] = llmDraftFromRow(row);
       }
       setDrafts(next);
       setError(null);
@@ -1688,19 +1716,24 @@ function LlmPage(props: { session: Session }) {
     try {
       const body: Record<string, unknown> = {
         base_url: draft.base_url,
-        model: draft.model,
         enabled: true,
         make_default: makeDefault,
       };
-      if (draft.api_key.trim()) body.api_key = draft.api_key.trim();
       if (provider === "volcano") {
+        body.endpoint_user = draft.endpoint_user.trim();
+        body.endpoint_system_image = draft.endpoint_system_image.trim();
+        body.endpoint_system_video = draft.endpoint_system_video.trim();
+        body.model = draft.endpoint_user.trim();
         if (draft.billing_access_key_id.trim()) {
           body.billing_access_key_id = draft.billing_access_key_id.trim();
         }
         if (draft.billing_secret_access_key.trim()) {
           body.billing_secret_access_key = draft.billing_secret_access_key.trim();
         }
+      } else {
+        body.model = draft.model;
       }
+      if (draft.api_key.trim()) body.api_key = draft.api_key.trim();
       await api(`/v1/system/llm-providers/${provider}`, {
         method: "PUT",
         token: props.session.accessToken,
@@ -1740,20 +1773,14 @@ function LlmPage(props: { session: Session }) {
     <section className="panel">
       <h2>大模型配置</h2>
       <p className="muted">
-        系统管理员和运营管理员可在这里配置火山方舟（豆包）和 DeepSeek。火山方舟请填写接入点 ID（如 ep-xxxxxxxx）和 API Key。DeepSeek 可查剩余余额；火山余额需另配费用中心 AK/SK。
+        系统管理员和运营管理员可在这里配置火山方舟（豆包）和 DeepSeek。火山方舟请按用途填写不同接入点 ID（ep-xxxxxxxx）：用户端只用于对话，系统端用于经理建造 AI 账号时的形象/素材生产。DeepSeek 可查剩余余额；火山余额需另配费用中心 AK/SK。
       </p>
       {loading ? <p>加载中…</p> : null}
       {error ? <p className="error">{error}</p> : null}
       {message ? <p className="muted">{message}</p> : null}
       <div className="form-grid">
         {rows.map((row) => {
-          const draft = drafts[row.provider] ?? {
-            base_url: "",
-            model: "",
-            api_key: "",
-            billing_access_key_id: "",
-            billing_secret_access_key: "",
-          };
+          const draft = drafts[row.provider] ?? emptyLlmDraft();
           const bill = usage[row.provider];
           return (
             <div key={row.provider} className="panel" style={{ boxShadow: "none", border: "1px solid #e4e9f0" }}>
@@ -1783,16 +1810,63 @@ function LlmPage(props: { session: Session }) {
                   }
                 />
               </label>
-              <label>
-                Model / Endpoint
-                <input
-                  value={draft.model}
-                  onChange={(event) =>
-                    setDrafts({ ...drafts, [row.provider]: { ...draft, model: event.target.value } })
-                  }
-                  placeholder={row.provider === "volcano" ? "ep-xxxxxxxx" : "deepseek-chat"}
-                />
-              </label>
+              {row.provider === "volcano" ? (
+                <>
+                  <p className="muted" style={{ marginBottom: 0 }}>
+                    Model / Endpoint 分类
+                  </p>
+                  <label>
+                    用户端 · 对话（AI 账户 ↔ 客人）
+                    <input
+                      value={draft.endpoint_user}
+                      onChange={(event) =>
+                        setDrafts({
+                          ...drafts,
+                          [row.provider]: { ...draft, endpoint_user: event.target.value },
+                        })
+                      }
+                      placeholder="ep-xxxxxxxx（文本对话接入点，无需图/视频模型）"
+                    />
+                  </label>
+                  <label>
+                    系统端 · 图片/数字人形象
+                    <input
+                      value={draft.endpoint_system_image}
+                      onChange={(event) =>
+                        setDrafts({
+                          ...drafts,
+                          [row.provider]: { ...draft, endpoint_system_image: event.target.value },
+                        })
+                      }
+                      placeholder="ep-xxxxxxxx（经理建 AI 账号时生成形象）"
+                    />
+                  </label>
+                  <label>
+                    系统端 · 视频素材
+                    <input
+                      value={draft.endpoint_system_video}
+                      onChange={(event) =>
+                        setDrafts({
+                          ...drafts,
+                          [row.provider]: { ...draft, endpoint_system_video: event.target.value },
+                        })
+                      }
+                      placeholder="ep-xxxxxxxx（可选，相关视频素材）"
+                    />
+                  </label>
+                </>
+              ) : (
+                <label>
+                  Model / Endpoint
+                  <input
+                    value={draft.model}
+                    onChange={(event) =>
+                      setDrafts({ ...drafts, [row.provider]: { ...draft, model: event.target.value } })
+                    }
+                    placeholder="deepseek-chat"
+                  />
+                </label>
+              )}
               {row.provider !== "mock" ? (
                 <label>
                   API Key（留空表示不改）
@@ -2011,63 +2085,9 @@ function ChatPage(props: { session: Session }) {
 }
 
 export function PadPage(props: { session: Session }) {
-  const [text, setText] = useState("");
-  const [result, setResult] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function send() {
-    setError(null);
-    try {
-      const res = await api<{
-        intent?: { reply_text?: string };
-        reply_text?: string;
-        stage?: string;
-      }>("/v1/ai/turns", {
-        method: "POST",
-        token: props.session.accessToken,
-        body: {
-          hotel_id: props.session.hotelId,
-          branch_id: props.session.branchId,
-          text,
-        },
-      });
-      setResult(res.intent?.reply_text ?? res.reply_text ?? "已收到需求。");
-      setText("");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "发送失败");
-    }
-  }
-
-  return (
-    <section className="panel">
-      <h2>客房服务</h2>
-      <p className="muted">房间 AI 登录后，在此接收旅客的文字需求。</p>
-      <div className="row">
-        {["客房送物", "客房清洁", "维修报修", "咨询问答"].map((item) => (
-          <button key={item} type="button" onClick={() => setText(item)}>
-            {item}
-          </button>
-        ))}
-      </div>
-      <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} style={{ width: "100%" }} />
-      <div className="row">
-        <button type="button" className="primary" onClick={() => void send()}>
-          发送
-        </button>
-      </div>
-      {error ? <p className="error">{error}</p> : null}
-      {result ? <p>{result}</p> : null}
-    </section>
-  );
+  return <GuestAiSurface session={props.session} onLogout={() => undefined} />;
 }
 
 function GuestPage(props: { session: Session }) {
-  return (
-    <section className="panel">
-      <h2>远程服务</h2>
-      <p>已绑定当前住次。退房或解绑后，远程服务会停止。</p>
-      <p className="muted">住次：{props.session.stayId ?? "-"}</p>
-      <p className="muted">房间：{props.session.roomId ?? "-"}</p>
-    </section>
-  );
+  return <GuestAiSurface session={props.session} onLogout={() => undefined} />;
 }

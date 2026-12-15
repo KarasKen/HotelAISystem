@@ -733,7 +733,7 @@ model LlmProviderSetting {
   apiKeyLast4        String?  @map("api_key_last4")
   enabled            Boolean  @default(false)
   isDefault          Boolean  @default(false) @map("is_default")
-  /// Provider-specific extras (e.g. volcano endpoint / region).
+  /// Provider-specific extras (volcano: endpoint_user / endpoint_system_image / endpoint_system_video, billing AK).
   extra              Json?
   updatedByAccountId String?  @map("updated_by_account_id")
   createdAt          DateTime @default(now()) @map("created_at")

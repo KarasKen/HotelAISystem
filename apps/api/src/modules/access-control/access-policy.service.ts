@@ -158,53 +158,27 @@ export class AccessPolicyService {
     }
 
     if (actor.role === AccountRole.BRANCH_ADMIN) {
-      // Dual: branch AND source AI creator
-      if (
-        actor.branch_id === task.branch_id &&
-        task.source_ai_created_by_admin_id === actor.account_id
-      ) {
-        return { allowed: true };
-      }
-      return {
-        allowed: false,
-        reason: "branch admin task requires branch + source creator match",
-      };
+      if (actor.branch_id === task.branch_id) return { allowed: true };
+      return { allowed: false, reason: "branch admin cross-branch task denied" };
     }
 
     if (actor.role === AccountRole.STAFF) {
-      if (actor.branch_id !== task.branch_id) {
-        return { allowed: false, reason: "staff cross-branch task denied" };
-      }
-      // Self or same department — department_id comparison done by caller with actor dept
-      if (task.assignee_id === actor.account_id) return { allowed: true };
-      return {
-        allowed: false,
-        reason: "staff task not assigned to self; department check required by query layer",
-      };
+      if (actor.branch_id === task.branch_id) return { allowed: true };
+      return { allowed: false, reason: "staff cross-branch task denied" };
     }
 
     return { allowed: false, reason: "role cannot view task" };
   }
 
-  /** Staff department-aware overload used by query layer. */
+  /** Staff：本分店任务全员可见（AI 发布任务需全店履约） */
   canViewTaskForStaff(
     actor: PolicyPrincipal,
     task: TaskTarget,
-    actorDepartmentId: string | null,
+    _actorDepartmentId: string | null,
   ): PolicyDecision {
     if (actor.role !== AccountRole.STAFF) return this.canViewTask(actor, task);
-    if (actor.branch_id !== task.branch_id) {
-      return { allowed: false, reason: "staff cross-branch task denied" };
-    }
-    if (task.assignee_id === actor.account_id) return { allowed: true };
-    if (
-      actorDepartmentId &&
-      task.department_id &&
-      actorDepartmentId === task.department_id
-    ) {
-      return { allowed: true };
-    }
-    return { allowed: false, reason: "staff not related to task assignee/department" };
+    if (actor.branch_id === task.branch_id) return { allowed: true };
+    return { allowed: false, reason: "staff cross-branch task denied" };
   }
 
   canViewSensitive(actor: PolicyPrincipal): PolicyDecision {

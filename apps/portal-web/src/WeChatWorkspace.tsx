@@ -4,7 +4,6 @@ import {
   FinancePage,
   HomePage,
   OrgPage,
-  PadPage,
   PersonalSettingsPanel,
   RoomsPage,
 } from "./App";
@@ -20,6 +19,7 @@ type Person = {
   role: string;
   branch_id: string | null;
   branch_name: string | null;
+  unread_count?: number;
 };
 
 type InboxSession = {
@@ -63,6 +63,12 @@ type TaskItem = {
   priority: string;
   version: number;
   room_id: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  source_ai_name?: string | null;
+  room_number?: string | null;
+  summary?: string | null;
+  created_at?: string | null;
 };
 
 type OpenChat = {
@@ -79,6 +85,7 @@ const SERVICE_LABEL: Record<string, string> = {
   delivery: "客房送物",
   cleaning: "客房清扫",
   dining: "餐饮",
+  guest_service: "客房服务",
   repair: "维修报修",
   question: "酒店咨询",
 };
@@ -94,7 +101,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export function usesWeChatShell(role: string): boolean {
-  return role === "hotel_owner" || role === "branch_admin" || role === "staff" || role === "ai";
+  return role === "hotel_owner" || role === "branch_admin" || role === "staff";
 }
 
 function avatarText(name: string): string {
@@ -116,6 +123,16 @@ function formatTime(value: string): string {
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
+function formatDateTime(value?: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d} ${formatTime(value)}`;
+}
+
 function sessionInRegion(item: InboxSession, region: string, people: Person[]): boolean {
   if (region === "all") return true;
   if (item.kind === "group") {
@@ -133,12 +150,32 @@ function sessionInRegion(item: InboxSession, region: string, people: Person[]): 
   return item.branch_id === region;
 }
 
+const OPEN_TASK_STATUS = new Set([
+  "pending_confirm",
+  "pending_accept",
+  "in_service",
+  "manual_handle",
+  "pending_review",
+]);
+
+function loadPinnedKeys(accountId: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(`hotel_pin_${accountId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 export function WeChatWorkspace(props: { session: Session; onLogout: () => void }) {
   const [tab, setTab] = useState<"messages" | "contacts" | "tasks" | "settings">("messages");
   const [query, setQuery] = useState("");
   const [contactMode, setContactMode] = useState<"all" | "branch">("all");
   const [region, setRegion] = useState("all");
   const [regionOpen, setRegionOpen] = useState(false);
+  const [pinnedKeys, setPinnedKeys] = useState<string[]>(() => loadPinnedKeys(props.session.accountId));
   const [inbox, setInbox] = useState<Inbox | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chat, setChat] = useState<OpenChat | null>(null);
@@ -146,9 +183,13 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
   const [draft, setDraft] = useState("");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [taskFilter, setTaskFilter] = useState("all");
+  const [taskPage, setTaskPage] = useState(1);
+  const [taskPageInput, setTaskPageInput] = useState("1");
+  const [ownerHideAi, setOwnerHideAi] = useState(false);
   const [busy, setBusy] = useState(false);
+  const TASK_PAGE_SIZE = 10;
   const [settingsView, setSettingsView] = useState<
-    "menu" | "personal" | "org" | "rooms" | "finance" | "pad" | "home"
+    "menu" | "personal" | "org" | "rooms" | "finance" | "home"
   >("menu");
 
   async function loadInbox() {
@@ -156,10 +197,19 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
     setInbox(data);
   }
 
-  async function loadTasks() {
+  async function loadTasks(activeRegion = region) {
+    const branchId =
+      activeRegion !== "all"
+        ? activeRegion
+        : props.session.role === "hotel_owner"
+          ? undefined
+          : props.session.branchId;
     const data = await api<{ items: TaskItem[] }>("/v1/tasks", {
       token: props.session.accessToken,
-      query: { hotel_id: props.session.hotelId, branch_id: props.session.branchId },
+      query: {
+        hotel_id: props.session.hotelId,
+        branch_id: branchId,
+      },
     });
     setTasks(data.items ?? []);
   }
@@ -167,21 +217,33 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
   useEffect(() => {
     const saved = window.localStorage.getItem(`hotel_region_${props.session.accountId}`);
     if (saved) setRegion(saved);
+    setPinnedKeys(loadPinnedKeys(props.session.accountId));
   }, [props.session.accountId]);
+
+  function togglePin(sessionKey: string) {
+    setPinnedKeys((prev) => {
+      const next = prev.includes(sessionKey)
+        ? prev.filter((key) => key !== sessionKey)
+        : [sessionKey, ...prev];
+      window.localStorage.setItem(`hotel_pin_${props.session.accountId}`, JSON.stringify(next));
+      return next;
+    });
+  }
 
   useEffect(() => {
     loadInbox().catch((err: unknown) => setError(err instanceof Error ? err.message : "加载失败"));
     loadTasks().catch(() => undefined);
     const timer = window.setInterval(() => {
       loadInbox().catch(() => undefined);
+      loadTasks().catch(() => undefined);
       if (chat?.conversation_id) {
         void refreshMessages(chat.conversation_id);
       }
     }, 4000);
     return () => window.clearInterval(timer);
-    // Poll inbox while the workspace is open.
+    // Poll inbox/tasks while the workspace is open; reload when region changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.session.accessToken, chat?.conversation_id]);
+  }, [props.session.accessToken, chat?.conversation_id, region]);
 
   async function refreshMessages(conversationId: string) {
     const rows = await api<ChatMessage[]>(`/v1/chat/conversations/${conversationId}/messages`, {
@@ -294,11 +356,32 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
     return rows.filter((item) => sessionInRegion(item, region, peopleRows));
   }, [inbox, region]);
   const sessions = useMemo(() => {
-    if (!keyword) return regionSessions;
-    return regionSessions.filter((item) =>
-      [item.title, item.subtitle, item.last_message, item.branch_name ?? ""].join(" ").toLowerCase().includes(keyword),
-    );
-  }, [regionSessions, keyword]);
+    const scoped =
+      props.session.role === "hotel_owner" && ownerHideAi
+        ? regionSessions.filter((item) => item.kind !== "ai" && item.role !== "ai")
+        : regionSessions;
+    const filtered = keyword
+      ? scoped.filter((item) =>
+          [item.title, item.subtitle, item.last_message, item.branch_name ?? ""]
+            .join(" ")
+            .toLowerCase()
+            .includes(keyword),
+        )
+      : scoped;
+    const withPin = filtered.map((item) => ({
+      ...item,
+      pinned: pinnedKeys.includes(item.session_key) || item.pinned,
+      user_pinned: pinnedKeys.includes(item.session_key),
+    }));
+    withPin.sort((a, b) => {
+      const ap = pinnedKeys.includes(a.session_key) ? 1 : 0;
+      const bp = pinnedKeys.includes(b.session_key) ? 1 : 0;
+      if (ap !== bp) return bp - ap;
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return b.last_message_at.localeCompare(a.last_message_at);
+    });
+    return withPin;
+  }, [regionSessions, keyword, pinnedKeys, ownerHideAi, props.session.role]);
 
   const people = useMemo(() => {
     const rows = (inbox?.people ?? []).filter((item) => region === "all" || item.branch_id === region);
@@ -314,9 +397,12 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
 
   function chooseRegion(next: string) {
     setRegion(next);
+    setTaskPage(1);
+    setTaskPageInput("1");
     setRegionOpen(false);
     setChat(null);
     window.localStorage.setItem(`hotel_region_${props.session.accountId}`, next);
+    loadTasks(next).catch(() => undefined);
   }
 
   useEffect(() => {
@@ -339,7 +425,17 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
     return [...groups.entries()].map(([title, items]) => ({ title, items }));
   }, [people, contactMode]);
 
-  const visibleTasks = tasks.filter((task) => taskFilter === "all" || task.status === taskFilter);
+  const visibleTasks = tasks.filter((task) => {
+    if (region !== "all" && task.branch_id && task.branch_id !== region) return false;
+    return taskFilter === "all" || task.status === taskFilter;
+  });
+  const taskPageCount = Math.max(1, Math.ceil(visibleTasks.length / TASK_PAGE_SIZE));
+  const safeTaskPage = Math.min(Math.max(1, taskPage), taskPageCount);
+  const pagedTasks = visibleTasks.slice(
+    (safeTaskPage - 1) * TASK_PAGE_SIZE,
+    safeTaskPage * TASK_PAGE_SIZE,
+  );
+  const openTaskCount = visibleTasks.filter((task) => OPEN_TASK_STATUS.has(task.status)).length;
   const unreadTotal = regionSessions.reduce((sum, item) => sum + item.unread_count, 0);
   const regionMenu = regionOpen ? (
     <div className="wx-region-menu" role="menu">
@@ -386,6 +482,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
         </button>
         <button type="button" className={tab === "tasks" ? "active" : ""} onClick={() => setTab("tasks")}>
           任务
+          {openTaskCount > 0 ? <span className="wx-badge">{openTaskCount > 99 ? "99+" : openTaskCount}</span> : null}
         </button>
         <button
           type="button"
@@ -420,6 +517,16 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
             placeholder={tab === "messages" ? "搜索会话、群和人员" : "搜索人员"}
           />
         ) : null}
+        {tab === "messages" && props.session.role === "hotel_owner" ? (
+          <div className="wx-modes">
+            <button type="button" className={!ownerHideAi ? "active" : ""} onClick={() => setOwnerHideAi(false)}>
+              全部消息
+            </button>
+            <button type="button" className={ownerHideAi ? "active" : ""} onClick={() => setOwnerHideAi(true)}>
+              隐藏 AI 消息
+            </button>
+          </div>
+        ) : null}
         {error ? <p className="error wx-error">{error}</p> : null}
 
         {tab === "messages" ? (
@@ -439,6 +546,18 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                     </span>
                   </span>
                   {item.unread_count > 0 ? <span className="wx-badge">{item.unread_count}</span> : null}
+                </button>
+                <button
+                  type="button"
+                  className={`wx-pin ${pinnedKeys.includes(item.session_key) ? "active" : ""}`}
+                  title={pinnedKeys.includes(item.session_key) ? "取消置顶" : "置顶"}
+                  aria-label={pinnedKeys.includes(item.session_key) ? "取消置顶" : "置顶"}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    togglePin(item.session_key);
+                  }}
+                >
+                  {pinnedKeys.includes(item.session_key) ? "取消置顶" : "置顶"}
                 </button>
               </li>
             ))}
@@ -482,6 +601,9 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                         {person.branch_name ? ` · ${person.branch_name}` : ""}
                       </em>
                     </span>
+                    {(person.unread_count ?? 0) > 0 ? (
+                      <span className="wx-badge">{(person.unread_count ?? 0) > 99 ? "99+" : person.unread_count}</span>
+                    ) : null}
                   </button>
                 ))}
               </div>
@@ -564,7 +686,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
           <div className="wx-placeholder">
             <h2>消息</h2>
             <p>点开左侧会话或通讯录里的头像，即可聊天并沟通任务。</p>
-            <p className="muted">有任务的 AI 账号会置顶显示，点进去可以查看相关内容。</p>
+            <p className="muted">AI 会话预览聊天内容；任务请到任务模块查看。老板可选择隐藏 AI 消息。</p>
           </div>
         ) : null}
 
@@ -587,19 +709,39 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                 ["manual_handle", "人工处理"],
                 ["completed", "已完成"],
               ].map(([value, label]) => (
-                <button key={value} type="button" className={taskFilter === value ? "active" : ""} onClick={() => setTaskFilter(value ?? "all")}>
+                <button
+                  key={value}
+                  type="button"
+                  className={taskFilter === value ? "active" : ""}
+                  onClick={() => {
+                    setTaskFilter(value ?? "all");
+                    setTaskPage(1);
+                    setTaskPageInput("1");
+                  }}
+                >
                   {label}
                 </button>
               ))}
             </div>
-            <div className="wx-board-grid">
-              {visibleTasks.map((task) => (
-                <article key={task.id} className="wx-task-card">
-                  <strong>{SERVICE_LABEL[task.service_code] ?? task.service_code}</strong>
-                  <span>{STATUS_LABEL[task.status] ?? task.status}</span>
-                  <span className="muted">{task.priority}</span>
+            <div className="wx-task-list">
+              {pagedTasks.map((task) => (
+                <article key={task.id} className="wx-task-row">
+                  <div className="wx-task-main">
+                    <div className="wx-task-title">
+                      <strong>{SERVICE_LABEL[task.service_code] ?? task.service_code}</strong>
+                      <span className="wx-task-status">{STATUS_LABEL[task.status] ?? task.status}</span>
+                      {task.room_number ? <span className="wx-task-room">房 {task.room_number}</span> : null}
+                    </div>
+                    <div className="wx-task-meta">
+                      {task.created_at ? <span>{formatDateTime(task.created_at)}</span> : null}
+                      {task.branch_name ? <span>{task.branch_name}</span> : null}
+                      {task.source_ai_name ? <span>{task.source_ai_name}</span> : null}
+                      <span>{task.priority}</span>
+                    </div>
+                    {task.summary ? <p className="wx-task-summary">{task.summary}</p> : null}
+                  </div>
                   {props.session.role === "staff" || props.session.role === "branch_admin" || props.session.role === "hotel_owner" ? (
-                    <div className="row">
+                    <div className="wx-task-actions">
                       <button type="button" onClick={() => void act(task, "accept")}>
                         接单
                       </button>
@@ -612,6 +754,65 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
               ))}
             </div>
             {visibleTasks.length === 0 ? <p className="muted">当前没有可见任务。</p> : null}
+            {visibleTasks.length > 0 ? (
+              <div className="wx-task-pager">
+                <button
+                  type="button"
+                  disabled={safeTaskPage <= 1}
+                  onClick={() => {
+                    const next = safeTaskPage - 1;
+                    setTaskPage(next);
+                    setTaskPageInput(String(next));
+                  }}
+                >
+                  上一页
+                </button>
+                <span>
+                  第 {safeTaskPage} / {taskPageCount} 页 · 共 {visibleTasks.length} 条
+                </span>
+                <button
+                  type="button"
+                  disabled={safeTaskPage >= taskPageCount}
+                  onClick={() => {
+                    const next = safeTaskPage + 1;
+                    setTaskPage(next);
+                    setTaskPageInput(String(next));
+                  }}
+                >
+                  下一页
+                </button>
+                <label className="wx-task-goto">
+                  跳至
+                  <input
+                    type="number"
+                    min={1}
+                    max={taskPageCount}
+                    value={taskPageInput}
+                    onChange={(event) => setTaskPageInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      const parsed = Number.parseInt(taskPageInput, 10);
+                      if (!Number.isFinite(parsed)) return;
+                      const next = Math.min(Math.max(1, parsed), taskPageCount);
+                      setTaskPage(next);
+                      setTaskPageInput(String(next));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const parsed = Number.parseInt(taskPageInput, 10);
+                      if (!Number.isFinite(parsed)) return;
+                      const next = Math.min(Math.max(1, parsed), taskPageCount);
+                      setTaskPage(next);
+                      setTaskPageInput(String(next));
+                    }}
+                  >
+                    确定
+                  </button>
+                </label>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -655,12 +856,6 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                   {props.session.role === "hotel_owner" ? (
                     <button type="button" className="settings-item" onClick={() => setSettingsView("finance")}>
                       <span>积分与余额</span>
-                      <span className="muted">›</span>
-                    </button>
-                  ) : null}
-                  {props.session.role === "ai" ? (
-                    <button type="button" className="settings-item" onClick={() => setSettingsView("pad")}>
-                      <span>客房服务</span>
                       <span className="muted">›</span>
                     </button>
                   ) : null}
@@ -708,14 +903,6 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                 <FinancePage session={props.session} />
               </>
             ) : null}
-            {settingsView === "pad" ? (
-              <>
-                <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
-                  ← 返回设置
-                </button>
-                <PadPage session={props.session} />
-              </>
-            ) : null}
           </div>
         ) : null}
       </section>
@@ -723,12 +910,14 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
       <nav className="wx-tabs">
         <button type="button" className={tab === "messages" ? "active" : ""} onClick={() => { setTab("messages"); setChat(null); }}>
           消息
+          {unreadTotal > 0 ? <span className="wx-badge">{unreadTotal > 99 ? "99+" : unreadTotal}</span> : null}
         </button>
         <button type="button" className={tab === "contacts" ? "active" : ""} onClick={() => { setTab("contacts"); setChat(null); }}>
           通讯录
         </button>
         <button type="button" className={tab === "tasks" ? "active" : ""} onClick={() => { setTab("tasks"); setChat(null); }}>
           任务
+          {openTaskCount > 0 ? <span className="wx-badge">{openTaskCount > 99 ? "99+" : openTaskCount}</span> : null}
         </button>
         <button
           type="button"

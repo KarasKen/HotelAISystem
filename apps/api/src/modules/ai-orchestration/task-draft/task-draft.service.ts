@@ -22,6 +22,7 @@ export interface TaskDraft {
   idempotency_key: string;
   conversation_id?: string;
   message_id?: string;
+  room_id?: string | null;
   task_id?: string;
   summary: string;
   created_at: string;
@@ -64,13 +65,25 @@ export class TaskDraftService {
     slots: Record<string, unknown>;
     conversation_id?: string;
     message_id?: string;
+    room_id?: string | null;
   }): Promise<TaskDraft> {
-    const snapshot = await this.catalog.getPublishedSnapshot(
+    let snapshot = await this.catalog.getPublishedSnapshot(
       input.hotel_id,
       input.service_code,
     );
     if (!snapshot) {
-      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Published service not found");
+      // 新开酒店常未配置目录：自动补齐内置服务后再试一次
+      await this.catalog.ensurePublishedBuiltins(input.hotel_id, input.branch_id);
+      snapshot = await this.catalog.getPublishedSnapshot(
+        input.hotel_id,
+        input.service_code,
+      );
+    }
+    if (!snapshot) {
+      throw new PersistenceError(
+        ErrorReasonCode.NOT_FOUND,
+        "本酒店尚未发布该服务，请在管理端配置服务目录后再试",
+      );
     }
     const rules = (snapshot.rules ?? {}) as unknown as ServiceRules;
     const strategy = rules.confirm_strategy ?? "guest_confirm";
@@ -87,6 +100,7 @@ export class TaskDraftService {
       idempotency_key: `draft:${randomUUID()}`,
       conversation_id: input.conversation_id,
       message_id: input.message_id,
+      room_id: input.room_id ?? null,
       summary: this.summarize(input.service_code, input.slots),
       created_at: now,
       updated_at: now,
@@ -155,7 +169,12 @@ export class TaskDraftService {
   }
 
   private summarize(code: string, slots: Record<string, unknown>) {
-    const parts = Object.entries(slots).map(([k, v]) => `${k}=${String(v)}`);
+    const summary = typeof slots.summary === "string" ? slots.summary.trim() : "";
+    const guest = typeof slots.guest_text === "string" ? slots.guest_text.trim() : "";
+    if (summary || guest) return summary || guest;
+    const parts = Object.entries(slots)
+      .filter(([k]) => k !== "guest_text" && k !== "summary")
+      .map(([k, v]) => `${k}=${String(v)}`);
     return `服务 ${code}${parts.length ? `（${parts.join(", ")}）` : ""}`;
   }
 }

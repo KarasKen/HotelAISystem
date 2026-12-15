@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { config as loadDotenv } from "dotenv";
 import { hash } from "bcryptjs";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient, type Prisma } from "@prisma/client";
 
 loadDotenv({ path: resolve(process.cwd(), "../../.env") });
 loadDotenv({ path: resolve(process.cwd(), ".env") });
@@ -19,6 +19,102 @@ async function passwordHash(pw: string) {
 
 function codeHash(value: string) {
   return createHash("sha256").update(value).digest("hex");
+}
+
+const BUILTIN_SERVICES = [
+  {
+    code: "delivery",
+    displayName: "客房送物",
+    rules: {
+      required_params: [
+        { key: "item", label: "物品", type: "string" },
+        { key: "quantity", label: "数量", type: "number", unit: "份" },
+      ],
+      confirm_strategy: "guest_confirm",
+      sla: { accept_minutes: 5, complete_minutes: 20 },
+    },
+  },
+  {
+    code: "cleaning",
+    displayName: "客房清扫",
+    rules: {
+      required_params: [{ key: "preferred_time", label: "希望时间", type: "string" }],
+      confirm_strategy: "guest_confirm",
+    },
+  },
+  {
+    code: "dining",
+    displayName: "餐饮送餐",
+    rules: {
+      required_params: [{ key: "dish", label: "菜品", type: "string" }],
+      confirm_strategy: "guest_confirm",
+    },
+  },
+  {
+    code: "repair",
+    displayName: "维修报修",
+    rules: {
+      required_params: [{ key: "symptom", label: "故障现象", type: "string" }],
+      confirm_strategy: "guest_confirm",
+    },
+  },
+  {
+    code: "question",
+    displayName: "酒店咨询",
+    rules: { required_params: [], confirm_strategy: "none" },
+  },
+  {
+    code: "guest_service",
+    displayName: "客人服务需求",
+    rules: {
+      required_params: [{ key: "guest_text", label: "客人原话", type: "string" }],
+      confirm_strategy: "none",
+      sla: { accept_minutes: 5, complete_minutes: 30 },
+    },
+  },
+] as const;
+
+async function ensureBuiltinServices(hotelId: string) {
+  const hotel = await prisma.hotel.findUnique({ where: { id: hotelId } });
+  if (!hotel) return;
+  const branch = await prisma.hotelBranch.findFirst({
+    where: { hotelId },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!branch) return;
+  let dept = await prisma.department.findFirst({
+    where: { hotelId, branchId: branch.id, status: "active" },
+  });
+  if (!dept) {
+    dept = await prisma.department.create({
+      data: {
+        hotelOwnerId: hotel.hotelOwnerId,
+        hotelId,
+        branchId: branch.id,
+        displayName: "客房服务",
+        code: "room_service",
+        status: "active",
+      },
+    });
+  }
+  for (const def of BUILTIN_SERVICES) {
+    const published = await prisma.serviceItem.findFirst({
+      where: { hotelId, code: def.code, status: "published" },
+    });
+    if (published) continue;
+    await prisma.serviceItem.create({
+      data: {
+        hotelOwnerId: hotel.hotelOwnerId,
+        hotelId,
+        branchId: null,
+        code: def.code,
+        displayName: def.displayName,
+        departmentId: dept.id,
+        rules: def.rules as unknown as Prisma.InputJsonValue,
+        status: "published",
+      },
+    });
+  }
 }
 
 async function main() {
@@ -61,7 +157,10 @@ async function main() {
         },
       });
     }
-    console.log("seed accounts already exist; demo password hashes and guest code refreshed");
+    if (existing.hotelId) {
+      await ensureBuiltinServices(existing.hotelId);
+    }
+    console.log("seed accounts already exist; demo password hashes, guest code, services refreshed");
     return;
   }
 
@@ -307,6 +406,8 @@ async function main() {
       moneyBalanceCents: 500000n,
     },
   });
+
+  await ensureBuiltinServices(hotel.id);
 
   console.log(
     JSON.stringify(

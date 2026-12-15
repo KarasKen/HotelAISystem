@@ -35,21 +35,33 @@ export class TaskQueryService {
       where,
       orderBy: [{ createdAt: "desc" }],
       take: Math.min(query.limit ?? 50, 100),
+      include: {
+        branch: { select: { displayName: true } },
+        room: { select: { roomNumber: true, displayName: true } },
+        sourceAi: { select: { displayName: true } },
+      },
       ...(query.cursor
         ? { cursor: { id: query.cursor }, skip: 1 }
         : {}),
     });
     return {
-      items: rows.map((row) => this.projectList(actor, this.tasks.toDto(row))),
+      items: rows.map((row) => this.projectList(actor, this.enrichDto(row))),
       next_cursor: rows.length ? rows[rows.length - 1]?.id ?? null : null,
     };
   }
 
   async get(actor: AuthPrincipal, id: string) {
-    const task = await this.prisma.task.findUnique({ where: { id } });
+    const task = await this.prisma.task.findUnique({
+      where: { id },
+      include: {
+        branch: { select: { displayName: true } },
+        room: { select: { roomNumber: true, displayName: true } },
+        sourceAi: { select: { displayName: true } },
+      },
+    });
     if (!task) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Task not found");
     this.assertView(actor, task);
-    return this.projectDetail(actor, this.tasks.toDto(task));
+    return this.projectDetail(actor, this.enrichDto(task));
   }
 
   async events(actor: AuthPrincipal, taskId: string) {
@@ -96,18 +108,14 @@ export class TaskQueryService {
       if (query.hotel_id) where.hotelId = query.hotel_id;
       if (query.branch_id) where.branchId = query.branch_id;
     } else if (actor.role === AccountRole.BRANCH_ADMIN) {
-      // Dual scope required — single condition insufficient
+      // AI 发布的任务：本分店全员可见（不按创建经理再隔离）
       where.branchId = actor.branch_id ?? undefined;
-      where.sourceAiCreatedByAdminId = actor.account_id;
       if (query.branch_id && query.branch_id !== actor.branch_id) {
         where.id = "__none__";
       }
     } else if (actor.role === AccountRole.STAFF) {
+      // 本分店任务全员可见，便于接单履约
       where.branchId = actor.branch_id ?? undefined;
-      where.OR = [
-        { assigneeId: actor.account_id },
-        ...(query.department_id ? [{ departmentId: query.department_id }] : []),
-      ];
     } else if (actor.role === AccountRole.AI) {
       where.branchId = actor.branch_id ?? undefined;
       where.hotelId = actor.hotel_id ?? undefined;
@@ -173,7 +181,69 @@ export class TaskQueryService {
     }
   }
 
-  private projectList(actor: AuthPrincipal, task: ReturnType<TaskService["toDto"]>) {
+  private enrichDto(
+    task: {
+      id: string;
+      hotelOwnerId: string;
+      hotelId: string;
+      branchId: string;
+      sourceAiCreatedByAdminId: string | null;
+      sourceAiInstanceId: string | null;
+      serviceItemId: string;
+      serviceCode: string;
+      status: string;
+      channel: string;
+      priority: string;
+      roomId: string | null;
+      stayId: string | null;
+      assigneeId: string | null;
+      departmentId: string | null;
+      configSnapshot: Prisma.JsonValue | null;
+      version: number;
+      createdAt: Date;
+      updatedAt: Date;
+      branch?: { displayName: string } | null;
+      room?: { roomNumber: string; displayName: string } | null;
+      sourceAi?: { displayName: string } | null;
+    },
+  ) {
+    const base = this.tasks.toDto(task);
+    const slots = this.readSlots(task.configSnapshot);
+    const summary =
+      this.asTrimmedString(slots.summary) ||
+      this.asTrimmedString(slots.guest_text) ||
+      null;
+    const roomNumber =
+      task.room?.roomNumber ||
+      this.asTrimmedString(slots.room_label) ||
+      task.room?.displayName ||
+      null;
+    return {
+      ...base,
+      branch_name: task.branch?.displayName ?? null,
+      source_ai_name: task.sourceAi?.displayName ?? null,
+      room_number: roomNumber,
+      summary,
+    };
+  }
+
+  private readSlots(snapshot: Prisma.JsonValue | null): Record<string, unknown> {
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return {};
+    const slots = (snapshot as Record<string, unknown>).slots;
+    if (!slots || typeof slots !== "object" || Array.isArray(slots)) return {};
+    return slots as Record<string, unknown>;
+  }
+
+  private asTrimmedString(value: unknown): string | null {
+    if (typeof value !== "string") return null;
+    const text = value.trim();
+    return text || null;
+  }
+
+  private projectList(
+    actor: AuthPrincipal,
+    task: ReturnType<TaskQueryService["enrichDto"]>,
+  ) {
     const base = { ...task };
     if (actor.role !== AccountRole.HOTEL_OWNER) {
       // Strip sensitive commercial fields if ever present in snapshot
@@ -187,7 +257,7 @@ export class TaskQueryService {
     return base;
   }
 
-  private projectDetail(actor: AuthPrincipal, task: ReturnType<TaskService["toDto"]>) {
+  private projectDetail(actor: AuthPrincipal, task: ReturnType<TaskQueryService["enrichDto"]>) {
     return this.projectList(actor, task);
   }
 }

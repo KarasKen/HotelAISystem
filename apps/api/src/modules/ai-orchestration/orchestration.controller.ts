@@ -1,9 +1,25 @@
-import { Body, Controller, Param, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Query, Res, UseGuards } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
+import type { Response } from "express";
 import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { OrchestrationService } from "./orchestration.service";
 import { TaskDraftService } from "./task-draft/task-draft.service";
+
+type TurnBody = {
+  hotel_id: string;
+  branch_id: string;
+  text: string;
+  conversation_id?: string;
+  message_id?: string;
+  prior_slots?: Record<string, unknown>;
+  hotel_handoff_script?: string;
+  room_id?: string | null;
+};
+
+function writeSse(res: Response, event: string, data: unknown) {
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
 
 @Controller("v1/ai")
 @UseGuards(AuthGuard)
@@ -14,20 +30,52 @@ export class OrchestrationController {
   ) {}
 
   @Post("turns")
-  turn(
-    @CurrentPrincipal() principal: AuthPrincipal,
-    @Body()
-    body: {
-      hotel_id: string;
-      branch_id: string;
-      text: string;
-      conversation_id?: string;
-      message_id?: string;
-      prior_slots?: Record<string, unknown>;
-      hotel_handoff_script?: string;
-    },
-  ) {
+  turn(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: TurnBody) {
     return this.orchestration.handleTurn(principal, body);
+  }
+
+  /**
+   * 流式对客回合：先推 reply delta（首包），结束再推完整 turn。
+   */
+  @Post("turns/stream")
+  async turnStream(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Body() body: TurnBody,
+    @Res() res: Response,
+  ) {
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+
+    let lastDelta = "";
+    try {
+      const result = await this.orchestration.handleTurn(principal, {
+        ...body,
+        onReplyDelta: (text) => {
+          if (!text || text === lastDelta) return;
+          lastDelta = text;
+          writeSse(res, "delta", { reply_text: text });
+        },
+      });
+      writeSse(res, "done", result);
+    } catch (error) {
+      writeSse(res, "error", {
+        message: error instanceof Error ? error.message : "turn failed",
+      });
+    } finally {
+      res.end();
+    }
+  }
+
+  /** 经理在 AI 会话中的回复，供对客转述 */
+  @Get("staff-replies")
+  staffReplies(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Query("after_message_id") afterMessageId?: string,
+  ) {
+    return this.orchestration.listStaffReplies(principal, afterMessageId ?? null);
   }
 
   @Post("drafts/:id/confirm")

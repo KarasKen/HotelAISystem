@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { loadClientEnv } from "@hotel/config";
-import { AppShell } from "@hotel/ui";
 import { PadChat, type PadUiState } from "./features/chat/PadChat";
-import { TaskProgress } from "./features/task-progress/TaskProgress";
+import { RoomTicker } from "./features/task-progress/RoomTicker";
 
 const clientEnv = loadClientEnv({
   API_BASE_URL: import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000",
@@ -10,31 +9,40 @@ const clientEnv = loadClientEnv({
 
 export function App() {
   const [state, setState] = useState<PadUiState>("ready");
+  const notices = useMemo(
+    () => [
+      { id: "svc-1", kind: "service" as const, text: "客房清扫 · 已派遣·待接单" },
+      { id: "hotel-1", kind: "hotel" as const, text: "酒店通知：23:00–07:00 请保持安静" },
+    ],
+    [],
+  );
+
   return (
-    <AppShell title="客房 Pad" subtitle={`API ${clientEnv.API_BASE_URL}`}>
-      <PadChat
-        state={state}
-        missingSlots={["数量", "送达时间"]}
-        confirmSummary="毛巾 x2 · 今晚 21:00"
-        knowledgeSource="酒店知识库 v3"
-        onSend={() => setState("confirm")}
-        onConfirm={() => setState("ready")}
-        onEscalate={() => setState("emergency")}
-      />
-      <TaskProgress
-        taskId="demo-task"
-        status="awaiting_guest_confirm"
-        timeline={[
-          { event_id: "e1", status: "created", at: "10:00" },
-          { event_id: "e1", status: "created", at: "10:00" },
-          { event_id: "e2", status: "accepted", at: "10:05" },
-        ]}
-        stayActive
-        deviceOnline
-        onConfirmDone={() => undefined}
-        onUnresolved={() => undefined}
-        onHuman={() => setState("emergency")}
-      />
-    </AppShell>
+    <div className="pad-guest-shell">
+      <header className="pad-guest-head">
+        <div>
+          <strong>客房 AI</strong>
+          <div className="muted">单页对客 · API {clientEnv.API_BASE_URL}</div>
+        </div>
+      </header>
+      <main className="pad-guest-main">
+        <PadChat
+          state={state}
+          missingSlots={["数量", "送达时间"]}
+          confirmSummary="毛巾 x2 · 今晚 21:00"
+          knowledgeSource="酒店知识库 v3"
+          onSend={() => setState("confirm")}
+          onConfirm={() => setState("ready")}
+          onEscalate={() => setState("emergency")}
+        />
+        <aside className="pad-guest-figure" aria-hidden="true">
+          <div className="pad-guest-figure-card">
+            <span>A</span>
+            <em>AI 形象</em>
+          </div>
+        </aside>
+      </main>
+      <RoomTicker notices={notices} />
+    </div>
   );
 }

@@ -7,6 +7,9 @@ type ProviderRow = {
   display_name: string;
   base_url: string;
   model: string;
+  endpoint_user?: string;
+  endpoint_system_image?: string;
+  endpoint_system_video?: string;
   api_key_configured: boolean;
   api_key_masked: string | null;
   billing_ak_configured?: boolean;
@@ -25,38 +28,58 @@ type UsageRow = {
   message: string;
 };
 
+type Draft = {
+  base_url: string;
+  model: string;
+  endpoint_user: string;
+  endpoint_system_image: string;
+  endpoint_system_video: string;
+  api_key: string;
+  billing_access_key_id: string;
+  billing_secret_access_key: string;
+};
+
+function emptyDraft(): Draft {
+  return {
+    base_url: "",
+    model: "",
+    endpoint_user: "",
+    endpoint_system_image: "",
+    endpoint_system_video: "",
+    api_key: "",
+    billing_access_key_id: "",
+    billing_secret_access_key: "",
+  };
+}
+
+function draftFromRow(row: ProviderRow): Draft {
+  return {
+    base_url: row.base_url,
+    model: row.model,
+    endpoint_user: row.endpoint_user || row.model || "",
+    endpoint_system_image: row.endpoint_system_image || "",
+    endpoint_system_video: row.endpoint_system_video || "",
+    api_key: "",
+    billing_access_key_id: "",
+    billing_secret_access_key: "",
+  };
+}
+
 export function LlmProvidersPage() {
   const [rows, setRows] = useState<ProviderRow[]>([]);
   const [usage, setUsage] = useState<Record<string, UsageRow>>({});
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [drafts, setDrafts] = useState<
-    Record<
-      string,
-      {
-        base_url: string;
-        model: string;
-        api_key: string;
-        billing_access_key_id: string;
-        billing_secret_access_key: string;
-      }
-    >
-  >({});
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
 
   async function reload() {
     try {
       const list = await api.request<ProviderRow[]>("GET", "/v1/system/llm-providers");
       setRows(list);
-      const next: typeof drafts = {};
+      const next: Record<string, Draft> = {};
       for (const row of list) {
-        next[row.provider] = {
-          base_url: row.base_url,
-          model: row.model,
-          api_key: "",
-          billing_access_key_id: "",
-          billing_secret_access_key: "",
-        };
+        next[row.provider] = draftFromRow(row);
       }
       setDrafts(next);
       setError(null);
@@ -109,19 +132,24 @@ export function LlmProvidersPage() {
     try {
       const body: Record<string, unknown> = {
         base_url: draft.base_url,
-        model: draft.model,
         enabled: true,
         make_default: makeDefault,
       };
-      if (draft.api_key.trim()) body.api_key = draft.api_key.trim();
       if (provider === "volcano") {
+        body.endpoint_user = draft.endpoint_user.trim();
+        body.endpoint_system_image = draft.endpoint_system_image.trim();
+        body.endpoint_system_video = draft.endpoint_system_video.trim();
+        body.model = draft.endpoint_user.trim();
         if (draft.billing_access_key_id.trim()) {
           body.billing_access_key_id = draft.billing_access_key_id.trim();
         }
         if (draft.billing_secret_access_key.trim()) {
           body.billing_secret_access_key = draft.billing_secret_access_key.trim();
         }
+      } else {
+        body.model = draft.model;
       }
+      if (draft.api_key.trim()) body.api_key = draft.api_key.trim();
       await api.request("PUT", `/v1/system/llm-providers/${provider}`, { body });
       setMessage(makeDefault ? `${provider} 已设为默认并启用` : `${provider} 已保存`);
       await reload();
@@ -157,20 +185,14 @@ export function LlmProvidersPage() {
     <section className="panel">
       <h2>大模型配置</h2>
       <p className="muted">
-        在这里配置火山方舟（豆包）和 DeepSeek。密钥只保存在服务端加密配置里，页面不会回传明文。火山方舟的 Model /
-        Endpoint 请填写接入点 ID，例如 ep-xxxxxxxx。DeepSeek 可用 API Key 查剩余余额；火山余额需另配费用中心
-        AK/SK。
+        在这里配置火山方舟（豆包）和 DeepSeek。密钥只保存在服务端加密配置里，页面不会回传明文。火山方舟请按用途填写不同接入点
+        ID（ep-xxxxxxxx）：用户端只用于对话，系统端用于经理建造 AI 账号时的形象/素材生产。DeepSeek 可用 API Key
+        查剩余余额；火山余额需另配费用中心 AK/SK。
       </p>
       {error ? <p className="error">{error}</p> : null}
       {message ? <p className="muted">{message}</p> : null}
       {rows.map((row) => {
-        const draft = drafts[row.provider] ?? {
-          base_url: "",
-          model: "",
-          api_key: "",
-          billing_access_key_id: "",
-          billing_secret_access_key: "",
-        };
+        const draft = drafts[row.provider] ?? emptyDraft();
         const bill = usage[row.provider];
         return (
           <div key={row.provider} className="provider">
@@ -200,16 +222,63 @@ export function LlmProvidersPage() {
                 }
               />
             </label>
-            <label>
-              Model / Endpoint
-              <input
-                value={draft.model}
-                onChange={(event) =>
-                  setDrafts({ ...drafts, [row.provider]: { ...draft, model: event.target.value } })
-                }
-                placeholder={row.provider === "volcano" ? "ep-xxxxxxxx" : "deepseek-chat"}
-              />
-            </label>
+            {row.provider === "volcano" ? (
+              <>
+                <p className="muted" style={{ marginBottom: 0 }}>
+                  Model / Endpoint 分类
+                </p>
+                <label>
+                  用户端 · 对话（AI 账户 ↔ 客人）
+                  <input
+                    value={draft.endpoint_user}
+                    onChange={(event) =>
+                      setDrafts({
+                        ...drafts,
+                        [row.provider]: { ...draft, endpoint_user: event.target.value },
+                      })
+                    }
+                    placeholder="ep-xxxxxxxx（文本对话接入点，无需图/视频模型）"
+                  />
+                </label>
+                <label>
+                  系统端 · 图片/数字人形象
+                  <input
+                    value={draft.endpoint_system_image}
+                    onChange={(event) =>
+                      setDrafts({
+                        ...drafts,
+                        [row.provider]: { ...draft, endpoint_system_image: event.target.value },
+                      })
+                    }
+                    placeholder="ep-xxxxxxxx（经理建 AI 账号时生成形象）"
+                  />
+                </label>
+                <label>
+                  系统端 · 视频素材
+                  <input
+                    value={draft.endpoint_system_video}
+                    onChange={(event) =>
+                      setDrafts({
+                        ...drafts,
+                        [row.provider]: { ...draft, endpoint_system_video: event.target.value },
+                      })
+                    }
+                    placeholder="ep-xxxxxxxx（可选，相关视频素材）"
+                  />
+                </label>
+              </>
+            ) : (
+              <label>
+                Model / Endpoint
+                <input
+                  value={draft.model}
+                  onChange={(event) =>
+                    setDrafts({ ...drafts, [row.provider]: { ...draft, model: event.target.value } })
+                  }
+                  placeholder="deepseek-chat"
+                />
+              </label>
+            )}
             {row.provider !== "mock" ? (
               <label>
                 API Key（留空表示不改）

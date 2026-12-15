@@ -417,18 +417,43 @@ export class AuthService {
     });
   }
 
+  private accessAccountCache = new Map<
+    string,
+    { at: number; sessionVersion: number; active: boolean }
+  >();
+
   async resolveAccessToken(authorizationHeader?: string): Promise<AuthPrincipal> {
     if (!authorizationHeader?.startsWith("Bearer ")) {
       throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Missing bearer token");
     }
     const token = authorizationHeader.slice("Bearer ".length).trim();
     const payload = this.tokens.verifyAccess(token);
-    const account = await this.prisma.account.findUnique({ where: { id: payload.account_id } });
-    if (!account) {
-      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Account not found");
+    const cached = this.accessAccountCache.get(payload.account_id);
+    let sessionVersion: number;
+    if (cached && Date.now() - cached.at < 2_000) {
+      if (!cached.active) {
+        throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Account not found");
+      }
+      sessionVersion = cached.sessionVersion;
+    } else {
+      const account = await this.prisma.account.findUnique({ where: { id: payload.account_id } });
+      if (!account) {
+        this.accessAccountCache.set(payload.account_id, {
+          at: Date.now(),
+          sessionVersion: -1,
+          active: false,
+        });
+        throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Account not found");
+      }
+      this.assertAccountActive(account);
+      sessionVersion = account.sessionVersion;
+      this.accessAccountCache.set(payload.account_id, {
+        at: Date.now(),
+        sessionVersion,
+        active: true,
+      });
     }
-    this.assertAccountActive(account);
-    if (account.sessionVersion !== payload.session_version) {
+    if (sessionVersion !== payload.session_version) {
       throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Session has been revoked");
     }
     return {

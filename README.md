@@ -70,7 +70,7 @@ pnpm dev:platform
 系统默认使用本地 Mock。系统管理员（`system_admin` / `ops_admin`）可在统一网页的「大模型」页或 API 配置：
 
 - `GET/PUT /v1/system/llm-providers`
-- `PUT /v1/system/llm-providers/volcano` — `api_key`、`model`（方舟接入点 `ep-...`）、`base_url`
+- `PUT /v1/system/llm-providers/volcano` — `api_key`、`endpoint_user` / `endpoint_system_image` / `endpoint_system_video`（方舟 `ep-...`）、`base_url`；`model` 与用户端同步
 - `PUT /v1/system/llm-providers/deepseek` — `api_key`、`model`（如 `deepseek-chat`）
 - `POST /v1/system/llm-providers/:provider/default` — 设为默认
 - `POST /v1/system/llm-providers/:provider/test` — 探测调用

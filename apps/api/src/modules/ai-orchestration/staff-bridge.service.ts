@@ -1,0 +1,372 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import type { AuthPrincipal } from "@hotel/contracts";
+import { AccountRole, ConversationType, ErrorReasonCode } from "@hotel/domain";
+import { PersistenceError } from "../../common/persistence/errors";
+import { ChatMessagesService } from "../chat/messages/chat-messages.service";
+import { PrismaService } from "../../prisma/prisma.service";
+
+/** AI ↔ 经理直聊：通知与转达 */
+@Injectable()
+export class StaffBridgeService {
+  private readonly logger = new Logger(StaffBridgeService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly messages: ChatMessagesService,
+  ) {}
+
+  /** 优先本店创建该 AI 的经理，其次本店任意经理，再次老板 */
+  async resolveManager(input: {
+    hotel_id: string;
+    branch_id: string;
+    ai_account_id: string;
+  }) {
+    const ai = await this.prisma.account.findUnique({
+      where: { id: input.ai_account_id },
+      select: { createdByAdminId: true },
+    });
+    if (ai?.createdByAdminId) {
+      const creator = await this.prisma.account.findFirst({
+        where: {
+          id: ai.createdByAdminId,
+          hotelId: input.hotel_id,
+          status: "active",
+          role: { in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER] },
+        },
+      });
+      if (creator) return creator;
+    }
+
+    const branchAdmin = await this.prisma.account.findFirst({
+      where: {
+        hotelId: input.hotel_id,
+        branchId: input.branch_id,
+        role: AccountRole.BRANCH_ADMIN,
+        status: "active",
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    if (branchAdmin) return branchAdmin;
+
+    const owner = await this.prisma.account.findFirst({
+      where: {
+        hotelId: input.hotel_id,
+        role: AccountRole.HOTEL_OWNER,
+        status: "active",
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    if (owner) return owner;
+
+    throw new PersistenceError(
+      ErrorReasonCode.NOT_FOUND,
+      "未找到可通知的经理或老板账号",
+    );
+  }
+
+  private async resolveAiInstanceId(actor: AuthPrincipal, branchId: string) {
+    const contact = await this.prisma.contact.findFirst({
+      where: {
+        hotelId: actor.hotel_id ?? undefined,
+        accountId: actor.account_id,
+        aiInstanceId: { not: null },
+      },
+      select: { aiInstanceId: true },
+    });
+    if (contact?.aiInstanceId) return contact.aiInstanceId;
+    const account = await this.prisma.account.findUnique({
+      where: { id: actor.account_id },
+      select: { displayName: true },
+    });
+    const instance = await this.prisma.aIInstance.findFirst({
+      where: {
+        hotelId: actor.hotel_id ?? undefined,
+        branchId,
+        displayName: account?.displayName,
+        status: "active",
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return instance?.id ?? null;
+  }
+
+  async ensureConversation(
+    actor: AuthPrincipal,
+    peerAccountId: string,
+    branchId: string,
+    opts?: { peerCanSend?: boolean },
+  ) {
+    if (!actor.hotel_id || !actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "当前账号没有酒店范围");
+    }
+    const peerCanSend = opts?.peerCanSend ?? true;
+    const aiInstanceId = await this.resolveAiInstanceId(actor, branchId);
+    // 与通讯录/会话列表一致：ai:{instanceId}:{peerAccountId}
+    const peerKey = aiInstanceId
+      ? `ai:${aiInstanceId}:${peerAccountId}`
+      : this.directKey(actor.account_id, peerAccountId);
+    let conversation = await this.prisma.conversation.findFirst({
+      where: { hotelId: actor.hotel_id, peerKey },
+      include: { members: true },
+    });
+    if (!conversation) {
+      conversation = await this.prisma.conversation.findFirst({
+        where: {
+          hotelId: actor.hotel_id,
+          type: ConversationType.AI_STAFF,
+          members: { some: { accountId: actor.account_id } },
+          AND: [{ members: { some: { accountId: peerAccountId } } }],
+        },
+        include: { members: true },
+      });
+    }
+    if (!conversation) {
+      conversation = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.conversation.create({
+          data: {
+            hotelOwnerId: actor.hotel_owner_id!,
+            hotelId: actor.hotel_id!,
+            branchId,
+            type: ConversationType.AI_STAFF,
+            peerKey,
+            createdByAdminId: null,
+          },
+        });
+        await tx.conversationMember.createMany({
+          data: [
+            {
+              conversationId: created.id,
+              accountId: actor.account_id,
+              canSend: true,
+              unreadCount: 0,
+            },
+            {
+              conversationId: created.id,
+              accountId: peerAccountId,
+              canSend: peerCanSend,
+              unreadCount: 0,
+            },
+          ],
+        });
+        return tx.conversation.findUniqueOrThrow({
+          where: { id: created.id },
+          include: { members: true },
+        });
+      });
+    } else {
+      await this.ensureMember(conversation.id, actor.account_id, true);
+      await this.ensureMember(conversation.id, peerAccountId, peerCanSend);
+      if (!conversation.peerKey || conversation.peerKey !== peerKey) {
+        await this.prisma.conversation.update({
+          where: { id: conversation.id },
+          data: { peerKey },
+        });
+      }
+    }
+    return conversation;
+  }
+
+  /** 本店全部服务员 */
+  private async listBranchStaff(input: {
+    hotel_id: string;
+    branch_id: string;
+  }) {
+    return this.prisma.account.findMany({
+      where: {
+        hotelId: input.hotel_id,
+        branchId: input.branch_id,
+        role: AccountRole.STAFF,
+        status: "active",
+      },
+      select: { id: true, displayName: true },
+    });
+  }
+
+  async notifyManager(
+    actor: AuthPrincipal,
+    input: {
+      branch_id: string;
+      kind: "room_service" | "relay";
+      guest_text: string;
+      summary?: string;
+      task_id?: string | null;
+      room_label?: string | null;
+    },
+  ) {
+    const manager = await this.resolveManager({
+      hotel_id: actor.hotel_id!,
+      branch_id: input.branch_id,
+      ai_account_id: actor.account_id,
+    });
+    const room = input.room_label ? `（${input.room_label}）` : "";
+    const head =
+      input.kind === "room_service"
+        ? `【客房服务】客人提出服务需求${room}`
+        : `【客人转达】请协助回复客人${room}`;
+    const lines = [
+      head,
+      input.summary ? `摘要：${input.summary}` : null,
+      `客人原话：${input.guest_text}`,
+      input.task_id ? `任务编号：${input.task_id}` : null,
+      input.kind === "relay"
+        ? "请直接在此会话回复，我会转述给客人。"
+        : "请安排处理；进度可在任务看板查看。",
+    ].filter(Boolean);
+    const body = lines.join("\n");
+    const action = input.kind === "room_service" ? "guest_service_notify" : "guest_relay_notify";
+
+    const conv = await this.ensureConversation(actor, manager.id, input.branch_id, {
+      peerCanSend: true,
+    });
+    try {
+      const sent = await this.messages.send(actor, {
+        conversation_id: conv.id,
+        client_message_id: `ai-notify-${randomUUID()}`,
+        body,
+        action,
+        receiver_account_id: manager.id,
+      });
+
+      // 同步给酒店老板：可回复的 AI 会话（与经理同文案）
+      let ownerNotified = false;
+      const owner = await this.prisma.account.findFirst({
+        where: {
+          hotelId: actor.hotel_id!,
+          role: AccountRole.HOTEL_OWNER,
+          status: "active",
+        },
+        select: { id: true },
+      });
+      if (owner && owner.id !== manager.id) {
+        try {
+          const ownerConv = await this.ensureConversation(actor, owner.id, input.branch_id, {
+            peerCanSend: true,
+          });
+          await this.messages.send(actor, {
+            conversation_id: ownerConv.id,
+            client_message_id: `ai-notify-owner-${owner.id}-${randomUUID()}`,
+            body,
+            action,
+            receiver_account_id: owner.id,
+          });
+          ownerNotified = true;
+        } catch (error) {
+          this.logger.warn(
+            `notify owner ${owner.id} failed: ${error instanceof Error ? error.message : "unknown"}`,
+          );
+        }
+      }
+
+      // 同步给本店全部服务员：只读 AI 会话
+      const staffList = await this.listBranchStaff({
+        hotel_id: actor.hotel_id!,
+        branch_id: input.branch_id,
+      });
+      let staffNotified = 0;
+      for (const staff of staffList) {
+        try {
+          const staffConv = await this.ensureConversation(actor, staff.id, input.branch_id, {
+            peerCanSend: false,
+          });
+          await this.messages.send(actor, {
+            conversation_id: staffConv.id,
+            client_message_id: `ai-notify-staff-${staff.id}-${randomUUID()}`,
+            body,
+            action,
+            receiver_account_id: staff.id,
+          });
+          staffNotified += 1;
+        } catch (error) {
+          this.logger.warn(
+            `notify staff ${staff.id} failed: ${error instanceof Error ? error.message : "unknown"}`,
+          );
+        }
+      }
+
+      return {
+        manager_account_id: manager.id,
+        manager_name: manager.displayName,
+        conversation_id: conv.id,
+        message_id: sent.message_id,
+        owner_notified: ownerNotified,
+        staff_notified: staffNotified,
+      };
+    } catch (error) {
+      this.logger.warn(
+        `notify manager failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+      throw error;
+    }
+  }
+
+  /** 经理在 AI 会话中的新回复，供对客转述（无游标时只返回锚点，不刷历史） */
+  async listPendingStaffReplies(actor: AuthPrincipal, afterMessageId?: string | null) {
+    type Item = {
+      message_id: string;
+      body: string;
+      created_at: string;
+      paraphrase: string;
+    };
+    if (!actor.hotel_id) return { items: [] as Item[], anchor_message_id: null as string | null };
+    const convs = await this.prisma.conversation.findMany({
+      where: {
+        hotelId: actor.hotel_id,
+        type: ConversationType.AI_STAFF,
+        members: { some: { accountId: actor.account_id } },
+      },
+      select: { id: true },
+    });
+    if (!convs.length) return { items: [] as Item[], anchor_message_id: null };
+
+    const convIds = convs.map((c) => c.id);
+    if (!afterMessageId) {
+      const latest = await this.prisma.message.findFirst({
+        where: {
+          conversationId: { in: convIds },
+          senderAccountId: { not: actor.account_id },
+          senderType: { in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER] },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      return { items: [] as Item[], anchor_message_id: latest?.id ?? null };
+    }
+
+    const after = await this.prisma.message.findUnique({ where: { id: afterMessageId } });
+    const rows = await this.prisma.message.findMany({
+      where: {
+        conversationId: { in: convIds },
+        senderAccountId: { not: actor.account_id },
+        senderType: { in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER] },
+        ...(after ? { createdAt: { gt: after.createdAt } } : {}),
+      },
+      orderBy: { createdAt: "asc" },
+      take: 20,
+    });
+
+    const items = rows
+      .filter((row) => !String(row.action ?? "").includes("notify"))
+      .map((row) => ({
+        message_id: row.id,
+        body: row.body,
+        created_at: row.createdAt.toISOString(),
+        paraphrase: `经理回复：${row.body}`,
+      }));
+    return {
+      items,
+      anchor_message_id: items[items.length - 1]?.message_id ?? afterMessageId,
+    };
+  }
+
+  private async ensureMember(conversationId: string, accountId: string, canSend = true) {
+    await this.prisma.conversationMember.upsert({
+      where: { conversationId_accountId: { conversationId, accountId } },
+      create: { conversationId, accountId, canSend, unreadCount: 0 },
+      update: { canSend },
+    });
+  }
+
+  private directKey(a: string, b: string) {
+    return ["direct", ...[a, b].sort()].join(":");
+  }
+}

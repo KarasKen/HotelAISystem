@@ -45,6 +45,9 @@ export class LlmSettingsController {
       display_name?: string;
       base_url?: string;
       model?: string;
+      endpoint_user?: string;
+      endpoint_system_image?: string;
+      endpoint_system_video?: string;
       api_key?: string;
       enabled?: boolean;
       make_default?: boolean;

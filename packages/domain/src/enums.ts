@@ -111,6 +111,8 @@ export const ServiceCode = {
   DINING: "dining",
   REPAIR: "repair",
   QUESTION: "question",
+  /** 对客自由需求任务（无需酒店自建类目） */
+  GUEST_SERVICE: "guest_service",
 } as const;
 export type ServiceCode = (typeof ServiceCode)[keyof typeof ServiceCode];
 

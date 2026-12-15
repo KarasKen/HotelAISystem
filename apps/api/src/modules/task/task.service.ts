@@ -31,6 +31,7 @@ export class TaskService implements OnModuleInit {
 
   onModuleInit() {
     this.drafts.registerTaskCreator(async ({ actor, draft }) => {
+      const provenance = await this.resolveAiProvenance(actor, draft.hotel_id, draft.branch_id);
       const created = await this.create(actor, {
         hotel_id: draft.hotel_id,
         branch_id: draft.branch_id,
@@ -39,10 +40,58 @@ export class TaskService implements OnModuleInit {
         channel: TaskChannel.WEB,
         idempotency_key: draft.idempotency_key,
         conversation_id: draft.conversation_id,
+        room_id: draft.room_id ?? null,
         initial_status: TaskStatus.PENDING_ACCEPT,
+        source_ai_instance_id: provenance.aiInstanceId,
+        source_ai_created_by_admin_id: provenance.createdByAdminId,
       });
       return { task_id: created.id };
     });
+  }
+
+  /** AI 账号建任务时补齐创建经理与 AI 实例，供经理任务看板可见 */
+  private async resolveAiProvenance(
+    actor: AuthPrincipal,
+    hotelId: string,
+    branchId: string,
+  ): Promise<{ aiInstanceId: string | null; createdByAdminId: string | null }> {
+    if (actor.role !== AccountRole.AI) {
+      return { aiInstanceId: null, createdByAdminId: null };
+    }
+    const account = await this.prisma.account.findUnique({
+      where: { id: actor.account_id },
+      select: { createdByAdminId: true, displayName: true, branchId: true },
+    });
+    const contact = await this.prisma.contact.findFirst({
+      where: {
+        hotelId,
+        accountId: actor.account_id,
+        aiInstanceId: { not: null },
+      },
+      select: { aiInstanceId: true },
+    });
+    let aiInstanceId = contact?.aiInstanceId ?? null;
+    if (!aiInstanceId) {
+      const instance = await this.prisma.aIInstance.findFirst({
+        where: {
+          hotelId,
+          branchId: account?.branchId ?? branchId,
+          displayName: account?.displayName,
+          status: "active",
+        },
+        orderBy: { createdAt: "desc" },
+      });
+      aiInstanceId = instance?.id ?? null;
+    }
+    let createdByAdminId = account?.createdByAdminId ?? null;
+    if (!createdByAdminId && aiInstanceId) {
+      const instance = await this.prisma.aIInstance.findUnique({
+        where: { id: aiInstanceId },
+        select: { createdByAdminId: true },
+      });
+      createdByAdminId = instance?.createdByAdminId ?? null;
+    }
+    return { aiInstanceId, createdByAdminId };
   }
 
   async create(
@@ -59,6 +108,7 @@ export class TaskService implements OnModuleInit {
       idempotency_key: string;
       initial_status?: string;
       source_ai_instance_id?: string | null;
+      source_ai_created_by_admin_id?: string | null;
       priority?: string;
     },
   ) {
@@ -80,15 +130,16 @@ export class TaskService implements OnModuleInit {
       }
     }
 
-    let sourceAdminId: string | null = null;
-    if (input.source_ai_instance_id) {
+    let sourceAdminId: string | null = input.source_ai_created_by_admin_id ?? null;
+    let sourceAiInstanceId: string | null = input.source_ai_instance_id ?? null;
+    if (sourceAiInstanceId) {
       const ai = await this.prisma.aIInstance.findUnique({
-        where: { id: input.source_ai_instance_id },
+        where: { id: sourceAiInstanceId },
       });
       if (!ai || ai.hotelId !== input.hotel_id) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "AI hotel mismatch");
       }
-      sourceAdminId = ai.createdByAdminId;
+      sourceAdminId = sourceAdminId ?? ai.createdByAdminId;
     }
 
     const result = await this.idempotency.runOnce({
@@ -103,7 +154,7 @@ export class TaskService implements OnModuleInit {
             hotelId: input.hotel_id,
             branchId: input.branch_id,
             sourceAiCreatedByAdminId: sourceAdminId,
-            sourceAiInstanceId: input.source_ai_instance_id ?? null,
+            sourceAiInstanceId: sourceAiInstanceId,
             serviceItemId: snapshot.service_item_id,
             serviceCode: input.service_code,
             status,
@@ -166,7 +217,7 @@ export class TaskService implements OnModuleInit {
       assignee_id: task.assigneeId,
       department_id: task.departmentId,
     });
-    if (!view.allowed && actor.role !== AccountRole.STAFF) {
+    if (!view.allowed) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, view.reason);
     }
 

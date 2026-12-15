@@ -13,6 +13,7 @@ export const BUILTIN_SERVICE_CODES = [
   ServiceCode.DINING,
   ServiceCode.REPAIR,
   ServiceCode.QUESTION,
+  ServiceCode.GUEST_SERVICE,
 ] as const;
 
 export interface ServiceRules {
@@ -216,6 +217,108 @@ export class ServiceCatalogService {
     };
   }
 
+  /**
+   * 为酒店补齐并发布内置服务（送物/清扫/餐饮/报修/咨询）。
+   * 新注册酒店常无目录，对客建单前可自动调用。
+   */
+  async ensurePublishedBuiltins(hotelId: string, preferredBranchId?: string | null) {
+    const hotel = await this.requireHotel(hotelId);
+    const branch =
+      (preferredBranchId
+        ? await this.prisma.hotelBranch.findFirst({
+            where: { id: preferredBranchId, hotelId },
+          })
+        : null) ??
+      (await this.prisma.hotelBranch.findFirst({
+        where: { hotelId, status: "active" },
+        orderBy: { createdAt: "asc" },
+      })) ??
+      (await this.prisma.hotelBranch.findFirst({
+        where: { hotelId },
+        orderBy: { createdAt: "asc" },
+      }));
+    if (!branch) {
+      throw new PersistenceError(
+        ErrorReasonCode.VALIDATION_FAILED,
+        "酒店尚未创建门店，无法发布服务目录",
+      );
+    }
+
+    let dept = await this.prisma.department.findFirst({
+      where: { hotelId, branchId: branch.id, status: "active" },
+      orderBy: { createdAt: "asc" },
+    });
+    if (!dept) {
+      dept = await this.prisma.department.create({
+        data: {
+          hotelOwnerId: hotel.hotelOwnerId,
+          hotelId,
+          branchId: branch.id,
+          displayName: "客房服务",
+          code: "room_service",
+          status: "active",
+        },
+      });
+    }
+
+    for (const def of builtinServiceDefs()) {
+      const published = await this.prisma.serviceItem.findFirst({
+        where: { hotelId, code: def.code, status: ConfigLifecycle.PUBLISHED },
+        orderBy: { updatedAt: "desc" },
+      });
+      if (published) {
+        if (!published.departmentId) {
+          await this.prisma.serviceItem.update({
+            where: { id: published.id },
+            data: { departmentId: dept.id },
+          });
+        }
+        continue;
+      }
+
+      const draft =
+        (await this.prisma.serviceItem.findFirst({
+          where: { hotelId, code: def.code, status: ConfigLifecycle.DRAFT },
+          orderBy: { updatedAt: "desc" },
+        })) ??
+        (await this.prisma.serviceItem.create({
+          data: {
+            hotelOwnerId: hotel.hotelOwnerId,
+            hotelId,
+            branchId: null,
+            code: def.code,
+            displayName: def.displayName,
+            departmentId: dept.id,
+            rules: def.rules as unknown as Prisma.InputJsonValue,
+            status: ConfigLifecycle.DRAFT,
+          },
+        }));
+
+      await this.prisma.serviceItem.update({
+        where: { id: draft.id },
+        data: {
+          displayName: def.displayName,
+          departmentId: dept.id,
+          rules: def.rules as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      await this.prisma.serviceItem.updateMany({
+        where: {
+          hotelId,
+          code: def.code,
+          status: ConfigLifecycle.PUBLISHED,
+          NOT: { id: draft.id },
+        },
+        data: { status: ConfigLifecycle.DISABLED },
+      });
+      await this.prisma.serviceItem.update({
+        where: { id: draft.id },
+        data: { status: ConfigLifecycle.PUBLISHED },
+      });
+    }
+  }
+
   private assertManage(actor: AuthPrincipal) {
     if (
       this.policies.isPlatformAdmin(actor) ||
@@ -273,4 +376,71 @@ export class ServiceCatalogService {
 
 function AccountStatusActive() {
   return "active";
+}
+
+function builtinServiceDefs(): Array<{
+  code: (typeof BUILTIN_SERVICE_CODES)[number];
+  displayName: string;
+  rules: ServiceRules;
+}> {
+  return [
+    {
+      code: ServiceCode.DELIVERY,
+      displayName: "客房送物",
+      rules: {
+        required_params: [
+          { key: "item", label: "物品", type: "string" },
+          { key: "quantity", label: "数量", type: "number", unit: "份" },
+        ],
+        confirm_strategy: "guest_confirm",
+        sla: { accept_minutes: 5, complete_minutes: 20 },
+        notification_template: { title: "客房送物", body: "请尽快为客人送物" },
+      },
+    },
+    {
+      code: ServiceCode.CLEANING,
+      displayName: "客房清扫",
+      rules: {
+        required_params: [{ key: "preferred_time", label: "希望时间", type: "string" }],
+        confirm_strategy: "guest_confirm",
+        sla: { accept_minutes: 10, complete_minutes: 40 },
+      },
+    },
+    {
+      code: ServiceCode.DINING,
+      displayName: "餐饮送餐",
+      rules: {
+        required_params: [{ key: "dish", label: "菜品", type: "string" }],
+        confirm_strategy: "guest_confirm",
+        sla: { accept_minutes: 10, complete_minutes: 45 },
+      },
+    },
+    {
+      code: ServiceCode.REPAIR,
+      displayName: "维修报修",
+      rules: {
+        required_params: [{ key: "symptom", label: "故障现象", type: "string" }],
+        confirm_strategy: "guest_confirm",
+        sla: { accept_minutes: 10, complete_minutes: 60 },
+      },
+    },
+    {
+      code: ServiceCode.QUESTION,
+      displayName: "酒店咨询",
+      rules: {
+        required_params: [],
+        confirm_strategy: "none",
+      },
+    },
+    {
+      code: ServiceCode.GUEST_SERVICE,
+      displayName: "客人服务需求",
+      rules: {
+        required_params: [{ key: "guest_text", label: "客人原话", type: "string" }],
+        confirm_strategy: "none",
+        sla: { accept_minutes: 5, complete_minutes: 30 },
+        notification_template: { title: "客人服务", body: "请尽快处理客人服务需求" },
+      },
+    },
+  ];
 }

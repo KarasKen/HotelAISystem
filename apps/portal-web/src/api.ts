@@ -19,6 +19,7 @@ function translate(raw: string): string {
   if (raw === "One-time code already used or invalid") return "入住码无效或已经使用";
   if (raw === "One-time code already used") return "入住码已经使用";
   if (raw === "One-time code expired") return "入住码已过期";
+  if (raw === "Published service not found") return "本酒店尚未发布该服务，请先配置服务目录";
   return raw;
 }
 
@@ -111,4 +112,89 @@ export async function api<T>(
     throw new ApiError(res.status, translate(raw));
   }
   return data as T;
+}
+
+/** 消费 /v1/ai/turns/stream：delta 首包 + done 完整结果 */
+export async function apiTurnStream(
+  opts: {
+    token: string;
+    body: unknown;
+    onDelta: (replyText: string) => void;
+  },
+): Promise<{
+  intent?: { reply_text?: string };
+  knowledge?: { reply_text?: string };
+  safety?: { reply_text?: string };
+  reply_text?: string;
+  timing?: {
+    total_ms?: number;
+    intent_source?: string;
+    intent_ms?: number;
+    first_reply_ms?: number;
+  };
+}> {
+  const token = loadSession()?.accessToken ?? opts.token;
+  const res = await request(
+    "/v1/ai/turns/stream",
+    { method: "POST", body: opts.body, token },
+    token,
+    false,
+  );
+  if (!res.ok || !res.body) {
+    const text = await res.text().catch(() => "");
+    throw new ApiError(res.status, translate(text || `请求失败（${res.status}）`));
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let carry = "";
+  let donePayload: {
+    intent?: { reply_text?: string };
+    knowledge?: { reply_text?: string };
+    safety?: { reply_text?: string };
+    reply_text?: string;
+    timing?: {
+      total_ms?: number;
+      intent_source?: string;
+      intent_ms?: number;
+      first_reply_ms?: number;
+    };
+  } | null = null;
+  let streamError: string | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    carry += decoder.decode(value, { stream: true });
+    const parts = carry.split("\n\n");
+    carry = parts.pop() ?? "";
+    for (const part of parts) {
+      const lines = part.split(/\r?\n/);
+      let event = "message";
+      const dataLines: string[] = [];
+      for (const line of lines) {
+        if (line.startsWith("event:")) event = line.slice(6).trim();
+        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+      }
+      if (!dataLines.length) continue;
+      let data: unknown = null;
+      try {
+        data = JSON.parse(dataLines.join("\n"));
+      } catch {
+        continue;
+      }
+      if (event === "delta") {
+        const reply = (data as { reply_text?: string }).reply_text;
+        if (reply) opts.onDelta(reply);
+      } else if (event === "done") {
+        donePayload = data as typeof donePayload;
+      } else if (event === "error") {
+        streamError = (data as { message?: string }).message ?? "turn failed";
+      }
+    }
+  }
+
+  if (streamError) throw new ApiError(500, translate(streamError));
+  if (!donePayload) throw new ApiError(502, "流式响应未完成");
+  return donePayload;
 }

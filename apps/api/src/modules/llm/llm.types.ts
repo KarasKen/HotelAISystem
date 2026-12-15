@@ -1,32 +1,25 @@
 import { z } from "zod";
 
-/** Structured intent result — models must not write task tables directly. */
+/** 对客三分类：闲聊 / 客房服务 / 转达员工 */
+export const guestRouteSchema = z.enum(["chitchat", "room_service", "relay"]);
+export type GuestRoute = z.infer<typeof guestRouteSchema>;
+
 export const llmIntentResultSchema = z.object({
-  intent: z.enum([
-    "consult",
-    "delivery",
-    "cleaning",
-    "dining",
-    "repair",
-    "handoff",
-    "emergency",
-    "chitchat",
-    "unknown",
-  ]),
-  service_code: z.string().nullable(),
+  route: guestRouteSchema,
+  /** 兼容旧字段；主路用 route */
+  intent: z.string().optional(),
+  service_code: z.string().nullable().optional(),
   slots: z.record(z.unknown()).default({}),
   missing_slots: z.array(z.string()).default([]),
   confidence: z.number().min(0).max(1),
   risk_flags: z.array(z.string()).default([]),
-  next_action: z.enum([
-    "answer",
-    "ask_missing",
-    "confirm_task",
-    "create_task",
-    "handoff",
-    "noop",
-  ]),
+  next_action: z
+    .enum(["answer", "ask_missing", "confirm_task", "create_task", "handoff", "noop", "notify"])
+    .optional(),
+  /** 对客短句 */
   reply_text: z.string().optional(),
+  /** 给经理看的一句话摘要 */
+  staff_summary: z.string().optional(),
 });
 
 export type LlmIntentResult = z.infer<typeof llmIntentResultSchema>;
@@ -41,6 +34,7 @@ export interface LlmProvider {
   completeIntent(input: {
     messages: LlmChatMessage[];
     timeoutMs?: number;
+    onReplyDelta?: (text: string) => void;
   }): Promise<LlmIntentResult>;
 }
 
