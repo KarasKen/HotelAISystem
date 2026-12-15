@@ -121,6 +121,7 @@ export class OrganizationController {
       branch_id?: string | null;
       branch_display_name?: string;
       department_id?: string | null;
+      voice_speaker?: string | null;
     },
   ) {
     return this.org.createAccount(principal, body);

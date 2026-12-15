@@ -49,6 +49,7 @@ export class LlmSettingsController {
       endpoint_system_image?: string;
       endpoint_system_video?: string;
       api_key?: string;
+      speech_api_key?: string;
       enabled?: boolean;
       make_default?: boolean;
       extra?: Record<string, unknown>;

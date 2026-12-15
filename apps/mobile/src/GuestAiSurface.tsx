@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api, apiTurnStream } from "./api";
+import {
+  canUseBrowserVoice,
+  createStreamingSpeaker,
+  PcmMicStreamer,
+  prepareAsrSession,
+  releaseSharedVoiceSocket,
+  speakTextStream,
+  type PreparedAsrSession,
+} from "./voice";
 
 type GuestSession = {
   accessToken: string;
@@ -73,8 +82,91 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
   ]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [busy, setBusy] = useState(false);
+  const [voiceInputOn, setVoiceInputOn] = useState(false);
+  const [asrReady, setAsrReady] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [micDeviceLabel, setMicDeviceLabel] = useState("");
+  const [micLevel, setMicLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [noticeIndex, setNoticeIndex] = useState(0);
+  const micRef = useRef<PcmMicStreamer | null>(null);
+  const asrRef = useRef<PreparedAsrSession | null>(null);
+  const voiceInputOnRef = useRef(false);
+  const busyRef = useRef(false);
+  const lastAutoSentRef = useRef("");
+  const pendingUtteranceRef = useRef<string | null>(null);
+  const asrBootGenRef = useRef(0);
+  const voiceSupported = canUseBrowserVoice();
+
+  useEffect(() => {
+    voiceInputOnRef.current = voiceInputOn;
+  }, [voiceInputOn]);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  useEffect(() => {
+    if (!voiceSupported) return;
+    const token = props.session.accessToken;
+    let cancelled = false;
+    const bootGen = ++asrBootGenRef.current;
+
+    const bootAsr = async () => {
+      setAsrReady(false);
+      try {
+        asrRef.current?.close();
+        asrRef.current = null;
+        const session = await prepareAsrSession({
+          token,
+          onPartial: (partial) => {
+            if (voiceInputOnRef.current) setText(partial);
+          },
+          onUtterance: (utterance) => {
+            void autoSendUtterance(utterance);
+          },
+          onLost: (lostErr) => {
+            if (cancelled || asrBootGenRef.current !== bootGen) return;
+            setAsrReady(false);
+            asrRef.current = null;
+            if (voiceInputOnRef.current) {
+              setError(lostErr.message || "语音识别中断，正在重连…");
+            }
+            // 后台自动重连识别通道
+            setTimeout(() => {
+              if (!cancelled && asrBootGenRef.current === bootGen) void bootAsr();
+            }, 500);
+          },
+        });
+        if (cancelled || asrBootGenRef.current !== bootGen) {
+          session.close();
+          return;
+        }
+        asrRef.current = session;
+        if (voiceInputOnRef.current) session.setAcceptingMic(true);
+        setAsrReady(true);
+        setError((prev) => (prev && /语音|识别|麦克风/.test(prev) ? null : prev));
+      } catch (err) {
+        if (cancelled || asrBootGenRef.current !== bootGen) return;
+        setAsrReady(false);
+        asrRef.current = null;
+        setError(err instanceof Error ? err.message : "语音识别预连接失败");
+        setTimeout(() => {
+          if (!cancelled && asrBootGenRef.current === bootGen) void bootAsr();
+        }, 2_000);
+      }
+    };
+
+    void bootAsr();
+    return () => {
+      cancelled = true;
+      asrBootGenRef.current += 1;
+      asrRef.current?.close();
+      asrRef.current = null;
+      void micRef.current?.stop();
+      micRef.current = null;
+      releaseSharedVoiceSocket();
+    };
+  }, [props.session.accessToken, voiceSupported]);
 
   async function loadTasks() {
     const data = await api<{ items: TaskItem[] }>("/v1/tasks", {
@@ -120,10 +212,11 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
     return () => clearInterval(timer);
   }, [notices.length]);
 
-  async function send() {
-    const content = text.trim();
-    if (!content || busy) return;
+  async function sendText(contentRaw: string) {
+    const content = contentRaw.trim();
+    if (!content || busyRef.current) return;
     setBusy(true);
+    busyRef.current = true;
     setError(null);
     const thinkingId = `t-${Date.now()}`;
     setTurns((rows) => [
@@ -132,6 +225,14 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
       { id: thinkingId, role: "ai", body: "稍等，正在安排…" },
     ]);
     setText("");
+    let speaker: Awaited<ReturnType<typeof createStreamingSpeaker>> | null = null;
+    if (voiceEnabled) {
+      try {
+        speaker = await createStreamingSpeaker({ token: props.session.accessToken });
+      } catch {
+        speaker = null;
+      }
+    }
     try {
       const res = await apiTurnStream({
         token: props.session.accessToken,
@@ -145,6 +246,7 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
           setTurns((rows) =>
             rows.map((row) => (row.id === thinkingId ? { ...row, body: replyText } : row)),
           );
+          speaker?.pushCumulativeText(replyText);
         },
       });
       const reply =
@@ -156,12 +258,142 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
       setTurns((rows) =>
         rows.map((row) => (row.id === thinkingId ? { ...row, body: reply } : row)),
       );
+      speaker?.pushCumulativeText(reply);
+      if (speaker) {
+        await speaker.finish().catch(async () => {
+          await speakTextStream({ token: props.session.accessToken, text: reply });
+        });
+      } else if (voiceEnabled) {
+        await speakTextStream({ token: props.session.accessToken, text: reply }).catch(() => undefined);
+      }
       void loadTasks().catch(() => undefined);
     } catch (err) {
+      speaker?.abort();
       setTurns((rows) => rows.filter((row) => row.id !== thinkingId));
       setError(err instanceof Error ? err.message : "发送失败");
     } finally {
       setBusy(false);
+      busyRef.current = false;
+      const pending = pendingUtteranceRef.current;
+      pendingUtteranceRef.current = null;
+      if (pending && voiceInputOnRef.current) {
+        void autoSendUtterance(pending);
+      }
+    }
+  }
+
+  async function autoSendUtterance(utterance: string) {
+    const content = utterance.trim();
+    if (!content || !voiceInputOnRef.current) return;
+    if (content === lastAutoSentRef.current) return;
+    if (busyRef.current) {
+      pendingUtteranceRef.current = content;
+      return;
+    }
+    lastAutoSentRef.current = content;
+    setText("");
+    await sendText(content);
+    // 允许下一句（含相同措辞）再次自动发送
+    lastAutoSentRef.current = "";
+  }
+
+  async function send() {
+    await sendText(text);
+  }
+
+  async function startMicOnly() {
+    if (!voiceSupported || voiceInputOnRef.current) return;
+    setError(null);
+    lastAutoSentRef.current = "";
+    pendingUtteranceRef.current = null;
+
+    const asr = asrRef.current;
+    if (!asr || !asrReady) {
+      setError("语音识别还在连接，请稍后再点开启");
+      return;
+    }
+
+    // 立刻切 UI；按钮只负责开麦
+    setVoiceInputOn(true);
+    voiceInputOnRef.current = true;
+    setMicLevel(0);
+    setMicDeviceLabel("");
+    asr.setAcceptingMic(true);
+
+    const mic = new PcmMicStreamer();
+    micRef.current = mic;
+    let heardEnergy = false;
+    const hearWatch = setTimeout(() => {
+      if (voiceInputOnRef.current && !heardEnergy) {
+        const name = micRef.current?.deviceLabel || "未知设备";
+        setError(
+          `当前跟到的是「${name}」，但几乎无声。请对照系统「声音 → 输入」是否同一只麦，并确认地址栏已允许麦克风`,
+        );
+      }
+    }, 2500);
+    try {
+      await mic.start(
+        (frame) => {
+          asrRef.current?.pushPcm(frame);
+        },
+        (level01) => {
+          setMicLevel(level01);
+          if (!heardEnergy && level01 >= 0.02) {
+            heardEnergy = true;
+            clearTimeout(hearWatch);
+            setError((prev) =>
+              prev && /几乎无声|允许麦克风|声级计|系统当前/.test(prev) ? null : prev,
+            );
+          }
+        },
+        (label) => {
+          setMicDeviceLabel(label);
+        },
+      );
+      setMicDeviceLabel(mic.deviceLabel);
+      if (!voiceInputOnRef.current) {
+        clearTimeout(hearWatch);
+        await mic.stop();
+        micRef.current = null;
+        asrRef.current?.setAcceptingMic(false);
+        setMicLevel(0);
+        setMicDeviceLabel("");
+      }
+    } catch (err) {
+      clearTimeout(hearWatch);
+      setVoiceInputOn(false);
+      voiceInputOnRef.current = false;
+      asrRef.current?.setAcceptingMic(false);
+      setMicLevel(0);
+      setMicDeviceLabel("");
+      setError(err instanceof Error ? err.message : "无法开启麦克风");
+      await micRef.current?.stop();
+      micRef.current = null;
+    }
+  }
+
+  async function stopMicOnly() {
+    if (!voiceInputOnRef.current && !micRef.current) return;
+    setVoiceInputOn(false);
+    voiceInputOnRef.current = false;
+    pendingUtteranceRef.current = null;
+    asrRef.current?.setAcceptingMic(false);
+    try {
+      await micRef.current?.stop();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "关闭麦克风失败");
+    } finally {
+      micRef.current = null;
+      setMicLevel(0);
+      setMicDeviceLabel("");
+    }
+  }
+
+  async function toggleVoiceInput() {
+    if (voiceInputOnRef.current) {
+      await stopMicOnly();
+    } else {
+      await startMicOnly();
     }
   }
 
@@ -202,7 +434,9 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
         </ScrollView>
         <View style={styles.figure}>
           <Text style={styles.figureLetter}>{avatarLetter(props.session.displayName)}</Text>
-          <Text style={styles.figureLabel}>AI 形象</Text>
+          <Text style={styles.figureLabel}>
+            {voiceInputOn ? "正在听…" : asrReady ? "识别已就绪" : voiceSupported ? "识别连接中…" : "AI 形象"}
+          </Text>
         </View>
       </View>
 
@@ -225,12 +459,54 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
           style={styles.input}
           value={text}
           onChangeText={setText}
-          placeholder="直接说需求，例如：送两瓶水"
+          placeholder={voiceInputOn ? "正在听…说完会自动发送" : "直接说需求，例如：送两瓶水"}
           multiline
         />
-        <Pressable style={styles.send} disabled={busy || !text.trim()} onPress={() => void send()}>
-          <Text style={styles.sendText}>发送</Text>
-        </Pressable>
+        <View style={styles.actions}>
+          <Pressable
+            style={styles.toggle}
+            onPress={() => setVoiceEnabled((v) => !v)}
+          >
+            <Text style={styles.toggleText}>{voiceEnabled ? "播报开" : "播报关"}</Text>
+          </Pressable>
+          {voiceSupported ? (
+            <Pressable
+              style={voiceInputOn ? styles.send : styles.ghost}
+              disabled={!voiceInputOn && !asrReady}
+              onPress={() => void toggleVoiceInput()}
+            >
+              <Text style={voiceInputOn ? styles.sendText : styles.ghostText}>
+                {!asrReady && !voiceInputOn
+                  ? "识别连接中…"
+                  : voiceInputOn
+                    ? "关闭语音输入"
+                    : "开启语音输入"}
+              </Text>
+            </Pressable>
+          ) : null}
+          {!voiceInputOn ? (
+            <Pressable style={styles.send} disabled={busy || !text.trim()} onPress={() => void send()}>
+              <Text style={styles.sendText}>发送</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        {voiceInputOn ? (
+          <View style={styles.micMeterBlock}>
+            <Text style={styles.listenHint} numberOfLines={1}>
+              跟随系统输入：{micDeviceLabel || "获取中…"}
+            </Text>
+            <View style={styles.micMeterTrack}>
+              <View style={[styles.micMeterFill, { width: `${Math.round(Math.min(1, micLevel) * 100)}%` }]} />
+            </View>
+            <Text style={styles.listenHint}>
+              与系统「声音→输入」实时对齐；说话时音量条应跳动，停顿约 1 秒自动发送
+            </Text>
+          </View>
+        ) : asrReady ? (
+          <Text style={styles.listenHint}>语音识别已预连，点「开启语音输入」即可说话</Text>
+        ) : voiceSupported ? (
+          <Text style={styles.listenHint}>正在预连语音识别…</Text>
+        ) : null}
       </View>
     </View>
   );
@@ -310,13 +586,40 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     textAlignVertical: "top",
   },
+  actions: { flexDirection: "row", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" },
+  toggle: {
+    backgroundColor: "#eef2f6",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  toggleText: { color: "#1f3b57", fontWeight: "600" },
+  ghost: {
+    backgroundColor: "#eef2f6",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  ghostText: { color: "#1f3b57", fontWeight: "600" },
   send: {
-    alignSelf: "flex-end",
     backgroundColor: "#1f3b57",
     borderRadius: 10,
     paddingHorizontal: 16,
     paddingVertical: 10,
   },
   sendText: { color: "white", fontWeight: "600" },
+  listenHint: { color: "#5c6b7a", fontSize: 12, marginTop: 2 },
+  micMeterBlock: { gap: 6 },
+  micMeterTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#e8eef4",
+    overflow: "hidden",
+  },
+  micMeterFill: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#2f6fed",
+  },
   error: { color: "#9b2c2c", marginTop: 8 },
 });

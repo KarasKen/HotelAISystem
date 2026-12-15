@@ -194,6 +194,8 @@ model AIInstance {
   personaVersionId    String?  @map("persona_version_id")
   knowledgeVersionId  String?  @map("knowledge_version_id")
   skillVersionId      String?  @map("skill_version_id")
+  /** 对客 TTS 音色（豆包 seed-tts-2.0 uranus 系列 speaker id） */
+  voiceSpeaker        String?  @map("voice_speaker")
   status              String   @default("active")
   createdAt           DateTime @default(now()) @map("created_at")
   updatedAt           DateTime @updatedAt @map("updated_at")

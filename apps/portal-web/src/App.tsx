@@ -1434,11 +1434,18 @@ function HotelSetup(props: { session: Session; onChanged: () => void }) {
   );
 }
 
+/** seed-tts-2.0 需用 uranus 系列音色；后续可按角色扩展更多选项 */
+const AI_VOICE_SPEAKERS: Array<{ id: string; label: string }> = [
+  { id: "zh_female_vv_uranus_bigtts", label: "Vivi 女声（默认）" },
+  { id: "zh_female_gaolengyujie_uranus_bigtts", label: "高冷御姐" },
+];
+
 function BranchAccountCreate(props: { session: Session; onChanged: () => void }) {
   const [role, setRole] = useState<"staff" | "ai">("staff");
   const [displayName, setDisplayName] = useState("");
   const [loginName, setLoginName] = useState("");
   const [password, setPassword] = useState("");
+  const [voiceSpeaker, setVoiceSpeaker] = useState(AI_VOICE_SPEAKERS[0]!.id);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -1457,11 +1464,13 @@ function BranchAccountCreate(props: { session: Session; onChanged: () => void })
           role,
           hotel_id: props.session.hotelId,
           branch_id: props.session.branchId,
+          ...(role === "ai" ? { voice_speaker: voiceSpeaker } : {}),
         },
       });
       setDisplayName("");
       setLoginName("");
       setPassword("");
+      setVoiceSpeaker(AI_VOICE_SPEAKERS[0]!.id);
       setMessage(role === "ai" ? "AI 账号已生成" : "服务员账号已生成");
       props.onChanged();
     } catch (err) {
@@ -1493,6 +1502,18 @@ function BranchAccountCreate(props: { session: Session; onChanged: () => void })
           初始密码
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
+        {role === "ai" ? (
+          <label>
+            对客音色
+            <select value={voiceSpeaker} onChange={(e) => setVoiceSpeaker(e.target.value)}>
+              {AI_VOICE_SPEAKERS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <button type="submit" className="primary">
           生成账号
         </button>
@@ -1597,6 +1618,8 @@ type LlmProviderRow = {
   endpoint_system_video?: string;
   api_key_configured: boolean;
   api_key_masked: string | null;
+  speech_api_key_configured?: boolean;
+  speech_api_key_masked?: string | null;
   billing_ak_configured?: boolean;
   billing_ak_masked?: string | null;
   enabled: boolean;
@@ -1619,6 +1642,7 @@ type LlmDraft = {
   endpoint_system_image: string;
   endpoint_system_video: string;
   api_key: string;
+  speech_api_key: string;
   billing_access_key_id: string;
   billing_secret_access_key: string;
 };
@@ -1631,6 +1655,7 @@ function emptyLlmDraft(): LlmDraft {
     endpoint_system_image: "",
     endpoint_system_video: "",
     api_key: "",
+    speech_api_key: "",
     billing_access_key_id: "",
     billing_secret_access_key: "",
   };
@@ -1644,6 +1669,7 @@ function llmDraftFromRow(row: LlmProviderRow): LlmDraft {
     endpoint_system_image: row.endpoint_system_image || "",
     endpoint_system_video: row.endpoint_system_video || "",
     api_key: "",
+    speech_api_key: "",
     billing_access_key_id: "",
     billing_secret_access_key: "",
   };
@@ -1730,6 +1756,7 @@ function LlmPage(props: { session: Session }) {
         if (draft.billing_secret_access_key.trim()) {
           body.billing_secret_access_key = draft.billing_secret_access_key.trim();
         }
+        if (draft.speech_api_key.trim()) body.speech_api_key = draft.speech_api_key.trim();
       } else {
         body.model = draft.model;
       }
@@ -1852,6 +1879,27 @@ function LlmPage(props: { session: Session }) {
                         })
                       }
                       placeholder="ep-xxxxxxxx（可选，相关视频素材）"
+                    />
+                  </label>
+                  <p className="muted" style={{ marginBottom: 0 }}>
+                    对客语音鉴权（openspeech /plan，不是 ep 接入点）
+                    {row.speech_api_key_configured
+                      ? ` · 已配置：${row.speech_api_key_masked}`
+                      : " · 未单独配置时回落对话 Key（需已开通 Agent Plan 语音）"}
+                  </p>
+                  <label>
+                    语音 API Key（留空不改；音色在生成 AI 账号时选择）
+                    <input
+                      type="password"
+                      value={draft.speech_api_key}
+                      onChange={(event) =>
+                        setDrafts({
+                          ...drafts,
+                          [row.provider]: { ...draft, speech_api_key: event.target.value },
+                        })
+                      }
+                      autoComplete="off"
+                      placeholder="Agent Plan 语音可用的 Key"
                     />
                   </label>
                 </>

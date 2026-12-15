@@ -26,6 +26,7 @@ import { PrivacyModule } from "./modules/privacy/privacy.module";
 import { MetricsModule } from "./modules/metrics/metrics.module";
 import { ChatModule } from "./modules/chat/chat.module";
 import { HotelFinanceModule } from "./modules/hotel-finance/hotel-finance.module";
+import { VoiceModule } from "./modules/voice/voice.module";
 import { PrismaModule } from "./prisma/prisma.module";
 
 @Module({
@@ -56,6 +57,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     MetricsModule,
     ChatModule,
     HotelFinanceModule,
+    VoiceModule,
   ],
   controllers: [HealthController],
 })

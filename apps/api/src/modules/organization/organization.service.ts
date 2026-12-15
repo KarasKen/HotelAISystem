@@ -614,6 +614,8 @@ export class OrganizationService implements OnModuleInit {
     branch_id?: string | null;
     branch_display_name?: string;
     department_id?: string | null;
+    /** 仅 AI 账号：对客 TTS 音色 speaker id */
+    voice_speaker?: string | null;
   }) {
     if (actor.role === AccountRole.STAFF) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Staff cannot create accounts");
@@ -739,6 +741,7 @@ export class OrganizationService implements OnModuleInit {
     if (account.hotelId && account.branchId && (account.role === AccountRole.STAFF || account.role === AccountRole.AI)) {
       let aiInstanceId: string | null = null;
       if (account.role === AccountRole.AI) {
+        const speaker = input.voice_speaker?.trim() || null;
         const ai = await this.prisma.aIInstance.create({
           data: {
             hotelOwnerId: account.hotelOwnerId,
@@ -747,6 +750,7 @@ export class OrganizationService implements OnModuleInit {
             displayName: account.displayName,
             role: AccountRole.AI,
             createdByAdminId: actor.account_id,
+            voiceSpeaker: speaker,
             status: AccountStatus.ACTIVE,
           },
         });

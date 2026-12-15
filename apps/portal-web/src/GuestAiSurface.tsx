@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, apiTurnStream } from "./api";
 import type { Session } from "./session";
+import { createStreamingSpeaker, PcmMicStreamer, speakTextStream, streamAsr } from "./voice";
 
 type ChatTurn = { id: string; role: "guest" | "ai"; body: string };
 
@@ -64,10 +65,15 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
   ]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [noticeIndex, setNoticeIndex] = useState(0);
   const staffCursorRef = useRef<string | null>(null);
   const seenStaffRef = useRef(new Set<string>());
+  const micRef = useRef<PcmMicStreamer | null>(null);
+  const asrRef = useRef<Awaited<ReturnType<typeof streamAsr>> | null>(null);
 
   async function loadTasks() {
     const data = await api<{ items: TaskItem[] }>("/v1/tasks", {
@@ -105,6 +111,13 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
         body: item.paraphrase,
       })),
     ]);
+    if (voiceEnabled) {
+      for (const item of items) {
+        void speakTextStream({ token: props.session.accessToken, text: item.paraphrase }).catch(
+          () => undefined,
+        );
+      }
+    }
   }
 
   useEffect(() => {
@@ -116,6 +129,13 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
     }, 5000);
     return () => window.clearInterval(timer);
   }, [props.session.accessToken, props.session.hotelId, props.session.branchId, props.session.roomId]);
+
+  useEffect(() => {
+    return () => {
+      void micRef.current?.stop();
+      asrRef.current?.abort();
+    };
+  }, []);
 
   const notices = useMemo(() => {
     const roomId = props.session.roomId;
@@ -141,8 +161,8 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
     return () => window.clearInterval(timer);
   }, [notices.length]);
 
-  async function send() {
-    const content = text.trim();
+  async function sendText(contentRaw: string) {
+    const content = contentRaw.trim();
     if (!content || busy) return;
     setBusy(true);
     setError(null);
@@ -153,6 +173,17 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
       { id: thinkingId, role: "ai", body: "稍等，正在安排…" },
     ]);
     setText("");
+
+    let speaker: Awaited<ReturnType<typeof createStreamingSpeaker>> | null = null;
+    if (voiceEnabled) {
+      try {
+        speaker = await createStreamingSpeaker({ token: props.session.accessToken });
+        setSpeaking(true);
+      } catch {
+        speaker = null;
+      }
+    }
+
     try {
       const res = await apiTurnStream({
         token: props.session.accessToken,
@@ -166,6 +197,7 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
           setTurns((rows) =>
             rows.map((row) => (row.id === thinkingId ? { ...row, body: replyText } : row)),
           );
+          speaker?.pushCumulativeText(replyText);
         },
       });
       const reply =
@@ -182,12 +214,72 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
       setTurns((rows) =>
         rows.map((row) => (row.id === thinkingId ? { ...row, body: reply } : row)),
       );
+      speaker?.pushCumulativeText(reply);
+      if (speaker) {
+        await speaker.finish().catch(async () => {
+          await speakTextStream({ token: props.session.accessToken, text: reply });
+        });
+      } else if (voiceEnabled) {
+        await speakTextStream({ token: props.session.accessToken, text: reply }).catch(() => undefined);
+      }
       void loadTasks().catch(() => undefined);
     } catch (err) {
+      speaker?.abort();
       setTurns((rows) => rows.filter((row) => row.id !== thinkingId));
       setError(err instanceof Error ? err.message : "发送失败");
     } finally {
+      setSpeaking(false);
       setBusy(false);
+    }
+  }
+
+  async function send() {
+    await sendText(text);
+  }
+
+  async function startVoiceInput() {
+    if (busy || listening) return;
+    setError(null);
+    // 先抢麦克风（保留用户点击手势），再等 ASR ready，避免「正在听」却实际没连上。
+    const mic = new PcmMicStreamer();
+    micRef.current = mic;
+    try {
+      let pushPcm: ((pcm: Int16Array) => void) | null = null;
+      await mic.start((frame) => pushPcm?.(frame));
+      const asr = await streamAsr({
+        token: props.session.accessToken,
+        onPartial: (partial) => setText(partial),
+      });
+      asrRef.current = asr;
+      pushPcm = (pcm) => asr.pushPcm(pcm);
+      setListening(true);
+    } catch (err) {
+      setListening(false);
+      setError(err instanceof Error ? err.message : "无法开启麦克风或语音识别");
+      asrRef.current?.abort();
+      asrRef.current = null;
+      await micRef.current?.stop();
+      micRef.current = null;
+    }
+  }
+
+  async function stopVoiceInput(andSend: boolean) {
+    if (!listening) return;
+    setListening(false);
+    try {
+      const leftover = (await micRef.current?.stop()) ?? new Int16Array(0);
+      micRef.current = null;
+      const asr = asrRef.current;
+      asrRef.current = null;
+      if (!asr) return;
+      if (leftover.length) asr.pushPcm(leftover);
+      const finalText = await asr.end();
+      setText(finalText);
+      if (andSend && finalText.trim()) {
+        await sendText(finalText);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "语音识别失败");
     }
   }
 
@@ -203,9 +295,19 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
             <div className="muted">{isGuest ? "旅客远程 · 单页" : "客房 AI · 对客单页"}</div>
           </div>
         </div>
-        <button type="button" className="linkish" onClick={props.onLogout}>
-          退出
-        </button>
+        <div className="guest-ai-head-actions">
+          <label className="guest-ai-voice-toggle">
+            <input
+              type="checkbox"
+              checked={voiceEnabled}
+              onChange={(event) => setVoiceEnabled(event.target.checked)}
+            />
+            语音播报
+          </label>
+          <button type="button" className="linkish" onClick={props.onLogout}>
+            退出
+          </button>
+        </div>
       </header>
 
       <div className="guest-ai-stage">
@@ -218,10 +320,10 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
           ))}
           {error ? <p className="error">{error}</p> : null}
         </div>
-        <aside className="guest-ai-figure" aria-hidden="true">
+        <aside className={`guest-ai-figure ${speaking ? "speaking" : ""} ${listening ? "listening" : ""}`} aria-hidden="true">
           <div className="guest-ai-figure-card">
             <span>{avatarLetter(props.session.displayName)}</span>
-            <em>AI 形象</em>
+            <em>{listening ? "正在听…" : speaking ? "正在说…" : "AI 形象"}</em>
           </div>
         </aside>
       </div>
@@ -249,11 +351,32 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
           value={text}
           onChange={(event) => setText(event.target.value)}
           rows={2}
-          placeholder="直接说需求，例如：送两瓶水"
+          placeholder={listening ? "正在听您说…" : "直接说需求，例如：送两瓶水"}
         />
-        <button type="submit" className="primary" disabled={busy || !text.trim()}>
-          发送
-        </button>
+        <div className="guest-ai-composer-actions">
+          {!listening ? (
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy}
+              onClick={() => void startVoiceInput()}
+            >
+              语音输入
+            </button>
+          ) : (
+            <>
+              <button type="button" className="ghost danger" onClick={() => void stopVoiceInput(false)}>
+                取消
+              </button>
+              <button type="button" className="primary" onClick={() => void stopVoiceInput(true)}>
+                说完并发送
+              </button>
+            </>
+          )}
+          <button type="submit" className="primary" disabled={busy || listening || !text.trim()}>
+            发送
+          </button>
+        </div>
       </form>
     </div>
   );

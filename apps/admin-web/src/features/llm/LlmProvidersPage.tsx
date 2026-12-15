@@ -12,6 +12,8 @@ type ProviderRow = {
   endpoint_system_video?: string;
   api_key_configured: boolean;
   api_key_masked: string | null;
+  speech_api_key_configured?: boolean;
+  speech_api_key_masked?: string | null;
   billing_ak_configured?: boolean;
   billing_ak_masked?: string | null;
   enabled: boolean;
@@ -35,6 +37,7 @@ type Draft = {
   endpoint_system_image: string;
   endpoint_system_video: string;
   api_key: string;
+  speech_api_key: string;
   billing_access_key_id: string;
   billing_secret_access_key: string;
 };
@@ -47,6 +50,7 @@ function emptyDraft(): Draft {
     endpoint_system_image: "",
     endpoint_system_video: "",
     api_key: "",
+    speech_api_key: "",
     billing_access_key_id: "",
     billing_secret_access_key: "",
   };
@@ -60,6 +64,7 @@ function draftFromRow(row: ProviderRow): Draft {
     endpoint_system_image: row.endpoint_system_image || "",
     endpoint_system_video: row.endpoint_system_video || "",
     api_key: "",
+    speech_api_key: "",
     billing_access_key_id: "",
     billing_secret_access_key: "",
   };
@@ -146,6 +151,7 @@ export function LlmProvidersPage() {
         if (draft.billing_secret_access_key.trim()) {
           body.billing_secret_access_key = draft.billing_secret_access_key.trim();
         }
+        if (draft.speech_api_key.trim()) body.speech_api_key = draft.speech_api_key.trim();
       } else {
         body.model = draft.model;
       }
@@ -264,6 +270,27 @@ export function LlmProvidersPage() {
                       })
                     }
                     placeholder="ep-xxxxxxxx（可选，相关视频素材）"
+                  />
+                </label>
+                <p className="muted">
+                  对客语音鉴权（openspeech /plan，不是 ep）
+                  {row.speech_api_key_configured
+                    ? ` · 已配置：${row.speech_api_key_masked}`
+                    : " · 未单独配置时回落对话 Key（需已开通语音）"}
+                  ；音色在生成 AI 账号时选择
+                </p>
+                <label>
+                  语音 API Key（留空不改）
+                  <input
+                    type="password"
+                    value={draft.speech_api_key}
+                    onChange={(event) =>
+                      setDrafts({
+                        ...drafts,
+                        [row.provider]: { ...draft, speech_api_key: event.target.value },
+                      })
+                    }
+                    autoComplete="off"
                   />
                 </label>
               </>

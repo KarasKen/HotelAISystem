@@ -11,7 +11,7 @@ export class ApiError extends Error {
 
 let refreshInFlight: Promise<string | null> | null = null;
 
-function translate(raw: string): string {
+export function translate(raw: string): string {
   if (raw === "Invalid credentials") return "账号或密码不正确";
   if (raw === "Invalid login request") return "登录信息不完整";
   if (raw === "Invalid access token") return "登录已过期，请重新登录";

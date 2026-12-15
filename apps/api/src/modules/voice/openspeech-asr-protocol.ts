@@ -1,0 +1,161 @@
+import { gzipSync, gunzipSync } from "node:zlib";
+
+const ProtocolVersion = { V1: 0b0001 };
+const MessageType = {
+  CLIENT_FULL_REQUEST: 0b0001,
+  CLIENT_AUDIO_ONLY_REQUEST: 0b0010,
+  SERVER_FULL_RESPONSE: 0b1001,
+  SERVER_ERROR_RESPONSE: 0b1111,
+};
+const Flags = {
+  POS_SEQUENCE: 0b0001,
+  NEG_WITH_SEQUENCE: 0b0011,
+};
+const Serialization = { JSON: 0b0001 };
+const Compression = { GZIP: 0b0001 };
+
+export function buildAsrFullClientRequest(sequence: number, sampleRate = 16000): Buffer {
+  const payload = {
+    user: { uid: "hotel-ai-guest" },
+    audio: {
+      format: "pcm",
+      codec: "raw",
+      rate: sampleRate,
+      bits: 16,
+      channel: 1,
+    },
+    request: {
+      model_name: "bigmodel",
+      enable_itn: true,
+      enable_punc: true,
+      enable_ddc: true,
+      show_utterances: true,
+      // 连续收音场景关闭二遍识别，优先低时延流式分句
+      enable_nonstream: false,
+      /** 静音判停窗口（ms），用于自动分句 */
+      end_window_size: 800,
+      result_type: "full",
+    },
+  };
+  return buildAsrPacket(
+    MessageType.CLIENT_FULL_REQUEST,
+    Flags.POS_SEQUENCE,
+    sequence,
+    gzipSync(Buffer.from(JSON.stringify(payload))),
+  );
+}
+
+export function buildAsrAudioRequest(sequence: number, pcm: Buffer, isLast: boolean): Buffer {
+  const flags = isLast ? Flags.NEG_WITH_SEQUENCE : Flags.POS_SEQUENCE;
+  const actualSequence = isLast ? -Math.abs(sequence) : sequence;
+  return buildAsrPacket(
+    MessageType.CLIENT_AUDIO_ONLY_REQUEST,
+    flags,
+    actualSequence,
+    gzipSync(pcm),
+  );
+}
+
+function buildAsrHeader(messageType: number, flags: number): Buffer {
+  return Buffer.from([
+    (ProtocolVersion.V1 << 4) | 1,
+    (messageType << 4) | flags,
+    (Serialization.JSON << 4) | Compression.GZIP,
+    0x00,
+  ]);
+}
+
+function buildAsrPacket(
+  messageType: number,
+  flags: number,
+  sequence: number,
+  payload: Buffer,
+): Buffer {
+  const packet = Buffer.alloc(12 + payload.length);
+  buildAsrHeader(messageType, flags).copy(packet, 0);
+  packet.writeInt32BE(sequence, 4);
+  packet.writeUInt32BE(payload.length, 8);
+  payload.copy(packet, 12);
+  return packet;
+}
+
+export type AsrServerResponse = {
+  code: number;
+  isLastPackage: boolean;
+  payloadSequence: number;
+  payloadSize: number;
+  payloadMsg: unknown;
+};
+
+export function parseAsrServerResponse(message: Buffer): AsrServerResponse {
+  const headerSize = (message[0]! & 0x0f) * 4;
+  const messageType = message[1]! >> 4;
+  const flags = message[1]! & 0x0f;
+  const serialization = message[2]! >> 4;
+  const compression = message[2]! & 0x0f;
+
+  let offset = headerSize;
+  const response: AsrServerResponse = {
+    code: 0,
+    isLastPackage: Boolean(flags & 0x02),
+    payloadSequence: 0,
+    payloadSize: 0,
+    payloadMsg: null,
+  };
+
+  if (flags & 0x01) {
+    response.payloadSequence = message.readInt32BE(offset);
+    offset += 4;
+  }
+  if (flags & 0x04) {
+    offset += 4;
+  }
+
+  if (messageType === MessageType.SERVER_FULL_RESPONSE) {
+    response.payloadSize = message.readUInt32BE(offset);
+    offset += 4;
+  } else if (messageType === MessageType.SERVER_ERROR_RESPONSE) {
+    response.code = message.readInt32BE(offset);
+    response.payloadSize = message.readUInt32BE(offset + 4);
+    offset += 8;
+  }
+
+  let payload = message.subarray(offset, offset + response.payloadSize);
+  if (payload.length === 0) return response;
+
+  if (compression === Compression.GZIP) {
+    payload = gunzipSync(payload);
+  }
+  if (serialization === Serialization.JSON) {
+    response.payloadMsg = JSON.parse(payload.toString("utf8"));
+  }
+  return response;
+}
+
+export function extractAsrTranscript(payloadMsg: unknown): {
+  text: string;
+  definite: boolean;
+  /** 最近一句已判定说完的文本（用于自动发送，避免重复累加） */
+  definite_utterance: string;
+} {
+  const payload = payloadMsg as Record<string, unknown> | undefined;
+  if (!payload) return { text: "", definite: false, definite_utterance: "" };
+
+  const result = payload.result as Record<string, unknown> | undefined;
+  if (!result) return { text: "", definite: false, definite_utterance: "" };
+
+  const text = typeof result.text === "string" ? result.text.trim() : "";
+  const utterances = result.utterances as Array<{ text?: string; definite?: boolean }> | undefined;
+  let definite = false;
+  let definiteUtterance = "";
+  if (Array.isArray(utterances)) {
+    for (const item of utterances) {
+      if (item?.definite) {
+        definite = true;
+        const piece = typeof item.text === "string" ? item.text.trim() : "";
+        if (piece) definiteUtterance = piece;
+      }
+    }
+  }
+  return { text, definite, definite_utterance: definiteUtterance };
+}

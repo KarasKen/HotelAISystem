@@ -1,4 +1,8 @@
-const API_BASE = (process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+import { resolveApiBase } from "./apiBase";
+
+function apiBase() {
+  return resolveApiBase();
+}
 
 type MobileAuth = {
   accessToken: string;
@@ -35,7 +39,7 @@ async function refreshAccessToken(): Promise<string | null> {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       if (!mobileAuth?.refreshToken) return null;
-      const res = await fetch(`${API_BASE}/v1/auth/refresh`, {
+      const res = await fetch(`${apiBase()}/v1/auth/refresh`, {
         method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ refresh_token: mobileAuth.refreshToken }),
@@ -100,7 +104,7 @@ export async function api<T>(
     }
   }
   const query = params.toString();
-  const url = `${API_BASE}${path}${query ? `?${query}` : ""}`;
+  const url = `${apiBase()}${path}${query ? `?${query}` : ""}`;
   const token = opts.token ? (mobileAuth?.accessToken ?? opts.token) : opts.token;
   const res = await request(path, opts, url, token, false);
   const text = await res.text();
@@ -142,7 +146,7 @@ export async function apiTurnStream(
   };
 }> {
   const params = "";
-  const url = `${API_BASE}/v1/ai/turns/stream${params}`;
+  const url = `${apiBase()}/v1/ai/turns/stream${params}`;
   const token = mobileAuth?.accessToken ?? opts.token;
   const res = await request(
     "/v1/ai/turns/stream",

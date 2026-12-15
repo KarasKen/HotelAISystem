@@ -60,6 +60,7 @@ export class AuthController {
           title.textContent = account.display_name + " · " + (roleLabel[account.role] || account.role) + " · " + account.login_name;
           const frame = document.createElement("iframe");
           frame.title = account.display_name + " " + account.login_name;
+          frame.allow = "microphone; autoplay; clipboard-write";
           frame.src = "http://localhost:8081/?quick_account=" + encodeURIComponent(account.account_id) + "&quick_view=settings&_=" + Date.now();
           tile.appendChild(title);
           tile.appendChild(frame);

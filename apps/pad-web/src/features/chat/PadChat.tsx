@@ -23,7 +23,7 @@ export function PadChat(props: {
   onEscalate: () => void;
 }) {
   const [text, setText] = useState("");
-  const voiceAdapter = { start: () => undefined, stop: () => undefined };
+  // 正式对客语音在 portal-web / mobile 的 GuestAiSurface（流式 ASR/TTS）
 
   if (props.state === "loading") return <p>加载中…</p>;
   if (props.state === "offline") return <p>设备离线，请联系前台人工服务。</p>;
@@ -74,7 +74,9 @@ export function PadChat(props: {
       >
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="输入需求" />
         <button type="submit">发送</button>
-        <button type="button" onClick={() => voiceAdapter.start()}>语音（预留）</button>
+        <button type="button" disabled title="请使用 AI 账户登录后的对客单页（GuestAiSurface）">
+          语音（见对客单页）
+        </button>
       </form>
       <button type="button" onClick={props.onEscalate}>人工入口</button>
     </section>

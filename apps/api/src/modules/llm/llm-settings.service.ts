@@ -119,6 +119,8 @@ export class LlmSettingsService implements OnModuleInit {
       /** 系统端：经理建 AI 账号时生成视频相关素材 */
       endpoint_system_video?: string;
       api_key?: string;
+      /** Agent Plan 语音专属 Key（ASR/TTS）；音色在 AI 账号上配置，不在系统级 */
+      speech_api_key?: string;
       enabled?: boolean;
       make_default?: boolean;
       extra?: Record<string, unknown>;
@@ -211,6 +213,19 @@ export class LlmSettingsService implements OnModuleInit {
         }
       }
     }
+    if (provider === "volcano") {
+      if (input.speech_api_key !== undefined) {
+        nextExtra = { ...(nextExtra ?? prevExtra) };
+        const speechKey = input.speech_api_key.trim();
+        if (speechKey === "") {
+          nextExtra.speech_api_key_ciphertext = null;
+          nextExtra.speech_api_key_last4 = null;
+        } else {
+          nextExtra.speech_api_key_ciphertext = encryptSecret(speechKey);
+          nextExtra.speech_api_key_last4 = speechKey.slice(-4);
+        }
+      }
+    }
     if (nextExtra !== undefined) data.extra = nextExtra;
 
     if (input.api_key !== undefined) {
@@ -256,6 +271,7 @@ export class LlmSettingsService implements OnModuleInit {
         billing_key_updated:
           input.billing_access_key_id !== undefined ||
           input.billing_secret_access_key !== undefined,
+        speech_key_updated: input.speech_api_key !== undefined,
         // never log key values
       },
     });
@@ -593,6 +609,50 @@ export class LlmSettingsService implements OnModuleInit {
     });
   }
 
+  /**
+   * 对客语音 ASR/TTS 鉴权 Key。
+   * 不是 ep-* 对话接入点：`ark-` 开头走 openspeech `/plan/`（Agent Plan）；
+   * 豆包语音控制台 UUID Key 走标准域 `/api/v3/tts|sauc/...`。
+   */
+  async resolveSpeechCredentials(): Promise<{ apiKey: string } | null> {
+    try {
+      await this.ensureSeedRows();
+      const row = await this.prisma.llmProviderSetting.findUnique({
+        where: { provider: "volcano" },
+      });
+      const extra = asRecord(row?.extra);
+      let apiKey = "";
+      const cipher = extra.speech_api_key_ciphertext;
+      if (typeof cipher === "string" && cipher) {
+        try {
+          apiKey = decryptSecret(cipher);
+        } catch {
+          this.logger.warn("failed to decrypt volcano speech api key");
+        }
+      }
+      if (!apiKey && process.env.VOLCANO_SPEECH_API_KEY) {
+        apiKey = process.env.VOLCANO_SPEECH_API_KEY;
+      }
+      if (!apiKey && row?.apiKeyCiphertext) {
+        try {
+          apiKey = decryptSecret(row.apiKeyCiphertext);
+        } catch {
+          /* ignore */
+        }
+      }
+      if (!apiKey && process.env.VOLCANO_API_KEY) {
+        apiKey = process.env.VOLCANO_API_KEY;
+      }
+      if (!apiKey) return null;
+      return { apiKey };
+    } catch (error) {
+      this.logger.warn(
+        `resolveSpeechCredentials failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+      return null;
+    }
+  }
+
   private serialize(row: {
     id: string;
     provider: string;
@@ -616,9 +676,18 @@ export class LlmSettingsService implements OnModuleInit {
     const billingConfigured =
       Boolean(billingAk && extra.billing_secret_access_key_ciphertext) ||
       this.envBillingPresent(row.provider);
+    const speechLast4 =
+      typeof extra.speech_api_key_last4 === "string" ? extra.speech_api_key_last4 : null;
+    const speechConfigured =
+      Boolean(extra.speech_api_key_ciphertext) ||
+      Boolean(process.env.VOLCANO_SPEECH_API_KEY) ||
+      Boolean(row.apiKeyCiphertext) ||
+      this.envKeyPresent(row.provider);
     const publicExtra = { ...extra };
     delete publicExtra.billing_secret_access_key_ciphertext;
     delete publicExtra.billing_secret_access_key_last4;
+    delete publicExtra.speech_api_key_ciphertext;
+    delete publicExtra.speech_api_key_last4;
     if (billingAk) {
       publicExtra.billing_access_key_id_masked = maskSecret(billingAk.slice(-4));
       delete publicExtra.billing_access_key_id;
@@ -639,6 +708,16 @@ export class LlmSettingsService implements OnModuleInit {
       endpoint_system_video: endpoints?.system_video,
       api_key_configured: Boolean(row.apiKeyCiphertext) || this.envKeyPresent(row.provider),
       api_key_masked: maskSecret(row.apiKeyLast4) ?? (this.envKeyPresent(row.provider) ? "****env" : null),
+      speech_api_key_configured: row.provider === "volcano" ? speechConfigured : false,
+      speech_api_key_masked:
+        row.provider === "volcano"
+          ? maskSecret(speechLast4) ??
+            (process.env.VOLCANO_SPEECH_API_KEY
+              ? "****env"
+              : this.envKeyPresent(row.provider)
+                ? "****chat-key"
+                : null)
+          : null,
       billing_ak_configured: row.provider === "volcano" ? billingConfigured : false,
       billing_ak_masked:
         row.provider === "volcano"
