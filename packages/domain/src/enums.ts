@@ -7,6 +7,8 @@ export const AccountRole = {
   HOTEL_OWNER: "hotel_owner",
   BRANCH_ADMIN: "branch_admin",
   STAFF: "staff",
+  /** 真人前台：可开放/退房住次 */
+  FRONT_DESK: "front_desk",
   AI: "ai",
   GUEST: "guest",
 } as const;
@@ -22,9 +24,18 @@ export const HOTEL_ROLES = [
   AccountRole.HOTEL_OWNER,
   AccountRole.BRANCH_ADMIN,
   AccountRole.STAFF,
+  AccountRole.FRONT_DESK,
   AccountRole.AI,
   AccountRole.GUEST,
 ] as const;
+
+/** AI 实例用途：客房对客 / 前台接待 / 任务语音播报 */
+export const AiKind = {
+  ROOM: "room",
+  FRONT_DESK: "front_desk",
+  BROADCAST: "broadcast",
+} as const;
+export type AiKind = (typeof AiKind)[keyof typeof AiKind];
 
 export const AccountStatus = {
   ACTIVE: "active",
@@ -153,3 +164,30 @@ export const ConfigLifecycle = {
   DISABLED: "disabled",
 } as const;
 export type ConfigLifecycle = (typeof ConfigLifecycle)[keyof typeof ConfigLifecycle];
+
+/** Conversation soft-archive lifecycle (stay checkout → recycle bin). */
+export const ConversationArchiveStatus = {
+  ACTIVE: "active",
+  RECYCLED: "recycled",
+  PURGED: "purged",
+} as const;
+export type ConversationArchiveStatus =
+  (typeof ConversationArchiveStatus)[keyof typeof ConversationArchiveStatus];
+
+/**
+ * Task soft-archive lifecycle.
+ * - active: open board
+ * - completed_library: finished history (stats)
+ * - recycled: unfinished after checkout (view-only, 30d purge)
+ * - purged: storage reclaimed / owner cleared
+ */
+export const TaskArchiveStatus = {
+  ACTIVE: "active",
+  COMPLETED_LIBRARY: "completed_library",
+  RECYCLED: "recycled",
+  PURGED: "purged",
+} as const;
+export type TaskArchiveStatus = (typeof TaskArchiveStatus)[keyof typeof TaskArchiveStatus];
+
+/** Recycle-bin hard purge window (product-frozen). */
+export const RECYCLE_BIN_RETENTION_DAYS = 30;

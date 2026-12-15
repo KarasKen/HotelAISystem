@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { api, rememberPortalAuth } from "./api";
 import { defaultPage, navForRole, ROLE_LABEL } from "./roles";
 import { loadSession, saveSession, type Session } from "./session";
+import { BroadcastAiSurface } from "./BroadcastAiSurface";
 import { GuestAiSurface } from "./GuestAiSurface";
 import { WeChatWorkspace, usesWeChatShell } from "./WeChatWorkspace";
 
@@ -27,27 +28,64 @@ type GuestBindResponse = {
   room_id: string;
 };
 
+function readQuickParam(name: string): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get(name);
+}
+
 export function App() {
-  const [session, setSession] = useState<Session | null>(() => loadSession());
+  const quickAccount = readQuickParam("quick_account");
+  const [session, setSession] = useState<Session | null>(() => {
+    if (quickAccount) return null;
+    const saved = loadSession();
+    if (saved) rememberPortalAuth(saved);
+    return saved;
+  });
   const [page, setPage] = useState(() => defaultPage(loadSession()?.role ?? "guest"));
+  const [quickError, setQuickError] = useState<string | null>(null);
 
   function enter(next: Session) {
+    rememberPortalAuth(next);
     saveSession(next);
     setSession(next);
     setPage(defaultPage(next.role));
   }
 
   function logout() {
+    rememberPortalAuth(null);
     saveSession(null);
     setSession(null);
   }
 
   useEffect(() => {
+    if (!quickAccount) return;
+    let cancelled = false;
+    api<LoginResponse>("/v1/auth/quick-login", {
+      method: "POST",
+      body: { account_id: quickAccount },
+    })
+      .then((res) => {
+        if (cancelled) return;
+        enter(sessionFromLogin(res));
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setQuickError(err instanceof Error ? err.message : "快速登录失败");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [quickAccount]);
+
+  useEffect(() => {
     function onRefresh(event: Event) {
       const next = (event as CustomEvent<Session>).detail;
-      if (next) setSession(next);
+      if (next) {
+        rememberPortalAuth(next);
+        setSession(next);
+      }
     }
     function onCleared() {
+      rememberPortalAuth(null);
       setSession(null);
     }
     window.addEventListener("hotel-session-refreshed", onRefresh);
@@ -58,13 +96,36 @@ export function App() {
     };
   }, []);
 
-  if (!session) return <LoginScreen onEnter={enter} />;
+  if (!session) {
+    if (quickAccount && !quickError) {
+      return (
+        <div className="web-shell" data-channel="web">
+          <main style={{ padding: 24 }}>
+            <p className="muted">正在登录…</p>
+          </main>
+        </div>
+      );
+    }
+    if (quickError) {
+      return (
+        <div className="web-shell" data-channel="web">
+          <main style={{ padding: 24 }}>
+            <p className="error">{quickError}</p>
+          </main>
+        </div>
+      );
+    }
+    return <LoginScreen onEnter={enter} />;
+  }
 
   if (usesWeChatShell(session.role)) {
     return <WeChatWorkspace session={session} onLogout={logout} />;
   }
 
-  if (session.role === "ai" || session.role === "guest") {
+  if (session.role === "ai") {
+    return <AiSurfaceRouter session={session} onLogout={logout} />;
+  }
+  if (session.role === "guest") {
     return <GuestAiSurface session={session} onLogout={logout} />;
   }
 
@@ -120,6 +181,67 @@ function sessionFromLogin(res: LoginResponse): Session {
     hotelOwnerId: res.principal.hotel_owner_id,
     kind: "account",
   };
+}
+
+function AiSurfaceRouter(props: { session: Session; onLogout: () => void }) {
+  const [kind, setKind] = useState<string | null>(null);
+  const [roomId, setRoomId] = useState<string | undefined>(props.session.roomId);
+  const [stayOpen, setStayOpen] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadProfile() {
+      try {
+        const profile = await api<{
+          kind?: string;
+          room_id?: string | null;
+          stay_open?: boolean;
+        } | null>("/v1/ai/me", { token: props.session.accessToken });
+        if (cancelled) return;
+        if (!profile?.kind) {
+          // 未拿到 AI 画像时不要当成「客房未开放」，避免串 token 时全员灰显
+          return;
+        }
+        setKind(profile.kind);
+        if (profile.room_id) setRoomId(profile.room_id);
+        setStayOpen(profile.kind !== "room" ? true : Boolean(profile.stay_open));
+      } catch {
+        // 保持上一态，避免瞬时失败把播报/前台 AI 打成「客房未开放」
+      }
+    }
+    void loadProfile();
+    // 开房/退房后尽快同步 stay_open，以便对客页复位语音输入
+    const timer = window.setInterval(() => {
+      void loadProfile();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [props.session.accessToken]);
+
+  if (!kind) {
+    return (
+      <div className="guest-ai-shell">
+        <p className="muted">正在识别 AI 类型…</p>
+      </div>
+    );
+  }
+  if (kind === "broadcast") {
+    return <BroadcastAiSurface session={props.session} onLogout={props.onLogout} />;
+  }
+  const session =
+    roomId && roomId !== props.session.roomId
+      ? { ...props.session, roomId }
+      : props.session;
+  return (
+    <GuestAiSurface
+      session={session}
+      onLogout={props.onLogout}
+      aiKind={kind}
+      stayOpen={stayOpen}
+    />
+  );
 }
 
 function LoginScreen(props: { onEnter: (session: Session) => void }) {
@@ -568,7 +690,7 @@ function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
   return { data, error, loading };
 }
 
-export function OrgPage(props: { session: Session }) {
+export function OrgPage(props: { session: Session; activeRegion?: string }) {
   const isPlatform =
     props.session.role === "system_admin" ||
     props.session.role === "ops_admin" ||
@@ -581,7 +703,7 @@ export function OrgPage(props: { session: Session }) {
       </>
     );
   }
-  return <HotelOrgPanel session={props.session} />;
+  return <HotelOrgPanel session={props.session} activeRegion={props.activeRegion ?? "all"} />;
 }
 
 type HotelAccountRow = {
@@ -657,8 +779,17 @@ function HotelAccountsPanel(props: { session: Session }) {
   );
 }
 
-function HotelOrgPanel(props: { session: Session }) {
+function HotelOrgPanel(props: { session: Session; activeRegion?: string }) {
   const [hub, setHub] = useState<"menu" | "create" | "list">("menu");
+  const region = props.activeRegion ?? "all";
+  const ownerInBranch =
+    props.session.role === "hotel_owner" && region !== "all";
+  const createHint =
+    props.session.role === "branch_admin" || ownerInBranch
+      ? "生成服务员 / 前台 / AI"
+      : props.session.role === "hotel_owner"
+        ? "生成酒店经理"
+        : "生成账号";
 
   if (hub === "create") {
     return (
@@ -666,8 +797,16 @@ function HotelOrgPanel(props: { session: Session }) {
         <button type="button" className="linkish" onClick={() => setHub("menu")}>
           ← 返回组织与账号
         </button>
-        {props.session.role === "hotel_owner" ? (
+        {props.session.role === "hotel_owner" && !ownerInBranch ? (
           <HotelSetup session={props.session} onChanged={() => undefined} />
+        ) : null}
+        {ownerInBranch ? (
+          <BranchAccountCreate
+            session={props.session}
+            onChanged={() => undefined}
+            allowOwnerBranchCreate
+            branchIdOverride={region}
+          />
         ) : null}
         {props.session.role === "branch_admin" ? (
           <BranchAccountCreate session={props.session} onChanged={() => undefined} />
@@ -677,7 +816,13 @@ function HotelOrgPanel(props: { session: Session }) {
   }
 
   if (hub === "list") {
-    return <HotelManagedAccountList session={props.session} onBack={() => setHub("menu")} />;
+    return (
+      <HotelManagedAccountList
+        session={props.session}
+        onBack={() => setHub("menu")}
+        branchIdFilter={ownerInBranch ? region : undefined}
+      />
+    );
   }
 
   return (
@@ -685,13 +830,16 @@ function HotelOrgPanel(props: { session: Session }) {
       <h2>组织与账号</h2>
       <p className="muted">
         {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+        {ownerInBranch ? " · 分店模式" : props.session.role === "hotel_owner" ? " · 全局" : ""}
       </p>
       <div className="settings-menu">
         <button type="button" className="settings-item" onClick={() => setHub("list")}>
           <span>
             <strong>账号列表</strong>
             <br />
-            <span className="muted">删除 · 重置密码 · 重置账号</span>
+            <span className="muted">
+              {ownerInBranch ? "本分店账号 · 删除 · 重置" : "删除 · 重置密码 · 重置账号"}
+            </span>
           </span>
           <span className="muted">›</span>
         </button>
@@ -699,9 +847,7 @@ function HotelOrgPanel(props: { session: Session }) {
           <span>
             <strong>生成账号</strong>
             <br />
-            <span className="muted">
-              {props.session.role === "hotel_owner" ? "生成酒店经理" : "生成服务员 / AI"}
-            </span>
+            <span className="muted">{createHint}</span>
           </span>
           <span className="muted">›</span>
         </button>
@@ -727,8 +873,9 @@ const HOTEL_ACCOUNT_PAGE_SIZE = 8;
 const HOTEL_ROLE_RANK: Record<string, number> = {
   hotel_owner: 0,
   branch_admin: 1,
-  staff: 2,
-  ai: 3,
+  front_desk: 2,
+  staff: 3,
+  ai: 4,
 };
 
 function hotelAccountGroupKey(item: ManagedHotelAccount): string {
@@ -739,7 +886,12 @@ function hotelAvatarText(name: string): string {
   return name.trim().slice(0, 1) || "账";
 }
 
-function HotelManagedAccountList(props: { session: Session; onBack: () => void }) {
+function HotelManagedAccountList(props: {
+  session: Session;
+  onBack: () => void;
+  /** 老板分店模式：只列该分店 */
+  branchIdFilter?: string;
+}) {
   const [items, setItems] = useState<ManagedHotelAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -753,7 +905,10 @@ function HotelManagedAccountList(props: { session: Session; onBack: () => void }
     try {
       const data = await api<{ items: ManagedHotelAccount[] }>("/v1/organization/accounts", {
         token: props.session.accessToken,
-        query: { hotel_id: props.session.hotelId },
+        query: {
+          hotel_id: props.session.hotelId,
+          ...(props.branchIdFilter ? { branch_id: props.branchIdFilter } : {}),
+        },
       });
       setItems(data.items);
       setError(null);
@@ -764,7 +919,7 @@ function HotelManagedAccountList(props: { session: Session; onBack: () => void }
 
   useEffect(() => {
     void reload();
-  }, [props.session.accessToken, props.session.hotelId]);
+  }, [props.session.accessToken, props.session.hotelId, props.branchIdFilter]);
 
   useEffect(() => {
     setPage(1);
@@ -916,7 +1071,11 @@ function HotelManagedAccountList(props: { session: Session; onBack: () => void }
         ← 返回组织与账号
       </button>
       <h2>账号列表</h2>
-      <p className="muted">按分店归类，可搜索、翻页，并管理下级账号。</p>
+      <p className="muted">
+        {props.branchIdFilter
+          ? "当前分店模式下仅显示本分店账号，可搜索、翻页并管理。"
+          : "按分店归类，可搜索、翻页，并管理下级账号。"}
+      </p>
       {props.session.role === "branch_admin" ? (
         <p className="muted">仅显示本分店且由当前管理员创建的账号。</p>
       ) : null}
@@ -1440,19 +1599,63 @@ const AI_VOICE_SPEAKERS: Array<{ id: string; label: string }> = [
   { id: "zh_female_gaolengyujie_uranus_bigtts", label: "高冷御姐" },
 ];
 
-function BranchAccountCreate(props: { session: Session; onChanged: () => void }) {
-  const [role, setRole] = useState<"staff" | "ai">("staff");
+function BranchAccountCreate(props: {
+  session: Session;
+  onChanged: () => void;
+  /** 老板在分店模式下也可建本店下级 */
+  allowOwnerBranchCreate?: boolean;
+  branchIdOverride?: string | null;
+}) {
+  const [role, setRole] = useState<"staff" | "front_desk" | "ai">("staff");
+  const [aiKind, setAiKind] = useState<"room" | "front_desk" | "broadcast">("room");
   const [displayName, setDisplayName] = useState("");
   const [loginName, setLoginName] = useState("");
   const [password, setPassword] = useState("");
+  const [branches, setBranches] = useState<Array<{ branch_id: string; display_name: string }>>([]);
+  const [branchId, setBranchId] = useState(
+    props.branchIdOverride ?? props.session.branchId ?? "",
+  );
   const [voiceSpeaker, setVoiceSpeaker] = useState(AI_VOICE_SPEAKERS[0]!.id);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const isOwnerBranch =
+    props.session.role === "hotel_owner" && Boolean(props.allowOwnerBranchCreate);
+  const lockedBranchId = props.branchIdOverride?.trim() || "";
+  const showBranchPicker = isOwnerBranch && !lockedBranchId;
+
+  useEffect(() => {
+    if (lockedBranchId) setBranchId(lockedBranchId);
+  }, [lockedBranchId]);
+
+  useEffect(() => {
+    if (!showBranchPicker) return;
+    void api<{ items: Array<{ id: string; display_name: string }> }>("/v1/organization/branches", {
+      token: props.session.accessToken,
+      query: { hotel_id: props.session.hotelId },
+    })
+      .then((data) => {
+        const rows = (data.items ?? []).map((item) => ({
+          branch_id: item.id,
+          display_name: item.display_name,
+        }));
+        setBranches(rows);
+        setBranchId((prev) => prev || rows[0]?.branch_id || "");
+      })
+      .catch(() => undefined);
+  }, [showBranchPicker, props.session.accessToken, props.session.hotelId]);
 
   async function createAccount(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setMessage(null);
+    const targetBranch = isOwnerBranch
+      ? lockedBranchId || branchId
+      : props.session.branchId;
+    if (!targetBranch) {
+      setError("请先选择分店");
+      return;
+    }
     try {
       await api("/v1/organization/accounts", {
         method: "POST",
@@ -1463,15 +1666,28 @@ function BranchAccountCreate(props: { session: Session; onChanged: () => void })
           password,
           role,
           hotel_id: props.session.hotelId,
-          branch_id: props.session.branchId,
-          ...(role === "ai" ? { voice_speaker: voiceSpeaker } : {}),
+          branch_id: targetBranch,
+          ...(role === "ai"
+            ? { voice_speaker: voiceSpeaker, ai_kind: aiKind }
+            : {}),
         },
       });
       setDisplayName("");
       setLoginName("");
       setPassword("");
       setVoiceSpeaker(AI_VOICE_SPEAKERS[0]!.id);
-      setMessage(role === "ai" ? "AI 账号已生成" : "服务员账号已生成");
+      setAiKind("room");
+      const label =
+        role === "ai"
+          ? aiKind === "front_desk"
+            ? "前台 AI"
+            : aiKind === "broadcast"
+              ? "播报 AI"
+              : "客房 AI"
+          : role === "front_desk"
+            ? "前台"
+            : "服务员";
+      setMessage(`${label}账号已生成`);
       props.onChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建失败");
@@ -1481,15 +1697,51 @@ function BranchAccountCreate(props: { session: Session; onChanged: () => void })
   return (
     <section className="panel">
       <h2>生成本店账号</h2>
-      <p className="muted">酒店经理在本店生成 AI 账号和服务员账号。这些账号登录时需要填写酒店 ID。</p>
+      <p className="muted">
+        {isOwnerBranch
+          ? lockedBranchId
+            ? "当前分店模式下可生成本店服务员、前台与三类 AI（客房 / 前台接待 / 播报）。"
+            : "请先选择分店，再生成服务员、前台与三类 AI。"
+          : "酒店经理在本店生成服务员、前台与 AI 账号。登录时需要填写酒店 ID。"}
+      </p>
       <form className="form-grid" onSubmit={(event) => void createAccount(event)}>
+        {showBranchPicker ? (
+          <label>
+            分店
+            <select value={branchId} onChange={(e) => setBranchId(e.target.value)} required>
+              <option value="">请选择分店</option>
+              {branches.map((branch) => (
+                <option key={branch.branch_id} value={branch.branch_id}>
+                  {branch.display_name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <label>
           账号类型
-          <select value={role} onChange={(e) => setRole(e.target.value as "staff" | "ai")}>
+          <select
+            value={role}
+            onChange={(e) => setRole(e.target.value as "staff" | "front_desk" | "ai")}
+          >
             <option value="staff">服务员</option>
+            <option value="front_desk">前台</option>
             <option value="ai">AI 账号</option>
           </select>
         </label>
+        {role === "ai" ? (
+          <label>
+            AI 类型
+            <select
+              value={aiKind}
+              onChange={(e) => setAiKind(e.target.value as "room" | "front_desk" | "broadcast")}
+            >
+              <option value="room">客房 AI（可建客房任务）</option>
+              <option value="front_desk">前台 AI（接待介绍，不建客房任务）</option>
+              <option value="broadcast">播报 AI（新任务语音提示两遍）</option>
+            </select>
+          </label>
+        ) : null}
         <label>
           名称
           <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />

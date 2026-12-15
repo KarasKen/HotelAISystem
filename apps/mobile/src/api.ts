@@ -68,6 +68,7 @@ async function request(
     method?: string;
     body?: unknown;
     token?: string | null;
+    signal?: AbortSignal;
   },
   url: string,
   token: string | null | undefined,
@@ -79,6 +80,7 @@ async function request(
   const res = await fetch(url, {
     method: opts.method ?? "GET",
     headers,
+    ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
   });
   if (res.status === 401 && opts.token && !retried && path !== "/v1/auth/refresh") {
@@ -132,6 +134,7 @@ export async function apiTurnStream(
     token: string;
     body: unknown;
     onDelta: (replyText: string) => void;
+    signal?: AbortSignal;
   },
 ): Promise<{
   intent?: { reply_text?: string };
@@ -150,7 +153,12 @@ export async function apiTurnStream(
   const token = mobileAuth?.accessToken ?? opts.token;
   const res = await request(
     "/v1/ai/turns/stream",
-    { method: "POST", body: opts.body, token },
+    {
+      method: "POST",
+      body: opts.body,
+      token,
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    },
     url,
     token,
     false,
@@ -177,7 +185,17 @@ export async function apiTurnStream(
   } | null = null;
   let streamError: string | null = null;
 
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  opts.signal?.addEventListener("abort", onAbort);
+
+  try {
   while (true) {
+    if (opts.signal?.aborted) {
+      await reader.cancel().catch(() => undefined);
+      throw new DOMException("Aborted", "AbortError");
+    }
     const { value, done } = await reader.read();
     if (done) break;
     carry += decoder.decode(value, { stream: true });
@@ -212,4 +230,7 @@ export async function apiTurnStream(
   if (streamError) throw new Error(translate(streamError));
   if (!donePayload) throw new Error("流式响应未完成");
   return donePayload;
+  } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+  }
 }

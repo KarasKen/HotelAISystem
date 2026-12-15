@@ -9,9 +9,27 @@ export class ApiError extends Error {
   }
 }
 
+/** 本 iframe/页内存登录态，避免同源多 iframe 抢 sessionStorage 时串 token */
+let portalAuth: { accessToken: string; refreshToken?: string } | null = null;
 let refreshInFlight: Promise<string | null> | null = null;
 
+export function rememberPortalAuth(session: Session | null) {
+  portalAuth = session
+    ? {
+        accessToken: session.accessToken,
+        ...(session.refreshToken ? { refreshToken: session.refreshToken } : {}),
+      }
+    : null;
+}
+
+export function portalAccessToken(fallback?: string | null): string | null {
+  return portalAuth?.accessToken ?? fallback ?? loadSession()?.accessToken ?? null;
+}
+
 export function translate(raw: string): string {
+  if (/45000081/.test(raw)) {
+    return "语音识别等包超时：开麦后没有持续收到麦克风数据（常见于虚拟麦无声）。请改用系统默认实体麦后重试";
+  }
   if (raw === "Invalid credentials") return "账号或密码不正确";
   if (raw === "Invalid login request") return "登录信息不完整";
   if (raw === "Invalid access token") return "登录已过期，请重新登录";
@@ -27,13 +45,15 @@ async function refreshAccessToken(): Promise<string | null> {
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       const session = loadSession();
-      if (!session?.refreshToken) return null;
+      const refreshToken = portalAuth?.refreshToken ?? session?.refreshToken;
+      if (!refreshToken || !session) return null;
       const res = await fetch(new URL("/v1/auth/refresh", window.location.origin), {
         method: "POST",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token: session.refreshToken }),
+        body: JSON.stringify({ refresh_token: refreshToken }),
       });
       if (!res.ok) {
+        rememberPortalAuth(null);
         saveSession(null);
         window.dispatchEvent(new Event("hotel-session-cleared"));
         return null;
@@ -48,6 +68,7 @@ async function refreshAccessToken(): Promise<string | null> {
         refreshToken: data.tokens.refresh_token,
         displayName: data.account?.display_name ?? session.displayName,
       };
+      rememberPortalAuth(next);
       saveSession(next);
       window.dispatchEvent(new CustomEvent("hotel-session-refreshed", { detail: next }));
       return next.accessToken;
@@ -63,6 +84,7 @@ async function request(path: string, opts: {
   body?: unknown;
   token?: string | null;
   query?: Record<string, string | undefined | null>;
+  signal?: AbortSignal;
 }, token: string | null | undefined, retried: boolean): Promise<Response> {
   const url = new URL(path, window.location.origin);
   if (opts.query) {
@@ -76,6 +98,7 @@ async function request(path: string, opts: {
   const init: RequestInit = {
     method: opts.method ?? "GET",
     headers,
+    ...(opts.signal ? { signal: opts.signal } : {}),
   };
   if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
   const res = await fetch(url, init);
@@ -95,7 +118,10 @@ export async function api<T>(
     query?: Record<string, string | undefined | null>;
   } = {},
 ): Promise<T> {
-  const token = opts.token ? (loadSession()?.accessToken ?? opts.token) : opts.token;
+  // 优先本页内存 token（按 iframe 隔离），再显式传入，最后才读分 key 的 session
+  const token = opts.token
+    ? (portalAuth?.accessToken ?? opts.token ?? loadSession()?.accessToken)
+    : (portalAuth?.accessToken ?? loadSession()?.accessToken ?? null);
   const res = await request(path, opts, token, false);
   const text = await res.text();
   let data: unknown = null;
@@ -120,6 +146,7 @@ export async function apiTurnStream(
     token: string;
     body: unknown;
     onDelta: (replyText: string) => void;
+    signal?: AbortSignal;
   },
 ): Promise<{
   intent?: { reply_text?: string };
@@ -133,10 +160,15 @@ export async function apiTurnStream(
     first_reply_ms?: number;
   };
 }> {
-  const token = loadSession()?.accessToken ?? opts.token;
+  const token = portalAuth?.accessToken ?? opts.token ?? loadSession()?.accessToken;
   const res = await request(
     "/v1/ai/turns/stream",
-    { method: "POST", body: opts.body, token },
+    {
+      method: "POST",
+      body: opts.body,
+      token,
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    },
     token,
     false,
   );
@@ -162,7 +194,17 @@ export async function apiTurnStream(
   } | null = null;
   let streamError: string | null = null;
 
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  opts.signal?.addEventListener("abort", onAbort);
+
+  try {
   while (true) {
+    if (opts.signal?.aborted) {
+      await reader.cancel().catch(() => undefined);
+      throw new DOMException("Aborted", "AbortError");
+    }
     const { value, done } = await reader.read();
     if (done) break;
     carry += decoder.decode(value, { stream: true });
@@ -197,4 +239,7 @@ export async function apiTurnStream(
   if (streamError) throw new ApiError(500, translate(streamError));
   if (!donePayload) throw new ApiError(502, "流式响应未完成");
   return donePayload;
+  } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+  }
 }

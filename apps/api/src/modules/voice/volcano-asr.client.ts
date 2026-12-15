@@ -117,7 +117,11 @@ export function openAsrStream(opts: {
         const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw as ArrayBuffer);
         const parsed = parseAsrServerResponse(buf);
         if (parsed.code && parsed.code !== 0) {
-          fail(new Error(`ASR error code ${parsed.code}`));
+          const hint =
+            parsed.code === 45000081
+              ? "（等包超时：8 秒内未收到音频，请确认麦克风有数据后重开麦）"
+              : "";
+          fail(new Error(`ASR error code ${parsed.code}${hint}`));
           return;
         }
         const { text, definite, definite_utterance } = extractAsrTranscript(parsed.payloadMsg);

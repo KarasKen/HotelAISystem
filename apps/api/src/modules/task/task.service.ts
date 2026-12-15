@@ -5,6 +5,7 @@ import {
   AccountRole,
   ErrorReasonCode,
   TaskAction,
+  TaskArchiveStatus,
   TaskChannel,
   TaskPriority,
   TaskStatus,
@@ -32,15 +33,20 @@ export class TaskService implements OnModuleInit {
   onModuleInit() {
     this.drafts.registerTaskCreator(async ({ actor, draft }) => {
       const provenance = await this.resolveAiProvenance(actor, draft.hotel_id, draft.branch_id);
+      const slots = {
+        ...(draft.slots ?? {}),
+        ...(provenance.displayName ? { source_ai_display: provenance.displayName } : {}),
+      };
       const created = await this.create(actor, {
         hotel_id: draft.hotel_id,
         branch_id: draft.branch_id,
         service_code: draft.service_code,
-        slots: draft.slots,
+        slots,
         channel: TaskChannel.WEB,
         idempotency_key: draft.idempotency_key,
         conversation_id: draft.conversation_id,
         room_id: draft.room_id ?? null,
+        stay_id: draft.stay_id ?? null,
         initial_status: TaskStatus.PENDING_ACCEPT,
         source_ai_instance_id: provenance.aiInstanceId,
         source_ai_created_by_admin_id: provenance.createdByAdminId,
@@ -49,18 +55,26 @@ export class TaskService implements OnModuleInit {
     });
   }
 
-  /** AI 账号建任务时补齐创建经理与 AI 实例，供经理任务看板可见 */
+  /** AI 账号建任务时补齐创建经理、AI 实例与登录名，供看板展示用户名 */
   private async resolveAiProvenance(
     actor: AuthPrincipal,
     hotelId: string,
     branchId: string,
-  ): Promise<{ aiInstanceId: string | null; createdByAdminId: string | null }> {
+  ): Promise<{
+    aiInstanceId: string | null;
+    createdByAdminId: string | null;
+    displayName: string | null;
+  }> {
     if (actor.role !== AccountRole.AI) {
-      return { aiInstanceId: null, createdByAdminId: null };
+      return { aiInstanceId: null, createdByAdminId: null, displayName: null };
     }
     const account = await this.prisma.account.findUnique({
       where: { id: actor.account_id },
-      select: { createdByAdminId: true, displayName: true, branchId: true },
+      select: {
+        createdByAdminId: true,
+        displayName: true,
+        branchId: true,
+      },
     });
     const contact = await this.prisma.contact.findFirst({
       where: {
@@ -91,7 +105,11 @@ export class TaskService implements OnModuleInit {
       });
       createdByAdminId = instance?.createdByAdminId ?? null;
     }
-    return { aiInstanceId, createdByAdminId };
+    return {
+      aiInstanceId,
+      createdByAdminId,
+      displayName: account?.displayName?.trim() || null,
+    };
   }
 
   async create(
@@ -208,6 +226,13 @@ export class TaskService implements OnModuleInit {
     const task = await this.prisma.task.findUnique({ where: { id: input.task_id } });
     if (!task) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Task not found");
 
+    if (task.archiveStatus !== TaskArchiveStatus.ACTIVE) {
+      throw new PersistenceError(
+        ErrorReasonCode.INVALID_TASK_TRANSITION,
+        "Archived or recycled tasks cannot be fulfilled",
+      );
+    }
+
     const view = this.policies.canViewTask(actor, {
       id: task.id,
       hotel_owner_id: task.hotelOwnerId,
@@ -229,6 +254,10 @@ export class TaskService implements OnModuleInit {
     if (input.action === TaskAction.REASSIGN) {
       if (input.assignee_id) extra.assigneeId = input.assignee_id;
       if (input.department_id) extra.departmentId = input.department_id;
+    }
+    if (next === TaskStatus.COMPLETED || next === TaskStatus.CLOSED) {
+      extra.archiveStatus = TaskArchiveStatus.COMPLETED_LIBRARY;
+      extra.completedLibraryAt = new Date();
     }
 
     const result = await this.events.transitionStatus({
@@ -321,6 +350,9 @@ export class TaskService implements OnModuleInit {
     assigneeId: string | null;
     departmentId: string | null;
     configSnapshot: Prisma.JsonValue | null;
+    archiveStatus?: string;
+    recycledAt?: Date | null;
+    completedLibraryAt?: Date | null;
     version: number;
     createdAt: Date;
     updatedAt: Date;
@@ -342,6 +374,9 @@ export class TaskService implements OnModuleInit {
       assignee_id: task.assigneeId,
       department_id: task.departmentId,
       config_snapshot: task.configSnapshot,
+      archive_status: task.archiveStatus ?? TaskArchiveStatus.ACTIVE,
+      recycled_at: task.recycledAt?.toISOString() ?? null,
+      completed_library_at: task.completedLibraryAt?.toISOString() ?? null,
       version: task.version,
       created_at: task.createdAt.toISOString(),
       updated_at: task.updatedAt.toISOString(),

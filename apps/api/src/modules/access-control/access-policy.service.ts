@@ -39,10 +39,14 @@ export class AccessPolicyService {
         target.created_by_admin_id === actor.account_id
       ) {
         // Branch admin may manage staff/AI they created — not other admins' accounts
-        if (target.role === AccountRole.STAFF || target.role === AccountRole.AI) {
+        if (
+          target.role === AccountRole.STAFF ||
+          target.role === AccountRole.FRONT_DESK ||
+          target.role === AccountRole.AI
+        ) {
           return { allowed: true };
         }
-        return { allowed: false, reason: "branch admin may only manage own staff/AI" };
+        return { allowed: false, reason: "branch admin may only manage own staff/front_desk/AI" };
       }
       return {
         allowed: false,
@@ -50,7 +54,7 @@ export class AccessPolicyService {
       };
     }
 
-    if (actor.role === AccountRole.STAFF) {
+    if (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) {
       return { allowed: false, reason: "staff cannot manage accounts" };
     }
 
@@ -92,8 +96,11 @@ export class AccessPolicyService {
       return { allowed: false, reason: "member cannot send in this conversation" };
     }
 
-    if (actor.role === AccountRole.STAFF && target.target_is_ai) {
-      // Staff → AI business messages must be rejected (read-only AI sessions)
+    if (
+      (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) &&
+      target.target_is_ai
+    ) {
+      // Staff/前台 → AI 业务会话只读
       if (target.conversation_type === ConversationType.GUEST_AI ||
           target.conversation_type === ConversationType.AI_STAFF) {
         return { allowed: false, reason: "staff cannot send to AI business sessions" };
@@ -108,7 +115,8 @@ export class AccessPolicyService {
     if (String(target.conversation_type).startsWith("group_")) {
       if (
         actor.role === AccountRole.BRANCH_ADMIN ||
-        actor.role === AccountRole.STAFF
+        actor.role === AccountRole.STAFF ||
+        actor.role === AccountRole.FRONT_DESK
       ) {
         return { allowed: true };
       }
@@ -162,7 +170,7 @@ export class AccessPolicyService {
       return { allowed: false, reason: "branch admin cross-branch task denied" };
     }
 
-    if (actor.role === AccountRole.STAFF) {
+    if (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) {
       if (actor.branch_id === task.branch_id) return { allowed: true };
       return { allowed: false, reason: "staff cross-branch task denied" };
     }
@@ -170,13 +178,15 @@ export class AccessPolicyService {
     return { allowed: false, reason: "role cannot view task" };
   }
 
-  /** Staff：本分店任务全员可见（AI 发布任务需全店履约） */
+  /** Staff/前台：本分店任务全员可见（AI 发布任务需全店履约） */
   canViewTaskForStaff(
     actor: PolicyPrincipal,
     task: TaskTarget,
     _actorDepartmentId: string | null,
   ): PolicyDecision {
-    if (actor.role !== AccountRole.STAFF) return this.canViewTask(actor, task);
+    if (actor.role !== AccountRole.STAFF && actor.role !== AccountRole.FRONT_DESK) {
+      return this.canViewTask(actor, task);
+    }
     if (actor.branch_id === task.branch_id) return { allowed: true };
     return { allowed: false, reason: "staff cross-branch task denied" };
   }

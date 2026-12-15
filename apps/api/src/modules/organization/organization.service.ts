@@ -1,6 +1,6 @@
 import { Injectable, type OnModuleInit } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
-import { AccountRole, AccountStatus, ErrorReasonCode } from "@hotel/domain";
+import { AccountRole, AccountStatus, AiKind, ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { AccessPolicyService } from "../access-control/access-policy.service";
 import { AuditActions, AuditService } from "../audit/audit.service";
@@ -108,6 +108,7 @@ export class OrganizationService implements OnModuleInit {
       AccountRole.HOTEL_OWNER,
       AccountRole.BRANCH_ADMIN,
       AccountRole.STAFF,
+      AccountRole.FRONT_DESK,
       AccountRole.AI,
     ];
     const rows = await this.prisma.account.findMany({
@@ -616,10 +617,21 @@ export class OrganizationService implements OnModuleInit {
     department_id?: string | null;
     /** 仅 AI 账号：对客 TTS 音色 speaker id */
     voice_speaker?: string | null;
+    /** 仅 AI 账号：room | front_desk | broadcast */
+    ai_kind?: string | null;
   }) {
-    if (actor.role === AccountRole.STAFF) {
+    if (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Staff cannot create accounts");
     }
+
+    const branchSubordinateRoles = new Set<string>([
+      AccountRole.STAFF,
+      AccountRole.FRONT_DESK,
+      AccountRole.AI,
+    ]);
+    const actingAsBranchManager =
+      actor.role === AccountRole.BRANCH_ADMIN ||
+      (actor.role === AccountRole.HOTEL_OWNER && Boolean(input.branch_id));
 
     const target = {
       id: "new",
@@ -632,35 +644,37 @@ export class OrganizationService implements OnModuleInit {
     };
 
     // Pre-check with intended ownership fields
-    if (actor.role === AccountRole.HOTEL_OWNER) {
+    if (actor.role === AccountRole.HOTEL_OWNER && !actingAsBranchManager) {
       if (input.role !== AccountRole.BRANCH_ADMIN) {
         throw new PersistenceError(
           ErrorReasonCode.FORBIDDEN,
-          "Owner creates branch admins via this API; staff/AI via admin",
+          "老板全局模式只能生成分店经理；切到分店后可生成本店下级",
         );
       }
       if (!input.branch_id && !input.branch_display_name?.trim()) {
         throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写该经理所代表的分店酒店名称");
       }
-    } else if (actor.role === AccountRole.BRANCH_ADMIN) {
-      if (input.role !== AccountRole.STAFF && input.role !== AccountRole.AI) {
+    } else if (actingAsBranchManager) {
+      if (!branchSubordinateRoles.has(input.role)) {
         throw new PersistenceError(
           ErrorReasonCode.FORBIDDEN,
-          "酒店经理只能生成服务员账号和 AI 账号",
+          "本店只能生成服务员、前台和 AI 账号",
         );
       }
       if (!input.branch_id) {
         throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "branch_id required");
       }
-      if (input.branch_id !== actor.branch_id) {
+      if (actor.role === AccountRole.BRANCH_ADMIN && input.branch_id !== actor.branch_id) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cannot create outside own branch");
       }
-      const decision = this.policies.canManageAccount(actor, {
-        ...target,
-        created_by_admin_id: actor.account_id,
-      });
-      if (!decision.allowed) {
-        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, decision.reason);
+      if (actor.role === AccountRole.BRANCH_ADMIN) {
+        const decision = this.policies.canManageAccount(actor, {
+          ...target,
+          created_by_admin_id: actor.account_id,
+        });
+        if (!decision.allowed) {
+          throw new PersistenceError(ErrorReasonCode.FORBIDDEN, decision.reason);
+        }
       }
     } else if (!this.policies.isPlatformAdmin(actor)) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cannot create accounts");
@@ -707,6 +721,32 @@ export class OrganizationService implements OnModuleInit {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "分店酒店名称需为 1 到 64 个字符");
     }
 
+    let resolvedAiKind: string | null = null;
+    if (input.role === AccountRole.AI) {
+      const kind = (input.ai_kind?.trim() || AiKind.ROOM) as string;
+      if (![AiKind.ROOM, AiKind.FRONT_DESK, AiKind.BROADCAST].includes(kind as typeof AiKind.ROOM)) {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "无效的 AI 类型");
+      }
+      resolvedAiKind = kind;
+    }
+
+    // 老板在分店模式下建下级：尽量挂到该店经理名下，便于经理通讯录可见
+    let createdByAdminId: string | null =
+      actor.role === AccountRole.BRANCH_ADMIN ? actor.account_id : null;
+    if (actor.role === AccountRole.HOTEL_OWNER && actingAsBranchManager && input.branch_id) {
+      const manager = await this.prisma.account.findFirst({
+        where: {
+          hotelId: hotel.id,
+          branchId: input.branch_id,
+          role: AccountRole.BRANCH_ADMIN,
+          status: AccountStatus.ACTIVE,
+        },
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      });
+      createdByAdminId = manager?.id ?? actor.account_id;
+    }
+
     const account = await this.prisma.$transaction(async (tx) => {
       let branchId = input.branch_id ?? null;
       if (createsOwnBranch) {
@@ -729,8 +769,7 @@ export class OrganizationService implements OnModuleInit {
           displayName: input.display_name.trim(),
           loginName,
           passwordHash,
-          createdByAdminId:
-            actor.role === AccountRole.BRANCH_ADMIN ? actor.account_id : null,
+          createdByAdminId,
           departmentId: input.department_id ?? null,
           status: AccountStatus.ACTIVE,
           capabilities: [],
@@ -738,10 +777,17 @@ export class OrganizationService implements OnModuleInit {
       });
     });
 
-    if (account.hotelId && account.branchId && (account.role === AccountRole.STAFF || account.role === AccountRole.AI)) {
+    if (
+      account.hotelId &&
+      account.branchId &&
+      (account.role === AccountRole.STAFF ||
+        account.role === AccountRole.FRONT_DESK ||
+        account.role === AccountRole.AI)
+    ) {
       let aiInstanceId: string | null = null;
       if (account.role === AccountRole.AI) {
         const speaker = input.voice_speaker?.trim() || null;
+        const kind = resolvedAiKind ?? AiKind.ROOM;
         const ai = await this.prisma.aIInstance.create({
           data: {
             hotelOwnerId: account.hotelOwnerId,
@@ -749,7 +795,10 @@ export class OrganizationService implements OnModuleInit {
             branchId: account.branchId,
             displayName: account.displayName,
             role: AccountRole.AI,
-            createdByAdminId: actor.account_id,
+            kind,
+            // 前台/播报默认开放；客房 AI 需显式「下达开放」
+            serviceOpen: kind === AiKind.ROOM ? false : true,
+            createdByAdminId: createdByAdminId ?? actor.account_id,
             voiceSpeaker: speaker,
             status: AccountStatus.ACTIVE,
           },
@@ -819,6 +868,7 @@ export class OrganizationService implements OnModuleInit {
               AccountRole.HOTEL_OWNER,
               AccountRole.BRANCH_ADMIN,
               AccountRole.STAFF,
+              AccountRole.FRONT_DESK,
               AccountRole.AI,
             ],
           };

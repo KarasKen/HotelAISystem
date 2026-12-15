@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, apiTurnStream } from "./api";
 import type { Session } from "./session";
-import { createStreamingSpeaker, PcmMicStreamer, speakTextStream, streamAsr } from "./voice";
+import {
+  createStreamingSpeaker,
+  PcmMicStreamer,
+  preconnectVoice,
+  primeMicrophoneAccess,
+  releaseSharedVoiceSocket,
+  speakTextStream,
+  streamAsr,
+} from "./voice";
 
 type ChatTurn = { id: string; role: "guest" | "ai"; body: string };
 
@@ -52,21 +60,45 @@ function avatarLetter(name: string): string {
   return name.trim().slice(0, 1) || "A";
 }
 
-export function GuestAiSurface(props: { session: Session; onLogout: () => void }) {
+function welcomeFor(aiKind: string | undefined, isGuest: boolean): string {
+  if (isGuest) return "您好，我是房间 AI。外出时也可继续点餐、报修或咨询。";
+  if (aiKind === "front_desk") {
+    return "您好，我是酒店前台 AI。可以为您介绍酒店设施、餐饮与周边；客房送物请联系房间里的客房 AI。";
+  }
+  return "您好，我是本房 AI 服务员。直接告诉我需要什么即可。";
+}
+
+function subtitleFor(aiKind: string | undefined, isGuest: boolean): string {
+  if (isGuest) return "旅客远程 · 单页";
+  if (aiKind === "front_desk") return "前台 AI · 接待单页";
+  return "客房 AI · 对客单页";
+}
+
+export function GuestAiSurface(props: {
+  session: Session;
+  onLogout: () => void;
+  /** room | front_desk；播报 AI 不走本页 */
+  aiKind?: string;
+  /** 客房 AI：是否已开放住次；未开放时不连大模型 */
+  stayOpen?: boolean | null;
+}) {
   const isGuest = props.session.role === "guest";
+  const aiKind = props.aiKind ?? "room";
+  const stayClosed = aiKind === "room" && props.stayOpen !== true;
   const [text, setText] = useState("");
   const [turns, setTurns] = useState<ChatTurn[]>([
     {
       id: "welcome",
       role: "ai",
-      body: isGuest
-        ? "您好，我是房间 AI。外出时也可继续点餐、报修或咨询。"
-        : "您好，我是本房 AI 服务员。直接告诉我需要什么即可。",
+      body: stayClosed
+        ? "本房尚未开放住次，智能服务暂未接通。请前台或经理开放后再使用。"
+        : welcomeFor(aiKind, isGuest),
     },
   ]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
+  const [micLabel, setMicLabel] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +107,43 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
   const seenStaffRef = useRef(new Set<string>());
   const micRef = useRef<PcmMicStreamer | null>(null);
   const asrRef = useRef<Awaited<ReturnType<typeof streamAsr>> | null>(null);
+  const draftRef = useRef("");
+  const prevStayOpenRef = useRef(props.stayOpen);
+  const listeningRef = useRef(false);
+  const speakerRef = useRef<Awaited<ReturnType<typeof createStreamingSpeaker>> | null>(null);
+  const turnAbortRef = useRef<AbortController | null>(null);
+  const busyRef = useRef(false);
+
+  async function loadHistory() {
+    const data = await api<{
+      stay_id: string | null;
+      items: Array<{ id: string; role: "guest" | "ai"; body: string }>;
+    }>("/v1/ai/guest-history", {
+      token: props.session.accessToken,
+      query: {
+        room_id: props.session.roomId ?? undefined,
+        stay_id: props.session.stayId ?? undefined,
+      },
+    });
+    const items = data.items ?? [];
+    if (!items.length) {
+      setTurns([
+        {
+          id: "welcome",
+          role: "ai",
+          body: welcomeFor(aiKind, isGuest),
+        },
+      ]);
+      return;
+    }
+    setTurns(
+      items.map((item) => ({
+        id: item.id,
+        role: item.role,
+        body: item.body,
+      })),
+    );
+  }
 
   async function loadTasks() {
     const data = await api<{ items: TaskItem[] }>("/v1/tasks", {
@@ -121,20 +190,114 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
     }
   }
 
+  /** 退房强制停听写；开房默认语音输入关闭 */
+  async function resetVoiceInputOff() {
+    listeningRef.current = false;
+    setListening(false);
+    setMicLabel(null);
+    draftRef.current = "";
+    micRef.current?.endForward();
+  }
+
   useEffect(() => {
+    if (aiKind === "room") {
+      const prev = prevStayOpenRef.current;
+      prevStayOpenRef.current = props.stayOpen;
+      const checkedOut = props.stayOpen === false && prev !== false;
+      const openedFresh = props.stayOpen === true && prev === false;
+      if (checkedOut || openedFresh || stayClosed) {
+        void resetVoiceInputOff();
+      }
+    }
+    if (stayClosed) {
+      asrRef.current?.abort();
+      asrRef.current = null;
+      void micRef.current?.stop();
+      micRef.current = null;
+      setTurns([
+        {
+          id: "welcome",
+          role: "ai",
+          body: "本房尚未开放住次，智能服务暂未接通。请前台或经理开放后再使用。",
+        },
+      ]);
+      setText("");
+      return;
+    }
+    // 开房：接通火山识别会话并静音保活。开麦按钮不再 asr.start。
+    let cancelled = false;
+    void api("/v1/ai/voice/profile", { token: props.session.accessToken }).catch(() => undefined);
+    void preconnectVoice(props.session.accessToken);
+    void streamAsr({
+      token: props.session.accessToken,
+      onPartial: (partial) => {
+        if (!listeningRef.current) return;
+        draftRef.current = partial;
+        setText(partial);
+      },
+    })
+      .then((asr) => {
+        if (cancelled) {
+          asr.abort();
+          return;
+        }
+        asrRef.current = asr;
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err instanceof Error ? err.message : "语音识别预连接失败");
+      });
+    void primeMicrophoneAccess().then(async (state) => {
+      if (cancelled) return;
+      if (state === "denied") {
+        setError("麦克风已被拒绝，请在地址栏锁头允许后重试开麦");
+        return;
+      }
+      // 开房就把设备拉起来。权限查询不到（unknown/prompt）也直接要麦，不拖到第一次开麦
+      if (micRef.current?.capturing) return;
+      const mic = new PcmMicStreamer();
+      try {
+        await mic.start();
+        if (cancelled) {
+          await mic.stop();
+          return;
+        }
+        micRef.current = mic;
+      } catch {
+        /* 浏览器拒绝无手势弹窗时，开麦再要一次 */
+      }
+    });
+    loadHistory().catch(() => undefined);
     loadTasks().catch(() => undefined);
     loadStaffReplies().catch(() => undefined);
     const timer = window.setInterval(() => {
       loadTasks().catch(() => undefined);
       loadStaffReplies().catch(() => undefined);
     }, 5000);
-    return () => window.clearInterval(timer);
-  }, [props.session.accessToken, props.session.hotelId, props.session.branchId, props.session.roomId]);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      asrRef.current?.abort();
+      asrRef.current = null;
+      void micRef.current?.stop();
+      micRef.current = null;
+    };
+  }, [
+    props.session.accessToken,
+    props.session.hotelId,
+    props.session.branchId,
+    props.session.roomId,
+    props.session.stayId,
+    props.stayOpen,
+    aiKind,
+    stayClosed,
+  ]);
 
   useEffect(() => {
     return () => {
       void micRef.current?.stop();
       asrRef.current?.abort();
+      releaseSharedVoiceSocket();
     };
   }, []);
 
@@ -167,10 +330,28 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
     return () => window.clearInterval(timer);
   }, [notices.length]);
 
+  function interruptAi() {
+    turnAbortRef.current?.abort();
+    turnAbortRef.current = null;
+    try {
+      speakerRef.current?.abort();
+    } catch {
+      /* ignore */
+    }
+    speakerRef.current = null;
+    setSpeaking(false);
+  }
+
   async function sendText(contentRaw: string) {
     const content = contentRaw.trim();
-    if (!content || busy) return;
+    if (!content || stayClosed) return;
+    if (busyRef.current) {
+      interruptAi();
+      busyRef.current = false;
+      setBusy(false);
+    }
     setBusy(true);
+    busyRef.current = true;
     setError(null);
     const thinkingId = `t-${Date.now()}`;
     setTurns((rows) => [
@@ -179,63 +360,81 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
       { id: thinkingId, role: "ai", body: "稍等，正在安排…" },
     ]);
     setText("");
+    draftRef.current = "";
 
+    const abort = new AbortController();
+    turnAbortRef.current = abort;
     let speaker: Awaited<ReturnType<typeof createStreamingSpeaker>> | null = null;
     if (voiceEnabled) {
       try {
         speaker = await createStreamingSpeaker({ token: props.session.accessToken });
+        speakerRef.current = speaker;
         setSpeaking(true);
       } catch {
         speaker = null;
+        speakerRef.current = null;
       }
     }
 
     try {
       const res = await apiTurnStream({
         token: props.session.accessToken,
+        signal: abort.signal,
         body: {
           hotel_id: props.session.hotelId,
           branch_id: props.session.branchId,
           room_id: props.session.roomId,
           text: content,
+          client_message_id: thinkingId,
         },
         onDelta: (replyText) => {
+          if (abort.signal.aborted) return;
           setTurns((rows) =>
             rows.map((row) => (row.id === thinkingId ? { ...row, body: replyText } : row)),
           );
           speaker?.pushCumulativeText(replyText);
         },
       });
+      if (abort.signal.aborted) return;
       const reply =
         res.intent?.reply_text ??
         res.knowledge?.reply_text ??
         res.safety?.reply_text ??
         res.reply_text ??
         "已收到，正在为您安排。";
-      if (res.timing) {
-        console.info(
-          `[ai-turn] source=${res.timing.intent_source ?? "?"} first_reply_ms=${res.timing.first_reply_ms ?? "?"} intent_ms=${res.timing.intent_ms ?? "?"} total_ms=${res.timing.total_ms ?? "?"}`,
-        );
-      }
       setTurns((rows) =>
         rows.map((row) => (row.id === thinkingId ? { ...row, body: reply } : row)),
       );
       speaker?.pushCumulativeText(reply);
       if (speaker) {
         await speaker.finish().catch(async () => {
+          if (abort.signal.aborted) return;
           await speakTextStream({ token: props.session.accessToken, text: reply });
         });
-      } else if (voiceEnabled) {
+      } else if (voiceEnabled && !abort.signal.aborted) {
         await speakTextStream({ token: props.session.accessToken, text: reply }).catch(() => undefined);
       }
       void loadTasks().catch(() => undefined);
     } catch (err) {
-      speaker?.abort();
-      setTurns((rows) => rows.filter((row) => row.id !== thinkingId));
-      setError(err instanceof Error ? err.message : "发送失败");
+      if (abort.signal.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+        setTurns((rows) =>
+          rows.map((row) =>
+            row.id === thinkingId && !row.body.includes("已打断")
+              ? { ...row, body: `${row.body.replace(/…$/, "").trim() || "好的"}（已打断）` }
+              : row,
+          ),
+        );
+      } else {
+        speaker?.abort();
+        setTurns((rows) => rows.filter((row) => row.id !== thinkingId));
+        setError(err instanceof Error ? err.message : "发送失败");
+      }
     } finally {
+      if (turnAbortRef.current === abort) turnAbortRef.current = null;
+      if (speakerRef.current === speaker) speakerRef.current = null;
       setSpeaking(false);
       setBusy(false);
+      busyRef.current = false;
     }
   }
 
@@ -244,45 +443,51 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
   }
 
   async function startVoiceInput() {
-    if (busy || listening) return;
+    if (stayClosed || busy || listeningRef.current) return;
     setError(null);
-    // 先抢麦克风（保留用户点击手势），再等 ASR ready，避免「正在听」却实际没连上。
-    const mic = new PcmMicStreamer();
-    micRef.current = mic;
+    const asr = asrRef.current;
+    if (!asr) {
+      setError("语音服务还在接通，请稍后再开麦");
+      return;
+    }
+    let mic = micRef.current;
     try {
-      let pushPcm: ((pcm: Int16Array) => void) | null = null;
-      await mic.start((frame) => pushPcm?.(frame));
-      const asr = await streamAsr({
-        token: props.session.accessToken,
-        onPartial: (partial) => setText(partial),
-      });
-      asrRef.current = asr;
-      pushPcm = (pcm) => asr.pushPcm(pcm);
+      if (!mic?.capturing) {
+        mic = new PcmMicStreamer();
+        micRef.current = mic;
+        await mic.start();
+      }
+      asr.noteMic(true);
+      const buffered = mic.beginForward();
+      for (const frame of buffered) asr.pushPcm(frame);
+      mic.releaseForward((frame) => asr.pushPcm(frame));
+      listeningRef.current = true;
+      setMicLabel(mic.activeLabel || null);
       setListening(true);
     } catch (err) {
+      listeningRef.current = false;
       setListening(false);
-      setError(err instanceof Error ? err.message : "无法开启麦克风或语音识别");
-      asrRef.current?.abort();
-      asrRef.current = null;
+      setMicLabel(null);
+      asr.noteMic(false);
+      setError(err instanceof Error ? err.message : "无法开启麦克风");
       await micRef.current?.stop();
       micRef.current = null;
     }
   }
 
   async function stopVoiceInput(andSend: boolean) {
-    if (!listening) return;
+    if (!listeningRef.current && !listening) return;
+    listeningRef.current = false;
     setListening(false);
+    setMicLabel(null);
     try {
-      const leftover = (await micRef.current?.stop()) ?? new Int16Array(0);
-      micRef.current = null;
-      const asr = asrRef.current;
-      asrRef.current = null;
-      if (!asr) return;
-      if (leftover.length) asr.pushPcm(leftover);
-      const finalText = await asr.end();
-      setText(finalText);
-      if (andSend && finalText.trim()) {
-        await sendText(finalText);
+      micRef.current?.endForward();
+      asrRef.current?.noteMic(false);
+      const content = draftRef.current.trim();
+      draftRef.current = content;
+      setText(andSend ? "" : content);
+      if (andSend && content) {
+        await sendText(content);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "语音识别失败");
@@ -292,13 +497,17 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
   const currentNotice = notices[noticeIndex] ?? notices[0];
 
   return (
-    <div className="guest-ai-shell" data-channel="web">
+    <div className={`guest-ai-shell${stayClosed ? " stay-closed" : ""}`} data-channel="web">
       <header className="guest-ai-head">
         <div className="guest-ai-identity">
-          <span className="guest-ai-avatar">{avatarLetter(props.session.displayName)}</span>
+          <span className={`guest-ai-avatar${stayClosed ? " closed" : ""}`}>
+            {avatarLetter(props.session.displayName)}
+          </span>
           <div>
             <strong>{props.session.displayName}</strong>
-            <div className="muted">{isGuest ? "旅客远程 · 单页" : "客房 AI · 对客单页"}</div>
+            <div className="muted">
+              {stayClosed ? "客房 AI · 未开放（模型未接通）" : subtitleFor(aiKind, isGuest)}
+            </div>
           </div>
         </div>
         <div className="guest-ai-head-actions">
@@ -329,7 +538,17 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
         <aside className={`guest-ai-figure ${speaking ? "speaking" : ""} ${listening ? "listening" : ""}`} aria-hidden="true">
           <div className="guest-ai-figure-card">
             <span>{avatarLetter(props.session.displayName)}</span>
-            <em>{listening ? "正在听…" : speaking ? "正在说…" : "AI 形象"}</em>
+            <em>
+              {listening
+                ? micLabel
+                  ? `正在听 · ${micLabel}`
+                  : "正在听…"
+                : speaking
+                  ? "正在说…"
+                  : stayClosed
+                    ? "未开放"
+                    : "语音可开麦"}
+            </em>
           </div>
         </aside>
       </div>
@@ -346,44 +565,50 @@ export function GuestAiSurface(props: { session: Session; onLogout: () => void }
         </div>
       ) : null}
 
-      <form
-        className="guest-ai-composer"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send();
-        }}
-      >
-        <textarea
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          rows={2}
-          placeholder={listening ? "正在听您说…" : "直接说需求，例如：送两瓶水"}
-        />
-        <div className="guest-ai-composer-actions">
-          {!listening ? (
+      {stayClosed ? (
+        <div className="guest-ai-closed-banner" role="status">
+          未开放住次：大模型与语音服务未接通。请前台 / 经理在客房 AI 会话中下达开放。
+        </div>
+      ) : (
+        <form
+          className="guest-ai-composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (listening) void stopVoiceInput(true);
+            else void send();
+          }}
+        >
+          <textarea
+            value={text}
+            onChange={(event) => {
+              draftRef.current = event.target.value;
+              setText(event.target.value);
+            }}
+            rows={2}
+            placeholder={listening ? "正在听您说…说完点发送" : "直接说需求，例如：送两瓶水"}
+          />
+          <div className="guest-ai-composer-actions">
             <button
               type="button"
-              className="ghost"
-              disabled={busy}
-              onClick={() => void startVoiceInput()}
+              className={`ghost mic-toggle${listening ? " mic-on" : ""}`}
+              disabled={busy && !listening}
+              title="开房后语音服务已可接；此按钮只开/关麦克风"
+              onClick={() => {
+                if (listening) void stopVoiceInput(false);
+                else {
+                  draftRef.current = "";
+                  void startVoiceInput();
+                }
+              }}
             >
-              语音输入
+              {listening ? "关麦" : "开麦"}
             </button>
-          ) : (
-            <>
-              <button type="button" className="ghost danger" onClick={() => void stopVoiceInput(false)}>
-                取消
-              </button>
-              <button type="button" className="primary" onClick={() => void stopVoiceInput(true)}>
-                说完并发送
-              </button>
-            </>
-          )}
-          <button type="submit" className="primary" disabled={busy || listening || !text.trim()}>
-            发送
-          </button>
-        </div>
-      </form>
+            <button type="submit" className="primary" disabled={!text.trim() && !listening}>
+              发送
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

@@ -21,12 +21,14 @@ import type {
 import type {
   AccountRole,
   AccountStatus,
+  ConversationArchiveStatus,
   ConversationType,
   MessageAction,
   MessageSenderType,
   ServiceCode,
   SensitiveCapability,
   TaskAction,
+  TaskArchiveStatus,
   TaskChannel,
   TaskPriority,
   TaskStatus,
@@ -161,6 +163,8 @@ export interface Conversation {
   type: ConversationType;
   created_by_admin_id: AccountId | null;
   stay_id: StayId | null;
+  archive_status: ConversationArchiveStatus;
+  recycled_at: IsoDateTime | null;
   last_message_at: IsoDateTime | null;
   created_at: IsoDateTime;
   updated_at: IsoDateTime;
@@ -219,6 +223,9 @@ export interface Task {
   stay_id: StayId | null;
   assignee_id: AccountId | null;
   department_id: DepartmentId | null;
+  archive_status: TaskArchiveStatus;
+  recycled_at: IsoDateTime | null;
+  completed_library_at: IsoDateTime | null;
   version: number;
   created_at: IsoDateTime;
   updated_at: IsoDateTime;

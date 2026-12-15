@@ -23,6 +23,35 @@ export class StayBindingController {
     return this.stays.createStay(principal, body);
   }
 
+  /** 对客房 AI 下达开放（不要求绑房；已绑房则顺带签发入住码） */
+  @Post("by-ai/:aiInstanceId/open")
+  @UseGuards(AuthGuard)
+  openByAi(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("aiInstanceId") aiInstanceId: string,
+  ) {
+    return this.stays.openStayForRoomAi(principal, aiInstanceId);
+  }
+
+  /** 对客房 AI 下达退房：关闭服务并归档任务/聊天 */
+  @Post("by-ai/:aiInstanceId/checkout")
+  @UseGuards(AuthGuard)
+  checkoutByAi(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("aiInstanceId") aiInstanceId: string,
+  ) {
+    return this.stays.checkoutStayForRoomAi(principal, aiInstanceId);
+  }
+
+  @Get("by-ai/:aiInstanceId/status")
+  @UseGuards(AuthGuard)
+  statusByAi(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("aiInstanceId") aiInstanceId: string,
+  ) {
+    return this.stays.stayStatusForRoomAi(principal, aiInstanceId);
+  }
+
   @Post(":id/checkout")
   @UseGuards(AuthGuard)
   checkout(@CurrentPrincipal() principal: AuthPrincipal, @Param("id") id: string) {

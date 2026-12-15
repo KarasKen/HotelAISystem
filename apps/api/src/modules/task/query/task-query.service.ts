@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type { AuthPrincipal } from "@hotel/contracts";
-import { AccountRole, ErrorReasonCode } from "@hotel/domain";
+import { AccountRole, AiKind, ErrorReasonCode, TaskArchiveStatus, TaskStatus } from "@hotel/domain";
 import { PersistenceError } from "../../../common/persistence/errors";
 import { AccessPolicyService } from "../../access-control/access-policy.service";
 import { PrismaService } from "../../../prisma/prisma.service";
@@ -31,6 +31,8 @@ export class TaskQueryService {
     },
   ) {
     const where = this.scopeWhere(actor, query);
+    // 已退房/灰显客房 AI：把仍挂在活跃看板的存量任务扫进回收站（含未挂 sourceAiInstanceId 的）
+    await this.recycleClosedRoomAiLeftovers(actor, query);
     const rows = await this.prisma.task.findMany({
       where,
       orderBy: [{ createdAt: "desc" }],
@@ -38,14 +40,28 @@ export class TaskQueryService {
       include: {
         branch: { select: { displayName: true } },
         room: { select: { roomNumber: true, displayName: true } },
-        sourceAi: { select: { displayName: true } },
+        sourceAi: {
+          select: {
+            displayName: true,
+            contacts: {
+              where: { accountId: { not: null } },
+              take: 1,
+              select: {
+                account: { select: { displayName: true } },
+              },
+            },
+          },
+        },
       },
       ...(query.cursor
         ? { cursor: { id: query.cursor }, skip: 1 }
         : {}),
     });
+    const creatorNames = await this.resolveCreatorUsernames(rows);
     return {
-      items: rows.map((row) => this.projectList(actor, this.enrichDto(row))),
+      items: rows.map((row) =>
+        this.projectList(actor, this.enrichDto(row, creatorNames.get(row.id) ?? null)),
+      ),
       next_cursor: rows.length ? rows[rows.length - 1]?.id ?? null : null,
     };
   }
@@ -56,12 +72,24 @@ export class TaskQueryService {
       include: {
         branch: { select: { displayName: true } },
         room: { select: { roomNumber: true, displayName: true } },
-        sourceAi: { select: { displayName: true } },
+        sourceAi: {
+          select: {
+            displayName: true,
+            contacts: {
+              where: { accountId: { not: null } },
+              take: 1,
+              select: {
+                account: { select: { displayName: true } },
+              },
+            },
+          },
+        },
       },
     });
     if (!task) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Task not found");
     this.assertView(actor, task);
-    return this.projectDetail(actor, this.enrichDto(task));
+    const creatorNames = await this.resolveCreatorUsernames([task]);
+    return this.projectDetail(actor, this.enrichDto(task, creatorNames.get(task.id) ?? null));
   }
 
   async events(actor: AuthPrincipal, taskId: string) {
@@ -99,7 +127,14 @@ export class TaskQueryService {
       room_id?: string;
     },
   ): Prisma.TaskWhereInput {
-    const where: Prisma.TaskWhereInput = {};
+    const where: Prisma.TaskWhereInput = {
+      // 活跃看板默认不含回收站 / 已完成库 / 已清空
+      archiveStatus: TaskArchiveStatus.ACTIVE,
+      // 灰显（未开放）客房 AI 的任务视同退房后，不进活跃看板
+      NOT: {
+        sourceAi: { is: { kind: "room", serviceOpen: false } },
+      },
+    };
     if (this.policies.isPlatformAdmin(actor)) {
       if (query.hotel_id) where.hotelId = query.hotel_id;
       if (query.branch_id) where.branchId = query.branch_id;
@@ -113,7 +148,7 @@ export class TaskQueryService {
       if (query.branch_id && query.branch_id !== actor.branch_id) {
         where.id = "__none__";
       }
-    } else if (actor.role === AccountRole.STAFF) {
+    } else if (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) {
       // 本分店任务全员可见，便于接单履约
       where.branchId = actor.branch_id ?? undefined;
     } else if (actor.role === AccountRole.AI) {
@@ -127,7 +162,11 @@ export class TaskQueryService {
     }
 
     if (query.status) where.status = query.status;
-    if (query.department_id && actor.role !== AccountRole.STAFF) {
+    if (
+      query.department_id &&
+      actor.role !== AccountRole.STAFF &&
+      actor.role !== AccountRole.FRONT_DESK
+    ) {
       where.departmentId = query.department_id;
     }
     if (query.assignee_id) where.assigneeId = query.assignee_id;
@@ -149,7 +188,7 @@ export class TaskQueryService {
       departmentId: string | null;
     },
   ) {
-    if (actor.role === AccountRole.STAFF) {
+    if (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) {
       const decision = this.policies.canViewTaskForStaff(
         actor,
         {
@@ -181,6 +220,161 @@ export class TaskQueryService {
     }
   }
 
+  /** 灰显客房 AI 的活跃任务（含历史未挂实例 ID）扫入回收站 */
+  private async recycleClosedRoomAiLeftovers(
+    actor: AuthPrincipal,
+    query: { hotel_id?: string; branch_id?: string },
+  ) {
+    if (!actor.hotel_owner_id) return;
+    const closed = await this.prisma.aIInstance.findMany({
+      where: {
+        hotelOwnerId: actor.hotel_owner_id,
+        hotelId: actor.hotel_id ?? query.hotel_id ?? undefined,
+        ...(query.branch_id || actor.branch_id
+          ? { branchId: query.branch_id ?? actor.branch_id ?? undefined }
+          : {}),
+        kind: AiKind.ROOM,
+        serviceOpen: false,
+        status: "active",
+      },
+      select: {
+        id: true,
+        hotelId: true,
+        branchId: true,
+        displayName: true,
+        contacts: {
+          where: { accountId: { not: null } },
+          select: { accountId: true },
+        },
+      },
+      take: 100,
+    });
+    if (!closed.length) return;
+
+    const now = new Date();
+    const terminal = [TaskStatus.COMPLETED, TaskStatus.CLOSED];
+    for (const ai of closed) {
+      const accountIds = new Set(
+        ai.contacts.map((row) => row.accountId).filter((id): id is string => Boolean(id)),
+      );
+      const named = await this.prisma.account.findMany({
+        where: {
+          hotelId: ai.hotelId,
+          branchId: ai.branchId,
+          role: AccountRole.AI,
+          displayName: ai.displayName,
+        },
+        select: { id: true },
+      });
+      for (const row of named) accountIds.add(row.id);
+
+      const creatorTaskIds = new Set<string>();
+      if (accountIds.size) {
+        const events = await this.prisma.taskEvent.findMany({
+          where: {
+            hotelId: ai.hotelId,
+            branchId: ai.branchId,
+            fromStatus: null,
+            actorAccountId: { in: [...accountIds] },
+          },
+          select: { taskId: true },
+        });
+        for (const event of events) creatorTaskIds.add(event.taskId);
+      }
+
+      const taskOr: Array<{ sourceAiInstanceId: string } | { id: { in: string[] } }> = [
+        { sourceAiInstanceId: ai.id },
+      ];
+      if (creatorTaskIds.size) taskOr.push({ id: { in: [...creatorTaskIds] } });
+
+      if (creatorTaskIds.size) {
+        await this.prisma.task.updateMany({
+          where: {
+            hotelId: ai.hotelId,
+            branchId: ai.branchId,
+            sourceAiInstanceId: null,
+            id: { in: [...creatorTaskIds] },
+          },
+          data: { sourceAiInstanceId: ai.id },
+        });
+      }
+
+      await this.prisma.task.updateMany({
+        where: {
+          hotelId: ai.hotelId,
+          branchId: ai.branchId,
+          archiveStatus: TaskArchiveStatus.ACTIVE,
+          status: { notIn: terminal },
+          OR: taskOr,
+        },
+        data: {
+          sourceAiInstanceId: ai.id,
+          archiveStatus: TaskArchiveStatus.RECYCLED,
+          recycledAt: now,
+        },
+      });
+      await this.prisma.task.updateMany({
+        where: {
+          hotelId: ai.hotelId,
+          branchId: ai.branchId,
+          status: { in: terminal },
+          archiveStatus: { in: [TaskArchiveStatus.ACTIVE, TaskArchiveStatus.RECYCLED] },
+          OR: taskOr,
+        },
+        data: {
+          sourceAiInstanceId: ai.id,
+          archiveStatus: TaskArchiveStatus.COMPLETED_LIBRARY,
+          completedLibraryAt: now,
+          recycledAt: null,
+        },
+      });
+    }
+  }
+
+  /**
+   * 存量任务可能缺 sourceAiInstanceId：用建单事件里的 AI 账号补显示名。
+   */
+  private async resolveCreatorUsernames(
+    tasks: Array<{ id: string; sourceAiInstanceId: string | null; configSnapshot: Prisma.JsonValue | null }>,
+  ): Promise<Map<string, string>> {
+    const need = tasks.filter((task) => {
+      if (task.sourceAiInstanceId) return false;
+      const slots = this.readSlots(task.configSnapshot);
+      return !this.asTrimmedString(slots.source_ai_display);
+    });
+    const map = new Map<string, string>();
+    if (!need.length) return map;
+
+    const events = await this.prisma.taskEvent.findMany({
+      where: {
+        taskId: { in: need.map((task) => task.id) },
+        fromStatus: null,
+        actorAccountId: { not: null },
+      },
+      select: { taskId: true, actorAccountId: true },
+      orderBy: { createdAt: "asc" },
+    });
+    const byTask = new Map<string, string>();
+    for (const event of events) {
+      if (!event.actorAccountId || byTask.has(event.taskId)) continue;
+      byTask.set(event.taskId, event.actorAccountId);
+    }
+    const accountIds = [...new Set(byTask.values())];
+    if (!accountIds.length) return map;
+
+    const accounts = await this.prisma.account.findMany({
+      where: { id: { in: accountIds } },
+      select: { id: true, displayName: true },
+    });
+    const accountById = new Map(accounts.map((account) => [account.id, account]));
+    for (const [taskId, accountId] of byTask) {
+      const account = accountById.get(accountId);
+      const name = this.asTrimmedString(account?.displayName);
+      if (name) map.set(taskId, name);
+    }
+    return map;
+  }
+
   private enrichDto(
     task: {
       id: string;
@@ -199,13 +393,22 @@ export class TaskQueryService {
       assigneeId: string | null;
       departmentId: string | null;
       configSnapshot: Prisma.JsonValue | null;
+      archiveStatus?: string;
+      recycledAt?: Date | null;
+      completedLibraryAt?: Date | null;
       version: number;
       createdAt: Date;
       updatedAt: Date;
       branch?: { displayName: string } | null;
       room?: { roomNumber: string; displayName: string } | null;
-      sourceAi?: { displayName: string } | null;
+      sourceAi?: {
+        displayName: string;
+        contacts?: Array<{
+          account: { displayName: string } | null;
+        }>;
+      } | null;
     },
+    creatorFallback: string | null = null,
   ) {
     const base = this.tasks.toDto(task);
     const slots = this.readSlots(task.configSnapshot);
@@ -218,10 +421,18 @@ export class TaskQueryService {
       this.asTrimmedString(slots.room_label) ||
       task.room?.displayName ||
       null;
+    const linkedAccount = task.sourceAi?.contacts?.[0]?.account;
+    // 看板左侧显示「显示名」，不用登录账户名
+    const sourceAiName =
+      this.asTrimmedString(linkedAccount?.displayName) ||
+      this.asTrimmedString(task.sourceAi?.displayName) ||
+      this.asTrimmedString(slots.source_ai_display) ||
+      this.asTrimmedString(creatorFallback) ||
+      null;
     return {
       ...base,
       branch_name: task.branch?.displayName ?? null,
-      source_ai_name: task.sourceAi?.displayName ?? null,
+      source_ai_name: sourceAiName,
       room_number: roomNumber,
       summary,
     };

@@ -189,6 +189,8 @@ model AIInstance {
   branchId            String   @map("branch_id")
   displayName         String   @map("display_name")
   role                String   @default("ai")
+  /// room | front_desk | broadcast
+  kind                String   @default("room")
   createdByAdminId    String   @map("created_by_admin_id")
   roomId              String?  @map("room_id")
   personaVersionId    String?  @map("persona_version_id")
@@ -196,6 +198,12 @@ model AIInstance {
   skillVersionId      String?  @map("skill_version_id")
   /** 对客 TTS 音色（豆包 seed-tts-2.0 uranus 系列 speaker id） */
   voiceSpeaker        String?  @map("voice_speaker")
+  /**
+   * 客房 AI 是否已「开放」服务（不依赖是否绑房）。
+   * false=灰显、不连大模型；退房后回到 false，并归档任务/聊天。
+   * 前台/播报 AI 创建时为 true。
+   */
+  serviceOpen         Boolean  @default(false) @map("service_open")
   status              String   @default("active")
   createdAt           DateTime @default(now()) @map("created_at")
   updatedAt           DateTime @updatedAt @map("updated_at")
@@ -211,6 +219,7 @@ model AIInstance {
 
   @@index([hotelId, branchId])
   @@index([branchId, createdByAdminId])
+  @@index([branchId, kind])
   @@index([roomId])
   @@map("ai_instances")
 }
@@ -432,6 +441,9 @@ model Conversation {
   peerKey          String?   @map("peer_key")
   createdByAdminId String?   @map("created_by_admin_id")
   stayId           String?   @map("stay_id")
+  /// active | recycled | purged — checkout moves stay chats to recycle bin.
+  archiveStatus    String    @default("active") @map("archive_status")
+  recycledAt       DateTime? @map("recycled_at")
   lastMessageAt    DateTime? @map("last_message_at")
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
@@ -449,6 +461,8 @@ model Conversation {
   @@index([branchId, lastMessageAt])
   @@index([hotelId, type])
   @@index([hotelId, peerKey])
+  @@index([stayId, archiveStatus])
+  @@index([branchId, archiveStatus, recycledAt])
   @@map("conversations")
 }
 
@@ -566,6 +580,10 @@ model Task {
   assigneeId                String?  @map("assignee_id")
   departmentId              String?  @map("department_id")
   configSnapshot            Json?    @map("config_snapshot")
+  /// active | completed_library | recycled | purged
+  archiveStatus             String   @default("active") @map("archive_status")
+  recycledAt                DateTime? @map("recycled_at")
+  completedLibraryAt        DateTime? @map("completed_library_at")
   version                   Int      @default(1)
   createdAt                 DateTime @default(now()) @map("created_at")
   updatedAt                 DateTime @updatedAt @map("updated_at")
@@ -588,6 +606,9 @@ model Task {
   @@index([branchId, departmentId, status, priority])
   @@index([assigneeId, status])
   @@index([hotelId, status, createdAt])
+  @@index([stayId, archiveStatus])
+  @@index([branchId, archiveStatus, recycledAt])
+  @@index([hotelId, archiveStatus, completedLibraryAt])
   @@map("tasks")
 }
 

@@ -1,6 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
+import { AccountRole, AiKind } from "@hotel/domain";
 import { PrismaService } from "../../prisma/prisma.service";
+import { GuestStayChatService } from "./guest-stay-chat.service";
 import { IntentPipeline } from "./intent.pipeline";
 import { SafetyService } from "./safety/safety.service";
 import { StaffBridgeService } from "./staff-bridge.service";
@@ -17,6 +19,7 @@ export class OrchestrationService {
     private readonly intent: IntentPipeline,
     private readonly drafts: TaskDraftService,
     private readonly staffBridge: StaffBridgeService,
+    private readonly guestStayChat: GuestStayChatService,
     private readonly prisma: PrismaService,
   ) {}
 
@@ -34,6 +37,7 @@ export class OrchestrationService {
       text: string;
       conversation_id?: string;
       message_id?: string;
+      client_message_id?: string;
       prior_slots?: Record<string, unknown>;
       hotel_handoff_script?: string;
       room_id?: string | null;
@@ -41,6 +45,57 @@ export class OrchestrationService {
     },
   ) {
     const totalStarted = Date.now();
+    const aiProfile = await this.resolveAiProfile(actor);
+    const stayCtx = await this.guestStayChat.resolveActiveStay(actor, input.room_id ?? aiProfile?.room_id);
+    const roomId = input.room_id ?? stayCtx?.room_id ?? aiProfile?.room_id ?? null;
+
+    // 客房 AI：未「开放」服务时不连大模型（与是否绑房无关）
+    const isRoomAi =
+      actor.role === AccountRole.AI &&
+      (!aiProfile?.kind || aiProfile.kind === AiKind.ROOM);
+    if (isRoomAi && aiProfile?.stay_open === false) {
+      const deny =
+        "本房尚未开放住次，智能服务暂未接通。请前台或经理开放后再使用。";
+      input.onReplyDelta?.(deny);
+      return {
+        stage: "chitchat" as const,
+        safety: { hit: false },
+        intent: { reply_text: deny },
+        route: "chitchat",
+        draft: null,
+        knowledge: null,
+        notify: null,
+        stay_id: null,
+        conversation_id: input.conversation_id ?? null,
+        ai_kind: aiProfile?.kind ?? AiKind.ROOM,
+        stay_open: false,
+        timing: {
+          total_ms: Date.now() - totalStarted,
+          intent_source: "stay_closed",
+        },
+      };
+    }
+    if (actor.role === AccountRole.GUEST && !stayCtx) {
+      const deny = "当前没有有效住次，暂时无法使用客房服务。请联系前台办理开放。";
+      input.onReplyDelta?.(deny);
+      return {
+        stage: "chitchat" as const,
+        safety: { hit: false },
+        intent: { reply_text: deny },
+        route: "chitchat",
+        draft: null,
+        knowledge: null,
+        notify: null,
+        stay_id: null,
+        conversation_id: input.conversation_id ?? null,
+        stay_open: false,
+        timing: {
+          total_ms: Date.now() - totalStarted,
+          intent_source: "stay_closed",
+        },
+      };
+    }
+
     const safety = this.safety.evaluate({
       text: input.text,
       hotel_handoff_script: input.hotel_handoff_script,
@@ -54,7 +109,7 @@ export class OrchestrationService {
           kind: "relay",
           guest_text: input.text,
           summary: "紧急/风险诉求",
-          room_label: await this.roomLabel(input.room_id),
+          room_label: await this.roomLabel(roomId),
         });
       } catch (error) {
         this.logger.warn(
@@ -68,6 +123,7 @@ export class OrchestrationService {
         flags: safety.flags,
         text: input.text,
       });
+      const persisted = await this.persistGuestTurn(actor, input, safety.reply_text ?? "", roomId);
       return {
         stage: "safety_handoff" as const,
         safety,
@@ -75,6 +131,8 @@ export class OrchestrationService {
         draft: null,
         knowledge: null,
         notify,
+        stay_id: persisted?.stay_id ?? stayCtx?.stay_id ?? null,
+        conversation_id: persisted?.conversation_id ?? input.conversation_id ?? null,
         timing: { total_ms: Date.now() - totalStarted, intent_source: "safety" },
       };
     }
@@ -85,12 +143,47 @@ export class OrchestrationService {
       prior_slots: input.prior_slots,
       onReplyDelta: input.onReplyDelta,
     });
-    const { timing: intentTiming, route, staff_summary, ...intentBody } = intent;
-    const roomLabel = await this.roomLabel(input.room_id);
+    const { timing: intentTiming, route: rawRoute, staff_summary, ...intentBody } = intent;
+    // 前台 AI：接待介绍酒店，不下达客房任务
+    let route = rawRoute;
+    if (aiProfile?.kind === AiKind.FRONT_DESK && (rawRoute === "room_service" || rawRoute === "relay")) {
+      route = "chitchat";
+      intentBody.reply_text =
+        intentBody.reply_text ??
+        "好的，我来为您介绍。若需要客房送物、清扫或报修，请联系房间里的客房 AI，或让前台同事帮您安排。";
+      input.onReplyDelta?.(intentBody.reply_text);
+    }
+    if (aiProfile?.kind === AiKind.BROADCAST) {
+      const deny =
+        "我是任务播报员，只负责语音播报新任务，不接待客人点单。请使用客房 AI 或前台。";
+      input.onReplyDelta?.(deny);
+      return {
+        stage: "chitchat" as const,
+        safety: { hit: false },
+        intent: { ...intentBody, reply_text: deny },
+        route: "chitchat",
+        draft: null,
+        knowledge: null,
+        notify: null,
+        stay_id: stayCtx?.stay_id ?? null,
+        conversation_id: input.conversation_id ?? null,
+        ai_kind: aiProfile.kind,
+        timing: {
+          total_ms: Date.now() - totalStarted,
+          intent_source: "broadcast_guard",
+          intent_ms: intentTiming.ms,
+          first_reply_ms: intentTiming.first_reply_ms,
+        },
+      };
+    }
+
+    const roomLabel = await this.roomLabel(roomId);
     const reply =
       intentBody.reply_text ??
       (route === "chitchat"
-        ? "我在呢。"
+        ? aiProfile?.kind === AiKind.FRONT_DESK
+          ? "您好，我是前台助手。可以问我酒店设施、餐饮、交通等介绍。"
+          : "我在呢。"
         : route === "room_service"
           ? "好的，我这就安排，并通知经理。"
           : "好的，我帮您转告经理，有回复马上告诉您。");
@@ -99,6 +192,7 @@ export class OrchestrationService {
     intentBody.reply_text = reply;
 
     if (route === "chitchat") {
+      const persisted = await this.persistGuestTurn(actor, input, reply, roomId);
       return {
         stage: "chitchat" as const,
         safety: { hit: false },
@@ -107,6 +201,8 @@ export class OrchestrationService {
         draft: null,
         knowledge: null,
         notify: null,
+        stay_id: persisted?.stay_id ?? stayCtx?.stay_id ?? null,
+        conversation_id: persisted?.conversation_id ?? input.conversation_id ?? null,
         timing: {
           total_ms: Date.now() - totalStarted,
           intent_source: intentTiming.source,
@@ -129,7 +225,8 @@ export class OrchestrationService {
         },
         conversation_id: input.conversation_id,
         message_id: input.message_id,
-        room_id: input.room_id ?? null,
+        room_id: roomId,
+        stay_id: stayCtx?.stay_id ?? null,
       });
       const confirmed = await this.drafts.confirm(actor, draft.id);
       let notify = null as Awaited<ReturnType<StaffBridgeService["notifyManager"]>> | null;
@@ -147,6 +244,7 @@ export class OrchestrationService {
           `room_service notify failed: ${error instanceof Error ? error.message : "unknown"}`,
         );
       }
+      const persisted = await this.persistGuestTurn(actor, input, reply, roomId);
       return {
         stage: "room_service" as const,
         safety: { hit: false },
@@ -156,6 +254,8 @@ export class OrchestrationService {
         task_id: confirmed.task_id,
         knowledge: null,
         notify,
+        stay_id: persisted?.stay_id ?? stayCtx?.stay_id ?? null,
+        conversation_id: persisted?.conversation_id ?? input.conversation_id ?? null,
         timing: {
           total_ms: Date.now() - totalStarted,
           intent_source: intentTiming.source,
@@ -182,6 +282,12 @@ export class OrchestrationService {
       input.onReplyDelta?.(intentBody.reply_text);
     }
 
+    const persisted = await this.persistGuestTurn(
+      actor,
+      input,
+      intentBody.reply_text ?? reply,
+      roomId,
+    );
     return {
       stage: "relay" as const,
       safety: { hit: false },
@@ -190,6 +296,8 @@ export class OrchestrationService {
       draft: null,
       knowledge: null,
       notify,
+      stay_id: persisted?.stay_id ?? stayCtx?.stay_id ?? null,
+      conversation_id: persisted?.conversation_id ?? input.conversation_id ?? null,
       timing: {
         total_ms: Date.now() - totalStarted,
         intent_source: intentTiming.source,
@@ -201,6 +309,116 @@ export class OrchestrationService {
 
   listStaffReplies(actor: AuthPrincipal, afterMessageId?: string | null) {
     return this.staffBridge.listPendingStaffReplies(actor, afterMessageId);
+  }
+
+  listGuestHistory(
+    actor: AuthPrincipal,
+    query: { room_id?: string | null; stay_id?: string | null; limit?: number },
+  ) {
+    return this.guestStayChat.listActiveHistory(actor, query);
+  }
+
+  async resolveAiProfile(actor: AuthPrincipal) {
+    if (actor.role !== AccountRole.AI) return null;
+    const contact = await this.prisma.contact.findFirst({
+      where: { accountId: actor.account_id, aiInstanceId: { not: null } },
+      select: { aiInstanceId: true },
+    });
+    let instance:
+      | {
+          id: string;
+          kind: string;
+          displayName: string;
+          roomId: string | null;
+          voiceSpeaker: string | null;
+          branchId: string;
+          hotelId: string;
+          serviceOpen: boolean;
+        }
+      | null = null;
+    if (contact?.aiInstanceId) {
+      instance = await this.prisma.aIInstance.findUnique({
+        where: { id: contact.aiInstanceId },
+        select: {
+          id: true,
+          kind: true,
+          displayName: true,
+          roomId: true,
+          voiceSpeaker: true,
+          branchId: true,
+          hotelId: true,
+          serviceOpen: true,
+        },
+      });
+    }
+    if (!instance) {
+      const account = await this.prisma.account.findUnique({
+        where: { id: actor.account_id },
+        select: { displayName: true, hotelId: true, branchId: true },
+      });
+      if (!account?.hotelId) return null;
+      instance = await this.prisma.aIInstance.findFirst({
+        where: {
+          hotelId: account.hotelId,
+          branchId: account.branchId ?? undefined,
+          displayName: account.displayName,
+          status: "active",
+        },
+        orderBy: { updatedAt: "desc" },
+        select: {
+          id: true,
+          kind: true,
+          displayName: true,
+          roomId: true,
+          voiceSpeaker: true,
+          branchId: true,
+          hotelId: true,
+          serviceOpen: true,
+        },
+      });
+    }
+    if (!instance) return null;
+    const kind = instance.kind || AiKind.ROOM;
+    const stayOpen = kind === AiKind.ROOM ? Boolean(instance.serviceOpen) : true;
+    return {
+      ai_instance_id: instance.id,
+      kind,
+      display_name: instance.displayName,
+      room_id: instance.roomId,
+      voice_speaker: instance.voiceSpeaker,
+      branch_id: instance.branchId,
+      hotel_id: instance.hotelId,
+      stay_open: stayOpen,
+    };
+  }
+
+  private async persistGuestTurn(
+    actor: AuthPrincipal,
+    input: {
+      hotel_id: string;
+      branch_id: string;
+      text: string;
+      client_message_id?: string;
+      room_id?: string | null;
+    },
+    aiReply: string,
+    roomId: string | null,
+  ) {
+    try {
+      return await this.guestStayChat.persistTurn(actor, {
+        hotel_id: input.hotel_id,
+        branch_id: input.branch_id,
+        room_id: roomId,
+        guest_text: input.text,
+        ai_reply: aiReply,
+        client_message_id: input.client_message_id,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `guest stay chat persist failed: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+      return null;
+    }
   }
 
   private async roomLabel(roomId?: string | null) {

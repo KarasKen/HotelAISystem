@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { api, rememberMobileAuth, subscribeMobileAuth } from "./src/api";
 import { defaultPage, navForRole, ROLE_LABEL } from "./src/roles";
+import { BroadcastAiSurface } from "./src/BroadcastAiSurface";
 import { GuestAiSurface } from "./src/GuestAiSurface";
 import { MobileWeChat, usesWeChatShell } from "./src/WeChatWorkspace";
 
@@ -183,13 +184,28 @@ export default function App() {
             rememberSession(null);
             setSession(null);
           }}
-          settings={<MobileSettingsMenu session={session} />}
+          settings={({ region }) => <MobileSettingsMenu session={session} activeRegion={region} />}
         />
       </SafeAreaView>
     );
   }
 
-  if (session.role === "ai" || session.role === "guest") {
+  if (session.role === "ai") {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <StatusBar />
+        <AiSurfaceRouter
+          session={session}
+          onLogout={() => {
+            rememberSession(null);
+            setSession(null);
+          }}
+        />
+      </SafeAreaView>
+    );
+  }
+
+  if (session.role === "guest") {
     return (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
@@ -234,6 +250,70 @@ export default function App() {
         ))}
       </View>
     </SafeAreaView>
+  );
+}
+
+function AiSurfaceRouter(props: { session: Session; onLogout: () => void }) {
+  const [kind, setKind] = useState<string | null>(null);
+  const [roomId, setRoomId] = useState<string | undefined>(undefined);
+  const [stayOpen, setStayOpen] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadProfile() {
+      try {
+        const profile = await api<{
+          kind?: string;
+          room_id?: string | null;
+          stay_open?: boolean;
+        } | null>("/v1/ai/me", {
+          token: props.session.accessToken,
+        });
+        if (cancelled) return;
+        setKind(profile?.kind ?? "room");
+        if (profile?.room_id) setRoomId(profile.room_id);
+        setStayOpen(
+          profile?.kind && profile.kind !== "room" ? true : Boolean(profile?.stay_open),
+        );
+      } catch {
+        if (!cancelled) {
+          setKind("room");
+          setStayOpen(false);
+        }
+      }
+    }
+    void loadProfile();
+    // 开房/退房后尽快同步 stay_open，以便对客页复位语音输入
+    const timer = setInterval(() => {
+      void loadProfile();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [props.session.accessToken]);
+
+  if (!kind) {
+    return (
+      <View style={styles.body}>
+        <Text style={styles.muted}>正在识别 AI 类型…</Text>
+      </View>
+    );
+  }
+  if (kind === "broadcast") {
+    return <BroadcastAiSurface session={props.session} onLogout={props.onLogout} />;
+  }
+  const session =
+    roomId && roomId !== props.session.roomId
+      ? { ...props.session, roomId }
+      : props.session;
+  return (
+    <GuestAiSurface
+      session={session}
+      onLogout={props.onLogout}
+      aiKind={kind}
+      stayOpen={stayOpen}
+    />
   );
 }
 
@@ -435,8 +515,53 @@ function PageBody(props: { page: string; session: Session }) {
   );
 }
 
-function MobileSettingsMenu(props: { session: Session }) {
-  const [view, setView] = useState<"menu" | "personal" | "home" | "org">("menu");
+function MobileSettingsMenu(props: { session: Session; activeRegion?: string }) {
+  const [view, setView] = useState<"menu" | "personal" | "home" | "org" | "recycle" | "completed">("menu");
+  const [recycleTasks, setRecycleTasks] = useState<
+    Array<{ id: string; service_code: string; status: string; summary?: string | null }>
+  >([]);
+  const [recycleChats, setRecycleChats] = useState<Array<{ id: string; preview: Array<{ body: string }> }>>([]);
+  const [completedTasks, setCompletedTasks] = useState<
+    Array<{ id: string; service_code: string; status: string; summary?: string | null; room_number?: string | null }>
+  >([]);
+  const [canPurge, setCanPurge] = useState(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+
+  async function loadRecycle() {
+    const data = await api<{
+      conversations: Array<{ id: string; preview: Array<{ body: string }> }>;
+      tasks: Array<{ id: string; service_code: string; status: string; summary?: string | null }>;
+    }>("/v1/archive/recycle-bin", {
+      token: props.session.accessToken,
+      query: {
+        hotel_id: props.session.hotelId,
+        branch_id: props.session.branchId,
+      },
+    });
+    setRecycleChats(data.conversations ?? []);
+    setRecycleTasks(data.tasks ?? []);
+  }
+
+  async function loadCompleted() {
+    const data = await api<{
+      items: Array<{
+        id: string;
+        service_code: string;
+        status: string;
+        summary?: string | null;
+        room_number?: string | null;
+      }>;
+      can_purge?: boolean;
+    }>("/v1/archive/completed", {
+      token: props.session.accessToken,
+      query: {
+        hotel_id: props.session.hotelId,
+        branch_id: props.session.branchId,
+      },
+    });
+    setCompletedTasks(data.items ?? []);
+    setCanPurge(Boolean(data.can_purge));
+  }
 
   if (view === "personal") {
     return (
@@ -470,7 +595,86 @@ function MobileSettingsMenu(props: { session: Session }) {
         <Pressable onPress={() => setView("menu")}>
           <Text style={styles.link}>← 返回设置</Text>
         </Pressable>
-        <OrgPage session={props.session} />
+        <OrgPage session={props.session} activeRegion={props.activeRegion} />
+      </View>
+    );
+  }
+  if (view === "recycle") {
+    return (
+      <View style={styles.card}>
+        <Pressable onPress={() => setView("menu")}>
+          <Text style={styles.link}>← 返回设置</Text>
+        </Pressable>
+        <Text style={styles.cardTitle}>回收站</Text>
+        <Text style={styles.muted}>退房归档只读；满一个月自动清除。</Text>
+        {recycleChats.length === 0 && recycleTasks.length === 0 ? (
+          <Text style={styles.muted}>回收站为空。</Text>
+        ) : null}
+        {recycleChats.map((chat) => (
+          <View key={chat.id} style={styles.settingsItem}>
+            <Text style={styles.settingsItemTitle}>回收聊天</Text>
+            <Text style={styles.muted}>{chat.preview.map((p) => p.body).join(" / ") || "（无预览）"}</Text>
+          </View>
+        ))}
+        {recycleTasks.map((task) => (
+          <View key={task.id} style={styles.settingsItem}>
+            <Text style={styles.settingsItemTitle}>{task.service_code}</Text>
+            <Text style={styles.muted}>{task.status}{task.summary ? ` · ${task.summary}` : ""}</Text>
+          </View>
+        ))}
+      </View>
+    );
+  }
+  if (view === "completed") {
+    return (
+      <View style={styles.card}>
+        <Pressable onPress={() => setView("menu")}>
+          <Text style={styles.link}>← 返回设置</Text>
+        </Pressable>
+        <Text style={styles.cardTitle}>已完成内容库</Text>
+        <Text style={styles.muted}>
+          {props.session.role === "staff"
+            ? "本分店近一个月。"
+            : props.session.role === "branch_admin"
+              ? "本分店全部。"
+              : "全店；老板可清除。"}
+        </Text>
+        {canPurge ? (
+          <Pressable
+            style={styles.settingsItem}
+            onPress={() => {
+              void (async () => {
+                setArchiveError(null);
+                try {
+                  await api("/v1/archive/completed", {
+                    method: "DELETE",
+                    token: props.session.accessToken,
+                    body: {
+                      hotel_id: props.session.hotelId,
+                      branch_id: props.session.branchId,
+                    },
+                  });
+                  await loadCompleted();
+                } catch (err) {
+                  setArchiveError(err instanceof Error ? err.message : "清除失败");
+                }
+              })();
+            }}
+          >
+            <Text style={styles.settingsItemTitle}>清除已完成库</Text>
+          </Pressable>
+        ) : null}
+        {archiveError ? <Text style={styles.muted}>{archiveError}</Text> : null}
+        {completedTasks.length === 0 ? <Text style={styles.muted}>暂无已完成记录。</Text> : null}
+        {completedTasks.map((task) => (
+          <View key={task.id} style={styles.settingsItem}>
+            <Text style={styles.settingsItemTitle}>
+              {task.service_code}
+              {task.room_number ? ` · 房 ${task.room_number}` : ""}
+            </Text>
+            <Text style={styles.muted}>{task.status}{task.summary ? ` · ${task.summary}` : ""}</Text>
+          </View>
+        ))}
       </View>
     );
   }
@@ -500,6 +704,38 @@ function MobileSettingsMenu(props: { session: Session }) {
           <Text style={styles.muted}>›</Text>
         </Pressable>
       ) : null}
+      <Pressable
+        style={styles.settingsItem}
+        onPress={() => {
+          setView("recycle");
+          void loadRecycle().catch((err: unknown) =>
+            setArchiveError(err instanceof Error ? err.message : "加载失败"),
+          );
+        }}
+      >
+        <View>
+          <Text style={styles.settingsItemTitle}>回收站</Text>
+          <Text style={styles.muted}>退房归档 · 只读 · 满月清除</Text>
+        </View>
+        <Text style={styles.muted}>›</Text>
+      </Pressable>
+      <Pressable
+        style={styles.settingsItem}
+        onPress={() => {
+          setView("completed");
+          void loadCompleted().catch((err: unknown) =>
+            setArchiveError(err instanceof Error ? err.message : "加载失败"),
+          );
+        }}
+      >
+        <View>
+          <Text style={styles.settingsItemTitle}>已完成内容库</Text>
+          <Text style={styles.muted}>
+            {props.session.role === "staff" ? "本分店近一个月" : "按角色范围查看"}
+          </Text>
+        </View>
+        <Text style={styles.muted}>›</Text>
+      </Pressable>
     </View>
   );
 }
@@ -661,8 +897,9 @@ const ACCOUNT_PAGE_SIZE = 8;
 const ROLE_RANK: Record<string, number> = {
   hotel_owner: 0,
   branch_admin: 1,
-  staff: 2,
-  ai: 3,
+  front_desk: 2,
+  staff: 3,
+  ai: 4,
 };
 
 function avatarText(name: string): string {
@@ -702,14 +939,34 @@ function filterManagedAccounts(rows: ManagedAccount[], query: string): ManagedAc
   });
 }
 
-function OrgPage(props: { session: Session }) {
+function OrgPage(props: { session: Session; activeRegion?: string }) {
   const [hub, setHub] = useState<"menu" | "create" | "list">("menu");
+  const region = props.activeRegion ?? "all";
+  const ownerInBranch = props.session.role === "hotel_owner" && region !== "all";
+  const createHint =
+    props.session.role === "branch_admin" || ownerInBranch
+      ? "生成服务员 / 前台 / AI"
+      : props.session.role === "hotel_owner"
+        ? "生成酒店经理"
+        : "生成账号";
 
   if (hub === "create") {
-    return <OrgCreatePage session={props.session} onBack={() => setHub("menu")} />;
+    return (
+      <OrgCreatePage
+        session={props.session}
+        onBack={() => setHub("menu")}
+        branchIdOverride={ownerInBranch ? region : undefined}
+      />
+    );
   }
   if (hub === "list") {
-    return <OrgAccountListPage session={props.session} onBack={() => setHub("menu")} />;
+    return (
+      <OrgAccountListPage
+        session={props.session}
+        onBack={() => setHub("menu")}
+        branchIdFilter={ownerInBranch ? region : undefined}
+      />
+    );
   }
 
   return (
@@ -717,20 +974,21 @@ function OrgPage(props: { session: Session }) {
       <Text style={styles.cardTitle}>组织与账号</Text>
       <Text style={styles.muted}>
         {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+        {ownerInBranch ? " · 分店模式" : props.session.role === "hotel_owner" ? " · 全局" : ""}
       </Text>
       <Pressable style={styles.settingsItem} onPress={() => setHub("list")}>
         <View>
           <Text style={styles.settingsItemTitle}>账号列表</Text>
-          <Text style={styles.muted}>删除 · 重置密码 · 重置账号</Text>
+          <Text style={styles.muted}>
+            {ownerInBranch ? "本分店账号 · 删除 · 重置" : "删除 · 重置密码 · 重置账号"}
+          </Text>
         </View>
         <Text style={styles.muted}>›</Text>
       </Pressable>
       <Pressable style={styles.settingsItem} onPress={() => setHub("create")}>
         <View>
           <Text style={styles.settingsItemTitle}>生成账号</Text>
-          <Text style={styles.muted}>
-            {props.session.role === "hotel_owner" ? "生成酒店经理" : "生成服务员 / AI"}
-          </Text>
+          <Text style={styles.muted}>{createHint}</Text>
         </View>
         <Text style={styles.muted}>›</Text>
       </Pressable>
@@ -738,7 +996,12 @@ function OrgPage(props: { session: Session }) {
   );
 }
 
-function OrgCreatePage(props: { session: Session; onBack: () => void }) {
+function OrgCreatePage(props: {
+  session: Session;
+  onBack: () => void;
+  /** 老板分店模式：锁定本店建下级 */
+  branchIdOverride?: string;
+}) {
   const [tick, setTick] = useState(0);
   const [publicId, setPublicId] = useState("");
   const [ownerName, setOwnerName] = useState("");
@@ -747,11 +1010,16 @@ function OrgCreatePage(props: { session: Session; onBack: () => void }) {
   const [name, setName] = useState("");
   const [loginName, setLoginName] = useState("");
   const [password, setPassword] = useState("");
-  const [kind, setKind] = useState<"staff" | "ai">("staff");
+  const [kind, setKind] = useState<"staff" | "front_desk" | "ai">("staff");
+  const [aiKind, setAiKind] = useState<"room" | "front_desk" | "broadcast">("room");
   const [note, setNote] = useState<string | null>(null);
+  const ownerInBranch =
+    props.session.role === "hotel_owner" && Boolean(props.branchIdOverride);
+  const canCreateBranchSubordinates =
+    props.session.role === "branch_admin" || ownerInBranch;
 
   useEffect(() => {
-    if (props.session.role !== "hotel_owner") return;
+    if (props.session.role !== "hotel_owner" || ownerInBranch) return;
     api<{
       owner_display_name?: string;
       items: Array<{ hotel_id: string; display_name: string; public_hotel_id: string | null }>;
@@ -765,7 +1033,7 @@ function OrgCreatePage(props: { session: Session; onBack: () => void }) {
         if (current?.public_hotel_id) setPublicId(current.public_hotel_id);
       })
       .catch((err: unknown) => setNote(err instanceof Error ? err.message : "加载失败"));
-  }, [props.session.accessToken, props.session.hotelId, props.session.role, tick]);
+  }, [props.session.accessToken, props.session.hotelId, props.session.role, ownerInBranch, tick]);
 
   async function saveHotelId() {
     try {
@@ -798,6 +1066,7 @@ function OrgCreatePage(props: { session: Session; onBack: () => void }) {
         hotel_id: string | null;
         branch_id?: string | null;
         branch_display_name?: string;
+        ai_kind?: string;
       } = {
         display_name: name.trim(),
         login_name: loginName.trim(),
@@ -813,6 +1082,7 @@ function OrgCreatePage(props: { session: Session; onBack: () => void }) {
         body.branch_display_name = branchHotelName.trim();
       } else {
         body.branch_id = targetBranch;
+        if (role === "ai") body.ai_kind = aiKind;
       }
       await api("/v1/organization/accounts", {
         method: "POST",
@@ -823,7 +1093,20 @@ function OrgCreatePage(props: { session: Session; onBack: () => void }) {
       setLoginName("");
       setPassword("");
       setBranchHotelName("");
-      setNote(role === "branch_admin" ? "酒店经理账号已生成，并已建立其所代表的分店酒店" : "账号已生成");
+      setAiKind("room");
+      const label =
+        role === "branch_admin"
+          ? "酒店经理账号已生成，并已建立其所代表的分店酒店"
+          : role === "ai"
+            ? aiKind === "front_desk"
+              ? "前台 AI 账号已生成"
+              : aiKind === "broadcast"
+                ? "播报 AI 账号已生成"
+                : "客房 AI 账号已生成"
+            : role === "front_desk"
+              ? "前台账号已生成"
+              : "服务员账号已生成";
+      setNote(label);
     } catch (err) {
       setNote(err instanceof Error ? err.message : "创建失败");
     }
@@ -835,7 +1118,7 @@ function OrgCreatePage(props: { session: Session; onBack: () => void }) {
         <Text style={styles.link}>← 返回组织与账号</Text>
       </Pressable>
       <Text style={styles.cardTitle}>生成账号</Text>
-      {props.session.role === "hotel_owner" ? (
+      {props.session.role === "hotel_owner" && !ownerInBranch ? (
         <>
           <Text style={styles.muted}>老板姓名和酒店名称可以在这里补填。酒店 ID 由系统分配，生成后不能修改。</Text>
           <TextInput style={styles.input} placeholder="老板姓名" value={ownerName} onChangeText={setOwnerName} />
@@ -855,21 +1138,49 @@ function OrgCreatePage(props: { session: Session; onBack: () => void }) {
           </Pressable>
         </>
       ) : null}
-      {props.session.role === "branch_admin" ? (
+      {canCreateBranchSubordinates ? (
         <>
-          <Text style={styles.muted}>在本店生成服务员或 AI 账号。</Text>
+          <Text style={styles.muted}>
+            {ownerInBranch
+              ? "分店模式下可生成本店服务员、前台与三类 AI。"
+              : "在本店生成服务员、前台或 AI 账号。"}
+          </Text>
           <View style={styles.modeRow}>
             <Pressable onPress={() => setKind("staff")}>
               <Text style={kind === "staff" ? styles.tabActive : styles.muted}>服务员</Text>
             </Pressable>
+            <Pressable onPress={() => setKind("front_desk")}>
+              <Text style={kind === "front_desk" ? styles.tabActive : styles.muted}>前台</Text>
+            </Pressable>
             <Pressable onPress={() => setKind("ai")}>
-              <Text style={kind === "ai" ? styles.tabActive : styles.muted}>AI 账号</Text>
+              <Text style={kind === "ai" ? styles.tabActive : styles.muted}>AI</Text>
             </Pressable>
           </View>
+          {kind === "ai" ? (
+            <View style={styles.modeRow}>
+              <Pressable onPress={() => setAiKind("room")}>
+                <Text style={aiKind === "room" ? styles.tabActive : styles.muted}>客房</Text>
+              </Pressable>
+              <Pressable onPress={() => setAiKind("front_desk")}>
+                <Text style={aiKind === "front_desk" ? styles.tabActive : styles.muted}>前台AI</Text>
+              </Pressable>
+              <Pressable onPress={() => setAiKind("broadcast")}>
+                <Text style={aiKind === "broadcast" ? styles.tabActive : styles.muted}>播报</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <TextInput style={styles.input} placeholder="名称" value={name} onChangeText={setName} />
           <TextInput style={styles.input} placeholder="登录账号" value={loginName} onChangeText={setLoginName} autoCapitalize="none" />
           <TextInput style={styles.input} placeholder="初始密码" value={password} onChangeText={setPassword} secureTextEntry />
-          <Pressable style={styles.button} onPress={() => void createManaged(kind, props.session.branchId)}>
+          <Pressable
+            style={styles.button}
+            onPress={() =>
+              void createManaged(
+                kind,
+                ownerInBranch ? props.branchIdOverride ?? null : props.session.branchId,
+              )
+            }
+          >
             <Text style={styles.buttonText}>生成账号</Text>
           </Pressable>
         </>
@@ -879,7 +1190,11 @@ function OrgCreatePage(props: { session: Session; onBack: () => void }) {
   );
 }
 
-function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
+function OrgAccountListPage(props: {
+  session: Session;
+  onBack: () => void;
+  branchIdFilter?: string;
+}) {
   const [items, setItems] = useState<ManagedAccount[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -893,7 +1208,10 @@ function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
     try {
       const data = await api<{ items: ManagedAccount[] }>("/v1/organization/accounts", {
         token: props.session.accessToken,
-        query: { hotel_id: props.session.hotelId },
+        query: {
+          hotel_id: props.session.hotelId,
+          ...(props.branchIdFilter ? { branch_id: props.branchIdFilter } : {}),
+        },
       });
       setItems(data.items);
       setError(null);
@@ -904,7 +1222,7 @@ function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
 
   useEffect(() => {
     void reload();
-  }, [props.session.accessToken, props.session.hotelId]);
+  }, [props.session.accessToken, props.session.hotelId, props.branchIdFilter]);
 
   useEffect(() => {
     setPage(1);
@@ -1056,7 +1374,11 @@ function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
         <Text style={styles.link}>← 返回组织与账号</Text>
       </Pressable>
       <Text style={styles.cardTitle}>账号列表</Text>
-      <Text style={styles.muted}>按分店归类，可搜索、翻页，并管理下级账号。</Text>
+      <Text style={styles.muted}>
+        {props.branchIdFilter
+          ? "当前分店模式下仅显示本分店账号。"
+          : "按分店归类，可搜索、翻页，并管理下级账号。"}
+      </Text>
       <TextInput
         style={styles.input}
         placeholder="搜索姓名 / 登录账号 / 分店 / 角色"

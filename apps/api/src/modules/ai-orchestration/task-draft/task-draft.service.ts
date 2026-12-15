@@ -23,6 +23,7 @@ export interface TaskDraft {
   conversation_id?: string;
   message_id?: string;
   room_id?: string | null;
+  stay_id?: string | null;
   task_id?: string;
   summary: string;
   created_at: string;
@@ -66,6 +67,7 @@ export class TaskDraftService {
     conversation_id?: string;
     message_id?: string;
     room_id?: string | null;
+    stay_id?: string | null;
   }): Promise<TaskDraft> {
     let snapshot = await this.catalog.getPublishedSnapshot(
       input.hotel_id,
@@ -101,6 +103,7 @@ export class TaskDraftService {
       conversation_id: input.conversation_id,
       message_id: input.message_id,
       room_id: input.room_id ?? null,
+      stay_id: input.stay_id ?? null,
       summary: this.summarize(input.service_code, input.slots),
       created_at: now,
       updated_at: now,

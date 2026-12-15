@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { api } from "./api";
-import { ROLE_LABEL } from "./roles";
+import { AI_KIND_LABEL, ROLE_LABEL } from "./roles";
 
 export type MobileSession = {
   accessToken: string;
@@ -16,6 +16,8 @@ type Person = {
   person_id: string;
   account_id: string | null;
   ai_instance_id: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
   display_name: string;
   role: string;
   branch_id: string | null;
@@ -33,6 +35,8 @@ type InboxSession = {
   last_message: string;
   peer_account_id: string | null;
   peer_ai_instance_id: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
   branch_id: string | null;
   branch_name: string | null;
 };
@@ -49,6 +53,7 @@ type TaskItem = {
   room_number?: string | null;
   summary?: string | null;
   created_at?: string | null;
+  updated_at?: string | null;
 };
 
 type OpenChat = {
@@ -57,6 +62,10 @@ type OpenChat = {
   role: string;
   kind: string;
   can_send: boolean;
+  peer_account_id?: string | null;
+  peer_ai_instance_id?: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
   tasks: TaskItem[];
 };
 
@@ -69,6 +78,18 @@ type ChatMessage = {
 
 function isAiSession(item: { kind: string; role: string }): boolean {
   return item.kind === "ai" || item.role === "ai";
+}
+
+function isStayClosedAi(item: {
+  kind?: string;
+  role?: string;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
+}): boolean {
+  const isAi = item.kind === "ai" || item.role === "ai";
+  if (!isAi) return false;
+  if ((item.ai_kind ?? "room") !== "room") return false;
+  return item.stay_open === false;
 }
 
 /** 会话列表预览：AI 通知只留摘要 */
@@ -151,13 +172,18 @@ function newId() {
 }
 
 export function usesWeChatShell(role: string) {
-  return role === "hotel_owner" || role === "branch_admin" || role === "staff";
+  return (
+    role === "hotel_owner" ||
+    role === "branch_admin" ||
+    role === "staff" ||
+    role === "front_desk"
+  );
 }
 
 export function MobileWeChat(props: {
   session: MobileSession;
   onLogout: () => void;
-  settings: ReactNode;
+  settings: ReactNode | ((ctx: { region: string }) => ReactNode);
   initialTab?: "messages" | "contacts" | "tasks" | "settings";
 }) {
   const [tab, setTab] = useState<"messages" | "contacts" | "tasks" | "settings">(props.initialTab ?? "messages");
@@ -177,9 +203,14 @@ export function MobileWeChat(props: {
   const [taskPage, setTaskPage] = useState(1);
   const [taskPageInput, setTaskPageInput] = useState("1");
   const [ownerHideAi, setOwnerHideAi] = useState(false);
+  const [busy, setBusy] = useState(false);
   const TASK_PAGE_SIZE = 10;
+  const canManageStay =
+    props.session.role === "hotel_owner" ||
+    props.session.role === "branch_admin" ||
+    props.session.role === "front_desk";
 
-  async function loadInbox() {
+  async function loadInbox(opts?: { lockStay?: { aiInstanceId: string; stay_open: boolean } }) {
     const data = await api<{
       people: Person[];
       sessions: InboxSession[];
@@ -190,6 +221,18 @@ export function MobileWeChat(props: {
     setPeople(data.people ?? []);
     setSessions(data.sessions ?? []);
     setBranches(data.branches ?? []);
+    setChat((prev) => {
+      if (!prev?.peer_ai_instance_id) return prev;
+      if (
+        opts?.lockStay &&
+        opts.lockStay.aiInstanceId === prev.peer_ai_instance_id
+      ) {
+        return { ...prev, stay_open: opts.lockStay.stay_open };
+      }
+      const person = (data.people ?? []).find((row) => row.ai_instance_id === prev.peer_ai_instance_id);
+      if (!person || person.stay_open === prev.stay_open) return prev;
+      return { ...prev, stay_open: person.stay_open };
+    });
   }
 
   async function loadTasks(activeRegion = region) {
@@ -263,6 +306,68 @@ export function MobileWeChat(props: {
     }
   }
 
+  async function openStayForAi(aiInstanceId: string, title: string) {
+    if (chat?.stay_open === true) {
+      Alert.alert("已开放", `「${title}」当前已是开放状态`);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ binding_code?: string | null }>(`/v1/stays/by-ai/${aiInstanceId}/open`, {
+        method: "POST",
+        token: props.session.accessToken,
+      });
+      await loadInbox({ lockStay: { aiInstanceId, stay_open: true } });
+      if (chat?.peer_ai_instance_id === aiInstanceId) {
+        // 开房=新客人：空白会话，不上拉回收站旧聊天
+        setMessages([]);
+        const opened = await api<OpenChat>("/v1/chat/direct", {
+          method: "POST",
+          token: props.session.accessToken,
+          body: {
+            peer_ai_instance_id: aiInstanceId,
+            ...(chat.peer_account_id ? { peer_account_id: chat.peer_account_id } : {}),
+          },
+        });
+        setChat({
+          ...opened,
+          ai_kind: opened.ai_kind ?? chat.ai_kind ?? null,
+          peer_ai_instance_id: opened.peer_ai_instance_id ?? aiInstanceId,
+          stay_open: true,
+        });
+        await refreshMessages(opened.conversation_id);
+      }
+      const code = res.binding_code ? `\n入住码：${res.binding_code}` : "";
+      Alert.alert("开放成功", `已向「${title}」下达开放，本住从空白会话开始${code}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "开放失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkoutStayForAi(aiInstanceId: string, title: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/v1/stays/by-ai/${aiInstanceId}/checkout`, {
+        method: "POST",
+        token: props.session.accessToken,
+      });
+      await loadInbox({ lockStay: { aiInstanceId, stay_open: false } });
+      setMessages([]);
+      setChat((prev) => (prev ? { ...prev, stay_open: false, tasks: [] } : prev));
+      Alert.alert("退房完成", `「${title}」已退房：服务已关闭，任务与聊天已归档`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "退房失败";
+      setError(message);
+      Alert.alert("退房失败", message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openPerson(person: Person) {
     setError(null);
     try {
@@ -274,7 +379,12 @@ export function MobileWeChat(props: {
           ...(person.ai_instance_id ? { peer_ai_instance_id: person.ai_instance_id } : {}),
         },
       });
-      setChat(opened);
+      setChat({
+        ...opened,
+        ai_kind: opened.ai_kind ?? person.ai_kind ?? null,
+        peer_ai_instance_id: opened.peer_ai_instance_id ?? person.ai_instance_id,
+        stay_open: opened.stay_open ?? person.stay_open ?? null,
+      });
       setTab("messages");
       await refreshMessages(opened.conversation_id);
       await loadInbox();
@@ -286,12 +396,24 @@ export function MobileWeChat(props: {
   async function openSession(item: InboxSession) {
     setError(null);
     try {
+      // AI 会话走 direct，保证带上任务列表并落到正确会话
+      if (item.kind === "ai" || item.peer_ai_instance_id) {
+        const person = people.find(
+          (row) =>
+            (item.peer_ai_instance_id && row.ai_instance_id === item.peer_ai_instance_id) ||
+            (item.peer_account_id && row.account_id === item.peer_account_id),
+        );
+        if (person) {
+          await openPerson(person);
+          return;
+        }
+      }
       if (item.conversation_id) {
         const context = await api<OpenChat>(`/v1/chat/conversations/${item.conversation_id}/context`, {
           token: props.session.accessToken,
         });
         setChat(context);
-        await refreshMessages(item.conversation_id);
+        await refreshMessages(context.conversation_id);
         return;
       }
       const person = people.find(
@@ -444,10 +566,52 @@ export function MobileWeChat(props: {
               <Text style={styles.link}>返回消息</Text>
             </Pressable>
             <Text style={styles.cardTitle}>{chat.title}</Text>
-            <Text style={styles.muted}>{chat.kind === "group" ? "人员群" : (ROLE_LABEL[chat.role] ?? chat.role)}</Text>
+            <Text style={styles.muted}>
+              {chat.kind === "group"
+                ? "人员群"
+                : chat.kind === "ai"
+                  ? (AI_KIND_LABEL[chat.ai_kind ?? "room"] ?? "AI")
+                  : (ROLE_LABEL[chat.role] ?? chat.role)}
+            </Text>
+            {canManageStay &&
+            chat.kind === "ai" &&
+            (chat.ai_kind ?? "room") === "room" &&
+            chat.peer_ai_instance_id ? (
+              <View style={styles.stayCommands}>
+                <Text style={styles.muted}>客房指令</Text>
+                <Text style={chat.stay_open ? styles.stayOpen : styles.stayClosed}>
+                  {busy
+                    ? "处理中…"
+                    : chat.stay_open
+                      ? "当前：已开放"
+                      : "当前：未开放（灰显）"}
+                </Text>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => void openStayForAi(chat.peer_ai_instance_id!, chat.title)}
+                  style={[styles.stayBtn, chat.stay_open ? styles.stayBtnDisabled : styles.stayBtnPrimary]}
+                >
+                  <Text style={chat.stay_open ? styles.stayBtnDisabledText : styles.stayBtnPrimaryText}>
+                    下达开放
+                  </Text>
+                </Pressable>
+                <Pressable
+                  disabled={busy}
+                  onPress={() => void checkoutStayForAi(chat.peer_ai_instance_id!, chat.title)}
+                  style={[styles.stayBtn, chat.stay_open === false ? styles.stayBtnDisabled : styles.stayBtnDanger]}
+                >
+                  <Text style={chat.stay_open === false ? styles.stayBtnDisabledText : styles.stayBtnDangerText}>
+                    下达退房
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
             {chat.tasks?.map((task) => (
               <View key={task.id} style={styles.task}>
-                <Text>{SERVICE_LABEL[task.service_code] ?? task.service_code} · {STATUS_LABEL[task.status] ?? task.status}</Text>
+                <Text>
+                  {SERVICE_LABEL[task.service_code] ?? task.service_code} · {STATUS_LABEL[task.status] ?? task.status}
+                  {task.summary ? ` · ${task.summary}` : ""}
+                </Text>
                 {chat.can_send ? (
                   <Pressable onPress={() => void send(`任务：${SERVICE_LABEL[task.service_code] ?? task.service_code}，状态 ${STATUS_LABEL[task.status] ?? task.status}`, "task_card")}>
                     <Text style={styles.link}>发到会话</Text>
@@ -494,7 +658,13 @@ export function MobileWeChat(props: {
             {visibleSessions.map((item) => (
               <View key={item.session_key} style={[styles.row, item.pinned ? styles.pinned : null]}>
                 <Pressable style={styles.rowMainPress} onPress={() => void openSession(item)}>
-                  <View style={[styles.avatar, item.kind === "group" ? styles.group : item.role === "ai" ? styles.ai : styles.person]}>
+                  <View
+                    style={[
+                      styles.avatar,
+                      item.kind === "group" ? styles.group : item.role === "ai" ? styles.ai : styles.person,
+                      isStayClosedAi(item) ? styles.avatarClosed : null,
+                    ]}
+                  >
                     <Text style={styles.avatarText}>{item.kind === "group" ? "群" : item.title.slice(0, 1)}</Text>
                   </View>
                   <View style={styles.rowMain}>
@@ -540,13 +710,25 @@ export function MobileWeChat(props: {
                 <Text style={styles.muted}>{group.title}</Text>
                 {group.items.map((person) => (
                   <Pressable key={person.person_id} style={styles.row} onPress={() => void openPerson(person)}>
-                    <View style={[styles.avatar, person.role === "ai" ? styles.ai : styles.person]}>
+                    <View
+                      style={[
+                        styles.avatar,
+                        person.role === "ai" ? styles.ai : styles.person,
+                        isStayClosedAi(person) ? styles.avatarClosed : null,
+                      ]}
+                    >
                       <Text style={styles.avatarText}>{person.display_name.slice(0, 1)}</Text>
                     </View>
                     <View>
-                      <Text style={styles.name}>{person.display_name}</Text>
+                      <Text style={[styles.name, isStayClosedAi(person) ? styles.nameClosed : null]}>
+                        {person.display_name}
+                      </Text>
                       <Text style={styles.muted}>
-                        {ROLE_LABEL[person.role] ?? person.role}
+                        {person.role === "ai"
+                          ? `${AI_KIND_LABEL[person.ai_kind ?? "room"] ?? "AI"}${
+                              person.stay_open === false ? " · 未开放" : ""
+                            }`
+                          : (ROLE_LABEL[person.role] ?? person.role)}
                         {person.branch_name ? ` · ${person.branch_name}` : ""}
                       </Text>
                     </View>
@@ -560,46 +742,64 @@ export function MobileWeChat(props: {
         {tab === "tasks" ? (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>任务看板</Text>
-            {pagedTasks.map((task) => (
-              <View key={task.id} style={styles.taskRow}>
-                <View style={styles.taskMain}>
-                  <View style={styles.taskTitle}>
-                    <Text style={styles.name}>{SERVICE_LABEL[task.service_code] ?? task.service_code}</Text>
-                    <Text style={styles.taskStatus}>{STATUS_LABEL[task.status] ?? task.status}</Text>
-                    {task.room_number ? <Text style={styles.taskRoom}>房 {task.room_number}</Text> : null}
+            {pagedTasks.map((task) => {
+              const aiName = task.source_ai_name?.trim() || "";
+              const room = task.room_number?.trim();
+              return (
+                <View key={task.id} style={styles.taskRow}>
+                  <View style={styles.taskIdentity}>
+                    <View style={[styles.avatar, styles.ai, styles.taskAvatar]}>
+                      <Text style={styles.avatarText}>{(aiName || "AI").slice(0, 1)}</Text>
+                    </View>
+                    <Text style={styles.taskUsername} numberOfLines={1}>
+                      {aiName || "—"}
+                    </Text>
                   </View>
-                  <Text style={styles.muted} numberOfLines={1}>
-                    {[
-                      task.created_at ? new Date(task.created_at).toLocaleString() : null,
-                      task.branch_name,
-                      task.source_ai_name,
-                      task.priority,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </Text>
-                  {task.summary ? <Text numberOfLines={1}>{task.summary}</Text> : null}
+                  <View style={[styles.taskRoomBadge, room ? null : styles.taskRoomMissing]}>
+                    <Text style={[styles.taskRoomNumber, room ? null : styles.taskRoomMissingText]}>
+                      {room || "—"}
+                    </Text>
+                    <Text style={[styles.taskRoomLabel, room ? null : styles.taskRoomMissingText]}>
+                      {room ? "房间" : "未绑房"}
+                    </Text>
+                  </View>
+                  <View style={styles.taskMain}>
+                    <View style={styles.taskTitle}>
+                      <Text style={styles.name}>{SERVICE_LABEL[task.service_code] ?? task.service_code}</Text>
+                      <Text style={styles.taskStatus}>{STATUS_LABEL[task.status] ?? task.status}</Text>
+                    </View>
+                    <Text style={styles.muted} numberOfLines={1}>
+                      {[
+                        task.created_at ? new Date(task.created_at).toLocaleString() : null,
+                        task.branch_name,
+                        task.priority,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                    {task.summary ? <Text numberOfLines={1}>{task.summary}</Text> : null}
+                  </View>
+                  {props.session.role !== "ai" ? (
+                    <View style={styles.taskActions}>
+                      <Pressable onPress={() => void api(`/v1/tasks/${task.id}/actions`, {
+                        method: "POST",
+                        token: props.session.accessToken,
+                        body: { action: "accept", expected_version: task.version },
+                      }).then(() => loadTasks()).catch((err: unknown) => setError(err instanceof Error ? err.message : "操作失败"))}>
+                        <Text style={styles.link}>接单</Text>
+                      </Pressable>
+                      <Pressable onPress={() => void api(`/v1/tasks/${task.id}/actions`, {
+                        method: "POST",
+                        token: props.session.accessToken,
+                        body: { action: "complete", expected_version: task.version },
+                      }).then(() => loadTasks()).catch((err: unknown) => setError(err instanceof Error ? err.message : "操作失败"))}>
+                        <Text style={styles.link}>完成</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
-                {props.session.role !== "ai" ? (
-                  <View style={styles.taskActions}>
-                    <Pressable onPress={() => void api(`/v1/tasks/${task.id}/actions`, {
-                      method: "POST",
-                      token: props.session.accessToken,
-                      body: { action: "accept", expected_version: task.version },
-                    }).then(() => loadTasks()).catch((err: unknown) => setError(err instanceof Error ? err.message : "操作失败"))}>
-                      <Text style={styles.link}>接单</Text>
-                    </Pressable>
-                    <Pressable onPress={() => void api(`/v1/tasks/${task.id}/actions`, {
-                      method: "POST",
-                      token: props.session.accessToken,
-                      body: { action: "complete", expected_version: task.version },
-                    }).then(() => loadTasks()).catch((err: unknown) => setError(err instanceof Error ? err.message : "操作失败"))}>
-                      <Text style={styles.link}>完成</Text>
-                    </Pressable>
-                  </View>
-                ) : null}
-              </View>
-            ))}
+              );
+            })}
             {visibleTasks.length === 0 ? <Text style={styles.muted}>当前没有可见任务。</Text> : null}
             {visibleTasks.length > 0 ? (
               <View style={styles.pager}>
@@ -629,7 +829,7 @@ export function MobileWeChat(props: {
 
         {tab === "settings" ? (
           <View>
-            {props.settings}
+            {typeof props.settings === "function" ? props.settings({ region }) : props.settings}
             <Pressable onPress={props.onLogout}>
               <Text style={styles.link}>退出登录</Text>
             </Pressable>
@@ -673,6 +873,28 @@ const styles = StyleSheet.create({
   body: { padding: 12, gap: 8, paddingBottom: 24 },
   card: { backgroundColor: "white", borderRadius: 12, padding: 12, gap: 8 },
   cardTitle: { fontSize: 18, fontWeight: "700", color: "#1c2430" },
+  stayCommands: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 8,
+    marginBottom: 4,
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: "#eee",
+  },
+  stayOpen: { color: "#0f7b4a", fontWeight: "700", fontSize: 13 },
+  stayClosed: { color: "#9b2c2c", fontWeight: "700", fontSize: 13 },
+  stayBtn: { borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
+  stayBtnPrimary: { backgroundColor: "#1f3b57" },
+  stayBtnDanger: { backgroundColor: "#c53030" },
+  stayBtnDisabled: { backgroundColor: "#e8edf2" },
+  stayBtnPrimaryText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  stayBtnDangerText: { color: "#fff", fontWeight: "700", fontSize: 13 },
+  stayBtnDisabledText: { color: "#8a929c", fontWeight: "600", fontSize: 13 },
+  dangerLink: { color: "#9b2c2c" },
   input: { backgroundColor: "#f4f4f4", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
   row: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
   pinned: { backgroundColor: "#f3f3f3", borderRadius: 8, paddingHorizontal: 6 },
@@ -681,6 +903,8 @@ const styles = StyleSheet.create({
   name: { fontWeight: "600", color: "#1c2430" },
   avatar: { width: 40, height: 40, borderRadius: 8, alignItems: "center", justifyContent: "center" },
   avatarText: { color: "white", fontWeight: "700" },
+  avatarClosed: { backgroundColor: "#b0b6bf", opacity: 0.72 },
+  nameClosed: { color: "#8a929c" },
   person: { backgroundColor: "#5c6b7a" },
   ai: { backgroundColor: "#6b5ea8" },
   group: { backgroundColor: "#3f7f8c" },
@@ -694,12 +918,33 @@ const styles = StyleSheet.create({
   task: { borderTopWidth: 1, borderTopColor: "#eee", paddingVertical: 8, gap: 4 },
   taskRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 10,
     borderTopWidth: 1,
     borderTopColor: "#eee",
-    paddingVertical: 10,
+    paddingVertical: 12,
   },
+  taskIdentity: { alignItems: "center", gap: 4, maxWidth: 72 },
+  taskAvatar: { width: 44, height: 44, borderRadius: 10 },
+  taskUsername: {
+    maxWidth: 72,
+    fontSize: 11,
+    color: "#5c6b7a",
+    textAlign: "center",
+    fontWeight: "500",
+  },
+  taskRoomBadge: {
+    minWidth: 56,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: "#1f3b57",
+    alignItems: "center",
+  },
+  taskRoomMissing: { backgroundColor: "#d8dee6" },
+  taskRoomNumber: { color: "#fff", fontSize: 16, fontWeight: "800" },
+  taskRoomLabel: { color: "rgba(255,255,255,0.85)", fontSize: 11, marginTop: 2 },
+  taskRoomMissingText: { color: "#5c6b7a" },
   taskMain: { flex: 1, gap: 2, minWidth: 0 },
   taskTitle: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
   taskStatus: { fontSize: 12, color: "#1f3b57", backgroundColor: "#e8eef4", overflow: "hidden", borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 },

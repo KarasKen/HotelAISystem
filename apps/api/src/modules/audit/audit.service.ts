@@ -27,7 +27,10 @@ export const AuditActions = {
   CONFIG_PUBLISH: "config.publish",
   TASK_MANUAL_INTERVENTION: "task.manual_intervention",
   SENSITIVE_ACCESS: "sensitive.access",
+  REMOTE_BINDING_ISSUE: "remote_binding.issue",
   REMOTE_BINDING_REVOKE: "remote_binding.revoke",
+  STAY_CHECKOUT_ARCHIVE: "stay.checkout_archive",
+  COMPLETED_LIBRARY_PURGE: "archive.completed_library_purge",
 } as const;
 
 @Injectable()

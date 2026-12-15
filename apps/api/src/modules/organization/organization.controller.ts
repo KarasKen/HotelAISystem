@@ -122,6 +122,8 @@ export class OrganizationController {
       branch_display_name?: string;
       department_id?: string | null;
       voice_speaker?: string | null;
+      /** AI 用途：room | front_desk | broadcast */
+      ai_kind?: string | null;
     },
   ) {
     return this.org.createAccount(principal, body);

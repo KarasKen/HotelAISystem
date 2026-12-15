@@ -7,8 +7,15 @@ export const ROLE_LABEL: Record<string, string> = {
   hotel_owner: "酒店老板",
   branch_admin: "酒店经理",
   staff: "服务员",
-  ai: "客房 AI",
+  front_desk: "前台",
+  ai: "AI",
   guest: "旅客",
+};
+
+export const AI_KIND_LABEL: Record<string, string> = {
+  room: "客房 AI",
+  front_desk: "前台 AI",
+  broadcast: "播报 AI",
 };
 
 export function navForRole(role: string): NavItem[] {

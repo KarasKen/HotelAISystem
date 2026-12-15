@@ -2,7 +2,14 @@ import { createHash, randomBytes } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { loadApiEnv } from "@hotel/config";
-import { AccountRole, ErrorReasonCode } from "@hotel/domain";
+import {
+  AccountRole,
+  ConversationArchiveStatus,
+  ConversationType,
+  ErrorReasonCode,
+  TaskArchiveStatus,
+  TaskStatus,
+} from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { AuditActions, AuditService } from "../audit/audit.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -71,24 +78,81 @@ export class StayBindingService {
       throw new PersistenceError(ErrorReasonCode.CONFLICT, "Stay is not active");
     }
 
+    const now = new Date();
+    const terminal = [TaskStatus.COMPLETED, TaskStatus.CLOSED];
+    const archiveSummary = {
+      recycled_conversations: 0,
+      recycled_tasks: 0,
+      completed_library_tasks: 0,
+    };
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const next = await tx.stay.update({
         where: { id: stayId },
-        data: { status: "checked_out", checkOutAt: new Date() },
+        data: { status: "checked_out", checkOutAt: now },
       });
       await tx.guestBinding.updateMany({
         where: { stayId, status: "active", unboundAt: null },
         data: {
           status: "revoked",
           writeEnabled: false,
-          unboundAt: new Date(),
+          unboundAt: now,
           revokeReason: "checkout",
         },
       });
       await tx.stayBindingCode.updateMany({
         where: { stayId, consumedAt: null, revokedAt: null },
-        data: { revokedAt: new Date() },
+        data: { revokedAt: now },
       });
+
+      // 房内无客：该住次聊天与未完成任务失去履约意义 → 回收站；已完成进历史库。
+      const recycledConversations = await tx.conversation.updateMany({
+        where: {
+          stayId,
+          archiveStatus: ConversationArchiveStatus.ACTIVE,
+        },
+        data: {
+          archiveStatus: ConversationArchiveStatus.RECYCLED,
+          recycledAt: now,
+        },
+      });
+      archiveSummary.recycled_conversations = recycledConversations.count;
+
+      const stayTaskScope = {
+        OR: [{ stayId }, { stayId: null, roomId: stay.roomId }],
+        hotelId: stay.hotelId,
+        branchId: stay.branchId,
+      };
+
+      const recycledTasks = await tx.task.updateMany({
+        where: {
+          ...stayTaskScope,
+          archiveStatus: TaskArchiveStatus.ACTIVE,
+          status: { notIn: terminal },
+        },
+        data: {
+          stayId,
+          archiveStatus: TaskArchiveStatus.RECYCLED,
+          recycledAt: now,
+        },
+      });
+      archiveSummary.recycled_tasks = recycledTasks.count;
+
+      const completedLibrary = await tx.task.updateMany({
+        where: {
+          ...stayTaskScope,
+          status: { in: terminal },
+          archiveStatus: { in: [TaskArchiveStatus.ACTIVE, TaskArchiveStatus.RECYCLED] },
+        },
+        data: {
+          stayId,
+          archiveStatus: TaskArchiveStatus.COMPLETED_LIBRARY,
+          completedLibraryAt: now,
+          recycledAt: null,
+        },
+      });
+      archiveSummary.completed_library_tasks = completedLibrary.count;
+
       return next;
     });
 
@@ -101,6 +165,16 @@ export class StayBindingService {
       targetType: "stay",
       targetId: stayId,
       afterSummary: { reason: "checkout", write_enabled: false },
+    });
+    await this.audit.append({
+      actor,
+      hotelOwnerId: stay.hotelOwnerId,
+      hotelId: stay.hotelId,
+      branchId: stay.branchId,
+      action: AuditActions.STAY_CHECKOUT_ARCHIVE,
+      targetType: "stay",
+      targetId: stayId,
+      afterSummary: archiveSummary,
     });
 
     return this.serializeStay(updated);
@@ -376,7 +450,7 @@ export class StayBindingService {
     }
     if (
       actor.role === AccountRole.BRANCH_ADMIN ||
-      actor.role === AccountRole.STAFF ||
+      actor.role === AccountRole.FRONT_DESK ||
       actor.role === AccountRole.SYSTEM_ADMIN ||
       actor.role === AccountRole.OPS_ADMIN
     ) {
@@ -388,6 +462,392 @@ export class StayBindingService {
       }
     }
     throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Outside stay management scope");
+  }
+
+  /**
+   * 对客房 AI 下达「开放」：只把 AI 标为 serviceOpen，不要求绑房。
+   * 若已绑房且尚无活跃住次，则顺带建住次并签发入住码（给客人扫码用）。
+   */
+  async openStayForRoomAi(actor: AuthPrincipal, aiInstanceId: string) {
+    const ai = await this.requireRoomAi(aiInstanceId);
+    this.assertStaffScope(actor, ai.hotelId, ai.branchId);
+
+    await this.prisma.aIInstance.update({
+      where: { id: ai.id },
+      data: { serviceOpen: true },
+    });
+
+    // 开房=新客人：上住正文留在回收站，活跃侧清成空白，不把旧聊天拉回来。
+    await this.startFreshRoomAiConversations(ai.id, ai.hotelId, ai.branchId);
+
+    let stay: Awaited<ReturnType<typeof this.prisma.stay.findFirst>> = null;
+    let issued: { code: string; expires_at: string } | null = null;
+
+    if (ai.roomId) {
+      stay = await this.prisma.stay.findFirst({
+        where: { roomId: ai.roomId, status: "active" },
+        orderBy: { checkInAt: "desc" },
+      });
+      if (!stay) {
+        stay = await this.prisma.stay.create({
+          data: {
+            hotelOwnerId: ai.hotelOwnerId,
+            hotelId: ai.hotelId,
+            branchId: ai.branchId,
+            roomId: ai.roomId,
+            checkInAt: new Date(),
+            status: "active",
+          },
+        });
+      }
+      issued = await this.issueOneTimeCode(actor, stay.id);
+    }
+
+    await this.audit.append({
+      actor,
+      hotelOwnerId: ai.hotelOwnerId,
+      hotelId: ai.hotelId,
+      branchId: ai.branchId,
+      action: AuditActions.REMOTE_BINDING_ISSUE,
+      targetType: "ai_instance",
+      targetId: ai.id,
+      afterSummary: {
+        service_open: true,
+        room_id: ai.roomId,
+        stay_id: stay?.id ?? null,
+      },
+    });
+
+    return {
+      ...(stay ? this.serializeStay(stay) : {
+        stay_id: null,
+        hotel_id: ai.hotelId,
+        branch_id: ai.branchId,
+        room_id: null,
+        status: "service_open",
+        check_in_at: null,
+        check_out_at: null,
+      }),
+      ai_instance_id: ai.id,
+      ai_display_name: ai.displayName,
+      service_open: true,
+      binding_code: issued?.code ?? null,
+      binding_code_expires_at: issued?.expires_at ?? null,
+    };
+  }
+
+  /**
+   * 对客房 AI 下达「退房」：关闭 serviceOpen，并按退房规则归档该 AI 的任务与聊天。
+   * 若绑房且有活跃住次，同时办理住次退房。
+   */
+  async checkoutStayForRoomAi(actor: AuthPrincipal, aiInstanceId: string) {
+    const ai = await this.requireRoomAi(aiInstanceId);
+    this.assertStaffScope(actor, ai.hotelId, ai.branchId);
+
+    // 先关服务（灰显），再办住次/归档，避免归档失败时整单无反馈
+    await this.prisma.aIInstance.update({
+      where: { id: ai.id },
+      data: { serviceOpen: false },
+    });
+
+    let stayResult: Awaited<ReturnType<typeof this.checkout>> | null = null;
+    if (ai.roomId) {
+      const stay = await this.prisma.stay.findFirst({
+        where: { roomId: ai.roomId, status: "active" },
+        orderBy: { checkInAt: "desc" },
+      });
+      if (stay) {
+        try {
+          stayResult = await this.checkout(actor, stay.id);
+        } catch {
+          // 住次退房失败不阻断「关闭 AI 服务」
+        }
+      }
+    }
+
+    let archiveSummary = {
+      recycled_conversations: 0,
+      recycled_tasks: 0,
+      completed_library_tasks: 0,
+    };
+    try {
+      archiveSummary = await this.archiveRoomAiArtifacts(ai.id, ai.hotelId, ai.branchId);
+    } catch {
+      // 归档失败时服务已关闭，前端仍应看到未开放
+    }
+
+    await this.audit.append({
+      actor,
+      hotelOwnerId: ai.hotelOwnerId,
+      hotelId: ai.hotelId,
+      branchId: ai.branchId,
+      action: AuditActions.STAY_CHECKOUT_ARCHIVE,
+      targetType: "ai_instance",
+      targetId: ai.id,
+      afterSummary: { service_open: false, ...archiveSummary },
+    });
+
+    return {
+      ...(stayResult ?? {
+        stay_id: null,
+        hotel_id: ai.hotelId,
+        branch_id: ai.branchId,
+        room_id: ai.roomId,
+        status: "checked_out",
+        check_in_at: null,
+        check_out_at: new Date().toISOString(),
+      }),
+      ai_instance_id: ai.id,
+      ai_display_name: ai.displayName,
+      service_open: false,
+      archive: archiveSummary,
+    };
+  }
+
+  async stayStatusForRoomAi(actor: AuthPrincipal, aiInstanceId: string) {
+    const ai = await this.requireRoomAi(aiInstanceId);
+    this.assertStaffScope(actor, ai.hotelId, ai.branchId);
+    const stay = ai.roomId
+      ? await this.prisma.stay.findFirst({
+          where: { roomId: ai.roomId, status: "active" },
+          orderBy: { checkInAt: "desc" },
+        })
+      : null;
+    return {
+      ai_instance_id: ai.id,
+      ai_display_name: ai.displayName,
+      ai_kind: ai.kind,
+      room_id: ai.roomId,
+      service_open: ai.serviceOpen,
+      stay: stay ? this.serializeStay(stay) : null,
+    };
+  }
+
+  /**
+   * 开房=新客人：把仍停在 ACTIVE 的上住正文会话重新归档，回收站旧会话不拉回。
+   */
+  private async startFreshRoomAiConversations(aiInstanceId: string, hotelId: string, branchId: string) {
+    const now = new Date();
+    // 员工侧 AI 会话 + 对客 guest↔AI 会话一并归档，开房后活跃页空白（旧内容只在回收站）
+    await this.prisma.conversation.updateMany({
+      where: {
+        hotelId,
+        branchId,
+        archiveStatus: ConversationArchiveStatus.ACTIVE,
+        OR: [
+          {
+            type: "ai_staff",
+            messages: { some: {} },
+            OR: [
+              { peerKey: { startsWith: `ai:${aiInstanceId}:` } },
+              { peerKey: `ai:${aiInstanceId}` },
+            ],
+          },
+          {
+            type: ConversationType.GUEST_AI,
+            OR: [
+              { peerKey: `guest_ai:ai:${aiInstanceId}` },
+              { peerKey: { startsWith: `guest_ai:ai:${aiInstanceId}:` } },
+            ],
+          },
+        ],
+      },
+      data: {
+        archiveStatus: ConversationArchiveStatus.RECYCLED,
+        recycledAt: now,
+      },
+    });
+
+    const ai = await this.prisma.aIInstance.findUnique({
+      where: { id: aiInstanceId },
+      select: { roomId: true },
+    });
+    if (ai?.roomId) {
+      const stays = await this.prisma.stay.findMany({
+        where: { roomId: ai.roomId, status: "active" },
+        select: { id: true },
+      });
+      if (stays.length) {
+        await this.prisma.conversation.updateMany({
+          where: {
+            hotelId,
+            branchId,
+            type: ConversationType.GUEST_AI,
+            archiveStatus: ConversationArchiveStatus.ACTIVE,
+            stayId: { in: stays.map((s) => s.id) },
+          },
+          data: {
+            archiveStatus: ConversationArchiveStatus.RECYCLED,
+            recycledAt: now,
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * 灰显/退房：该客房 AI 相关任务与员工侧聊天进回收站或历史库。
+   * 含 sourceAiInstanceId 直连任务，以及建单账号/显示名能对上、但历史上没挂实例 ID 的存量任务。
+   */
+  private async archiveRoomAiArtifacts(aiInstanceId: string, hotelId: string, branchId: string) {
+    const now = new Date();
+    const terminal = [TaskStatus.COMPLETED, TaskStatus.CLOSED];
+    const summary = {
+      recycled_conversations: 0,
+      recycled_tasks: 0,
+      completed_library_tasks: 0,
+    };
+
+    const ai = await this.prisma.aIInstance.findUnique({
+      where: { id: aiInstanceId },
+      select: { displayName: true },
+    });
+    const contactAccounts = await this.prisma.contact.findMany({
+      where: { aiInstanceId, accountId: { not: null } },
+      select: { accountId: true },
+    });
+    const accountIds = new Set(
+      contactAccounts.map((row) => row.accountId).filter((id): id is string => Boolean(id)),
+    );
+    if (ai?.displayName) {
+      const named = await this.prisma.account.findMany({
+        where: {
+          hotelId,
+          branchId,
+          role: AccountRole.AI,
+          displayName: ai.displayName,
+        },
+        select: { id: true },
+      });
+      for (const row of named) accountIds.add(row.id);
+    }
+
+    const creatorTaskIds = new Set<string>();
+    if (accountIds.size) {
+      const events = await this.prisma.taskEvent.findMany({
+        where: {
+          hotelId,
+          branchId,
+          fromStatus: null,
+          actorAccountId: { in: [...accountIds] },
+        },
+        select: { taskId: true },
+      });
+      for (const event of events) creatorTaskIds.add(event.taskId);
+    }
+
+    const taskOr: Array<{ sourceAiInstanceId: string } | { id: { in: string[] } }> = [
+      { sourceAiInstanceId: aiInstanceId },
+    ];
+    if (creatorTaskIds.size) {
+      taskOr.push({ id: { in: [...creatorTaskIds] } });
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const recycledConversations = await tx.conversation.updateMany({
+        where: {
+          hotelId,
+          branchId,
+          archiveStatus: ConversationArchiveStatus.ACTIVE,
+          OR: [
+            { peerKey: { startsWith: `ai:${aiInstanceId}:` } },
+            { peerKey: `ai:${aiInstanceId}` },
+            { peerKey: `guest_ai:ai:${aiInstanceId}` },
+            { peerKey: { startsWith: `guest_ai:ai:${aiInstanceId}:` } },
+          ],
+        },
+        data: {
+          archiveStatus: ConversationArchiveStatus.RECYCLED,
+          recycledAt: now,
+        },
+      });
+      summary.recycled_conversations = recycledConversations.count;
+
+      // 该房住次下的对客会话一并进回收站
+      const roomAi = await tx.aIInstance.findUnique({
+        where: { id: aiInstanceId },
+        select: { roomId: true },
+      });
+      if (roomAi?.roomId) {
+        const stays = await tx.stay.findMany({
+          where: { roomId: roomAi.roomId },
+          select: { id: true },
+        });
+        if (stays.length) {
+          const more = await tx.conversation.updateMany({
+            where: {
+              hotelId,
+              branchId,
+              type: ConversationType.GUEST_AI,
+              archiveStatus: ConversationArchiveStatus.ACTIVE,
+              stayId: { in: stays.map((s) => s.id) },
+            },
+            data: {
+              archiveStatus: ConversationArchiveStatus.RECYCLED,
+              recycledAt: now,
+            },
+          });
+          summary.recycled_conversations += more.count;
+        }
+      }
+
+      // 补挂来源实例，便于看板过滤与回收站归属
+      await tx.task.updateMany({
+        where: {
+          hotelId,
+          branchId,
+          sourceAiInstanceId: null,
+          id: { in: [...creatorTaskIds] },
+        },
+        data: { sourceAiInstanceId: aiInstanceId },
+      });
+
+      const recycledTasks = await tx.task.updateMany({
+        where: {
+          hotelId,
+          branchId,
+          archiveStatus: TaskArchiveStatus.ACTIVE,
+          status: { notIn: terminal },
+          OR: taskOr,
+        },
+        data: {
+          sourceAiInstanceId: aiInstanceId,
+          archiveStatus: TaskArchiveStatus.RECYCLED,
+          recycledAt: now,
+        },
+      });
+      summary.recycled_tasks = recycledTasks.count;
+
+      const completedLibrary = await tx.task.updateMany({
+        where: {
+          hotelId,
+          branchId,
+          status: { in: terminal },
+          archiveStatus: { in: [TaskArchiveStatus.ACTIVE, TaskArchiveStatus.RECYCLED] },
+          OR: taskOr,
+        },
+        data: {
+          sourceAiInstanceId: aiInstanceId,
+          archiveStatus: TaskArchiveStatus.COMPLETED_LIBRARY,
+          completedLibraryAt: now,
+          recycledAt: null,
+        },
+      });
+      summary.completed_library_tasks = completedLibrary.count;
+    });
+
+    return summary;
+  }
+
+  private async requireRoomAi(aiInstanceId: string) {
+    const ai = await this.prisma.aIInstance.findUnique({ where: { id: aiInstanceId } });
+    if (!ai || ai.status !== "active") {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "AI 实例不存在");
+    }
+    if (ai.kind !== "room") {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "仅客房 AI 支持开放/退房");
+    }
+    return ai;
   }
 
   private serializeStay(stay: {

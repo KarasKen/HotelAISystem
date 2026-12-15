@@ -7,6 +7,7 @@ export const AuthPurpose = {
   HOTEL_OWNER: "hotel_owner",
   BRANCH_ADMIN: "branch_admin",
   STAFF: "staff",
+  FRONT_DESK: "front_desk",
   AI: "ai",
   GUEST: "guest",
 } as const;
@@ -16,6 +17,7 @@ export const authPurposeSchema = z.enum([
   AuthPurpose.HOTEL_OWNER,
   AuthPurpose.BRANCH_ADMIN,
   AuthPurpose.STAFF,
+  AuthPurpose.FRONT_DESK,
   AuthPurpose.AI,
   AuthPurpose.GUEST,
 ]);

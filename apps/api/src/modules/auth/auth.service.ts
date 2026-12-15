@@ -29,6 +29,7 @@ const STAFF_DENIED_CAPABILITIES = new Set<string>([
 const HOTEL_ID_LOGIN_ROLES = new Set<string>([
   AccountRole.BRANCH_ADMIN,
   AccountRole.STAFF,
+  AccountRole.FRONT_DESK,
   AccountRole.AI,
 ]);
 
@@ -96,11 +97,25 @@ export class AuthService {
         role: true,
       },
     });
+    const aiAccountIds = accounts.filter((a) => a.role === AccountRole.AI).map((a) => a.id);
+    const aiContacts = aiAccountIds.length
+      ? await this.prisma.contact.findMany({
+          where: { accountId: { in: aiAccountIds }, aiInstanceId: { not: null } },
+          select: {
+            accountId: true,
+            aiInstance: { select: { kind: true } },
+          },
+        })
+      : [];
+    const aiKindByAccount = new Map(
+      aiContacts.map((c) => [c.accountId!, c.aiInstance?.kind ?? "room"] as const),
+    );
     const rank: Record<string, number> = {
       hotel_owner: 0,
       branch_admin: 1,
-      staff: 2,
-      ai: 3,
+      front_desk: 2,
+      staff: 3,
+      ai: 4,
     };
     return {
       owner_login: loginName,
@@ -112,6 +127,10 @@ export class AuthService {
           login_name: account.loginName,
           display_name: account.displayName,
           role: account.role,
+          ai_kind:
+            account.role === AccountRole.AI
+              ? (aiKindByAccount.get(account.id) ?? "room")
+              : null,
         })),
     };
   }
@@ -272,6 +291,8 @@ export class AuthService {
         return AuthPurpose.BRANCH_ADMIN;
       case AccountRole.STAFF:
         return AuthPurpose.STAFF;
+      case AccountRole.FRONT_DESK:
+        return AuthPurpose.FRONT_DESK;
       case AccountRole.AI:
         return AuthPurpose.AI;
       case AccountRole.GUEST:
@@ -539,6 +560,7 @@ export class AuthService {
       [AuthPurpose.HOTEL_OWNER]: [AccountRole.HOTEL_OWNER],
       [AuthPurpose.BRANCH_ADMIN]: [AccountRole.BRANCH_ADMIN],
       [AuthPurpose.STAFF]: [AccountRole.STAFF],
+      [AuthPurpose.FRONT_DESK]: [AccountRole.FRONT_DESK],
       [AuthPurpose.AI]: [AccountRole.AI],
       [AuthPurpose.GUEST]: [AccountRole.GUEST],
     };
@@ -552,7 +574,12 @@ export class AuthService {
 
   private capabilitiesFor(purpose: AuthPurpose, account: Account): string[] {
     const base = [...account.capabilities];
-    if (purpose === AuthPurpose.STAFF || account.role === AccountRole.STAFF) {
+    if (
+      purpose === AuthPurpose.STAFF ||
+      purpose === AuthPurpose.FRONT_DESK ||
+      account.role === AccountRole.STAFF ||
+      account.role === AccountRole.FRONT_DESK
+    ) {
       return base.filter((cap) => !STAFF_DENIED_CAPABILITIES.has(cap));
     }
     if (purpose === AuthPurpose.HOTEL_OWNER || account.role === AccountRole.HOTEL_OWNER) {

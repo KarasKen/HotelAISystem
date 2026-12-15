@@ -1,12 +1,24 @@
 import { Injectable } from "@nestjs/common";
 import type { Account, AIInstance, HotelBranch, Prisma } from "@prisma/client";
 import type { AuthPrincipal } from "@hotel/contracts";
-import { AccountRole, AccountStatus, ErrorReasonCode, TaskStatus } from "@hotel/domain";
+import {
+  AccountRole,
+  AccountStatus,
+  ConversationArchiveStatus,
+  ErrorReasonCode,
+  TaskArchiveStatus,
+  TaskStatus,
+} from "@hotel/domain";
 import { PersistenceError } from "../../../common/persistence/errors";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { ChatConversationsService } from "../conversations/chat-conversations.service";
 
-const HUMAN_ROLES = [AccountRole.HOTEL_OWNER, AccountRole.BRANCH_ADMIN, AccountRole.STAFF];
+const HUMAN_ROLES = [
+  AccountRole.HOTEL_OWNER,
+  AccountRole.BRANCH_ADMIN,
+  AccountRole.STAFF,
+  AccountRole.FRONT_DESK,
+];
 const OPEN_TASK_STATUSES = [
   TaskStatus.PENDING_CONFIRM,
   TaskStatus.PENDING_ACCEPT,
@@ -20,6 +32,9 @@ type Person = {
   kind: "account" | "ai";
   account_id: string | null;
   ai_instance_id: string | null;
+  ai_kind: string | null;
+  /** 客房 AI：是否已开放住次（未开放时头像灰显、不可连模型） */
+  stay_open: boolean | null;
   display_name: string;
   role: string;
   branch_id: string | null;
@@ -85,23 +100,39 @@ export class ChatInboxService {
     }
 
     let conversation = await this.prisma.conversation.findFirst({
-      where: { hotelId, peerKey },
-      include: { members: true },
+      where: { hotelId, peerKey, archiveStatus: ConversationArchiveStatus.ACTIVE },
+      include: { members: true, messages: { take: 1, orderBy: { createdAt: "desc" } } },
     });
     if (!conversation && peerAccountId) {
       conversation = await this.prisma.conversation.findFirst({
         where: {
           hotelId,
+          archiveStatus: ConversationArchiveStatus.ACTIVE,
           type: isAi ? "ai_staff" : "staff_staff",
           members: { some: { accountId: actor.account_id } },
           AND: [{ members: { some: { accountId: peerAccountId } } }],
         },
-        include: { members: true },
+        include: { members: true, messages: { take: 1, orderBy: { createdAt: "desc" } } },
       });
+    }
+    const roomClosed =
+      isAi && (peer.ai_kind ?? "room") === "room" && peer.stay_open === false;
+
+    // 未开放：活跃侧若还留着上住正文，重新归档，只留空壳给「下达开放」
+    if (roomClosed && conversation && conversation.messages.length > 0) {
+      await this.prisma.conversation.update({
+        where: { id: conversation.id },
+        data: {
+          archiveStatus: ConversationArchiveStatus.RECYCLED,
+          recycledAt: new Date(),
+        },
+      });
+      conversation = null;
     }
 
     if (!conversation) {
-      const staffReadsAi = actor.role === AccountRole.STAFF && isAi;
+      const staffReadsAi =
+        (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) && isAi;
       conversation = await this.prisma.$transaction(async (tx) => {
         const created = await tx.conversation.create({
           data: {
@@ -133,11 +164,18 @@ export class ChatInboxService {
         }
         return tx.conversation.findUniqueOrThrow({
           where: { id: created.id },
-          include: { members: true },
+          include: { members: true, messages: { take: 1, orderBy: { createdAt: "desc" } } },
         });
       });
     } else {
-      await this.ensureMember(conversation.id, actor.account_id, !(actor.role === AccountRole.STAFF && isAi));
+      await this.ensureMember(
+        conversation.id,
+        actor.account_id,
+        !(
+          (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) &&
+          isAi
+        ),
+      );
       if (peerAccountId) await this.ensureMember(conversation.id, peerAccountId, true);
       if (!conversation.peerKey) {
         await this.prisma.conversation.update({
@@ -145,6 +183,10 @@ export class ChatInboxService {
           data: { peerKey },
         });
       }
+    }
+
+    if (!conversation) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "会话不存在");
     }
 
     const me = await this.prisma.conversationMember.findUnique({
@@ -159,6 +201,8 @@ export class ChatInboxService {
       can_send: me?.canSend ?? false,
       peer_account_id: peer.account_id,
       peer_ai_instance_id: peer.ai_instance_id,
+      ai_kind: peer.ai_kind,
+      stay_open: peer.stay_open ?? null,
       branch_name: peer.branch_name,
       tasks,
     };
@@ -177,6 +221,8 @@ export class ChatInboxService {
     let role = "group";
     let kind = conv.type.startsWith("group_") ? "group" : "direct";
     let aiInstanceId: string | null = null;
+    let aiKind: string | null = null;
+    let stayOpen: boolean | null = null;
     if (conv.peerKey?.startsWith("ai:")) {
       aiInstanceId = conv.peerKey.split(":")[1] ?? null;
       kind = "ai";
@@ -184,11 +230,32 @@ export class ChatInboxService {
     if (kind !== "group") {
       title = peer?.displayName ?? "会话";
       role = peer?.role ?? (kind === "ai" ? AccountRole.AI : "direct");
+      if (!aiInstanceId && peer?.role === AccountRole.AI) {
+        const matched = await this.prisma.aIInstance.findFirst({
+          where: {
+            hotelId: conv.hotelId,
+            branchId: peer.branchId ?? conv.branchId,
+            displayName: peer.displayName,
+            status: AccountStatus.ACTIVE,
+          },
+          orderBy: { updatedAt: "desc" },
+        });
+        if (matched) {
+          aiInstanceId = matched.id;
+          aiKind = matched.kind;
+          kind = "ai";
+          role = AccountRole.AI;
+          stayOpen = (matched.kind || "room") === "room" ? matched.serviceOpen : true;
+        }
+      }
       if (aiInstanceId) {
         const ai = await this.prisma.aIInstance.findUnique({ where: { id: aiInstanceId } });
         if (ai) {
           title = ai.displayName;
           role = AccountRole.AI;
+          kind = "ai";
+          aiKind = ai.kind;
+          stayOpen = (ai.kind || "room") === "room" ? ai.serviceOpen : true;
         }
       }
     } else if (conv.type === "group_branch") {
@@ -202,6 +269,10 @@ export class ChatInboxService {
       role,
       kind,
       can_send: me?.canSend ?? actor.role === AccountRole.HOTEL_OWNER,
+      peer_account_id: peer?.id ?? null,
+      peer_ai_instance_id: aiInstanceId,
+      ai_kind: aiKind,
+      stay_open: stayOpen,
       member_names: members
         .filter((member) => member.account.role !== AccountRole.AI)
         .map((member) => member.account.displayName),
@@ -212,6 +283,7 @@ export class ChatInboxService {
   private async listSessions(actor: AuthPrincipal, people: Person[]) {
     const conversations = await this.prisma.conversation.findMany({
       where: {
+        archiveStatus: ConversationArchiveStatus.ACTIVE,
         hotelOwnerId: actor.hotel_owner_id ?? undefined,
         ...(actor.role === AccountRole.HOTEL_OWNER
           ? {
@@ -232,32 +304,49 @@ export class ChatInboxService {
     });
 
     const openTasks = await this.visibleOpenTasks(actor);
-    const pinned = new Map<string, { count: number; latest: Date; sample: string }>();
+    const pinned = new Map<
+      string,
+      { count: number; latest: Date; preview: string }
+    >();
     for (const task of openTasks) {
       if (!task.sourceAiInstanceId) continue;
+      const preview = this.taskPreviewLine(task);
       const current = pinned.get(task.sourceAiInstanceId);
       if (!current) {
         pinned.set(task.sourceAiInstanceId, {
           count: 1,
           latest: task.updatedAt,
-          sample: task.serviceCode,
+          preview,
         });
       } else {
         current.count += 1;
-        if (task.updatedAt > current.latest) current.latest = task.updatedAt;
+        if (task.updatedAt > current.latest) {
+          current.latest = task.updatedAt;
+          current.preview = preview;
+        }
       }
     }
+
+    const notifyByAi = actor.hotel_id
+      ? await this.latestAiNotifyByInstance(actor.hotel_id)
+      : new Map<string, string>();
 
     const sessions = [];
     const seenAi = new Set<string>();
 
     for (const person of people) {
       if (!person.ai_instance_id || !pinned.has(person.ai_instance_id)) continue;
+      // 灰显（未开放）客房 AI：不进消息列表置顶，等同退房后
+      if (person.ai_kind === "room" && person.stay_open === false) continue;
       seenAi.add(person.ai_instance_id);
       const pin = pinned.get(person.ai_instance_id)!;
       const existing = conversations.find((conv) => conv.peerKey === this.directKey(actor.account_id, person.account_id, person.ai_instance_id)
         || (person.account_id && conv.members.some((member) => member.accountId === person.account_id) && conv.members.some((member) => member.accountId === actor.account_id) && conv.type === "ai_staff"));
       const me = existing?.members.find((member) => member.accountId === actor.account_id);
+      const messageBody = existing?.messages[0]?.body?.trim() || "";
+      const sharedNotify = person.ai_instance_id
+        ? notifyByAi.get(person.ai_instance_id)
+        : undefined;
       sessions.push({
         session_key: `ai:${person.ai_instance_id}`,
         kind: "ai",
@@ -267,15 +356,18 @@ export class ChatInboxService {
         role: AccountRole.AI,
         unread_count: me?.unreadCount ?? 0,
         pinned: true,
-        // 与经理一致：预览聊天正文；任务请到任务模块查看
-        last_message: existing?.messages[0]?.body ?? "暂无消息",
+        // 本人会话已有正文就用正文；缺通知时用同一 AI 在其他账号里的全文，避免前台只剩任务摘要
+        last_message: this.preferSharedAiNotify(messageBody, sharedNotify, pin.preview),
         last_message_at: (existing?.lastMessageAt ?? pin.latest).toISOString(),
         peer_account_id: person.account_id,
         peer_ai_instance_id: person.ai_instance_id,
+        ai_kind: person.ai_kind,
+        stay_open: person.stay_open,
         branch_id: person.branch_id,
         branch_name: person.branch_name,
         open_task_count: pin.count,
-        can_send: actor.role !== AccountRole.STAFF,
+        can_send:
+          actor.role !== AccountRole.STAFF && actor.role !== AccountRole.FRONT_DESK,
       });
     }
 
@@ -289,6 +381,17 @@ export class ChatInboxService {
       if (conv.peerKey?.startsWith("ai:")) {
         const aiId = conv.peerKey.split(":")[1];
         if (aiId && seenAi.has(aiId)) continue;
+        const closedPeer = people.find(
+          (person) => person.ai_instance_id === aiId && person.ai_kind === "room" && person.stay_open === false,
+        );
+        if (closedPeer) continue;
+      }
+      if (
+        peerPerson?.ai_kind === "room" &&
+        peerPerson.stay_open === false &&
+        (peerPerson.role === AccountRole.AI || conv.type === "ai_staff")
+      ) {
+        continue;
       }
       if (!isGroup && !conv.lastMessageAt && !conv.messages.length) continue;
 
@@ -316,6 +419,8 @@ export class ChatInboxService {
         last_message_at: (conv.lastMessageAt ?? conv.createdAt).toISOString(),
         peer_account_id: peerPerson?.account_id ?? peerMember?.accountId ?? null,
         peer_ai_instance_id: peerPerson?.ai_instance_id ?? null,
+        ai_kind: peerPerson?.ai_kind ?? null,
+        stay_open: peerPerson?.stay_open ?? null,
         branch_id: conv.branchId,
         branch_name: conv.branch?.displayName ?? null,
         open_task_count: 0,
@@ -345,6 +450,13 @@ export class ChatInboxService {
       where: { hotelOwnerId: actor.hotel_owner_id, hotelId: actor.hotel_id, status: AccountStatus.ACTIVE },
       include: { branch: true },
     });
+    const stayOpenFor = (
+      kind: string | null | undefined,
+      serviceOpen: boolean | undefined,
+    ) => {
+      if ((kind || "room") !== "room") return true;
+      return Boolean(serviceOpen);
+    };
 
     const people: Person[] = [];
     const usedInstances = new Set<string>();
@@ -366,11 +478,20 @@ export class ChatInboxService {
           usedInstances.add(match.id);
         }
       }
+      const matched = aiInstanceId
+        ? instances.find((item) => item.id === aiInstanceId)
+        : null;
+      const aiKind = matched?.kind ?? (account.role === AccountRole.AI ? "room" : null);
       people.push({
         person_id: account.id,
         kind: account.role === AccountRole.AI ? "ai" : "account",
         account_id: account.id,
         ai_instance_id: aiInstanceId,
+        ai_kind: aiKind,
+        stay_open:
+          account.role === AccountRole.AI
+            ? stayOpenFor(aiKind, matched?.serviceOpen)
+            : null,
         display_name: account.displayName,
         role: account.role,
         branch_id: account.branchId,
@@ -388,6 +509,8 @@ export class ChatInboxService {
         kind: "ai",
         account_id: null,
         ai_instance_id: instance.id,
+        ai_kind: instance.kind,
+        stay_open: stayOpenFor(instance.kind, instance.serviceOpen),
         display_name: instance.displayName,
         role: AccountRole.AI,
         branch_id: instance.branchId,
@@ -406,7 +529,11 @@ export class ChatInboxService {
       if (account.role === AccountRole.BRANCH_ADMIN) return account.hotelId === actor.hotel_id;
       return account.branchId === actor.branch_id && account.createdByAdminId === actor.account_id;
     }
-    if (actor.role === AccountRole.STAFF || actor.role === AccountRole.AI) {
+    if (
+      actor.role === AccountRole.STAFF ||
+      actor.role === AccountRole.FRONT_DESK ||
+      actor.role === AccountRole.AI
+    ) {
       if (account.role === AccountRole.HOTEL_OWNER) return true;
       if (account.role === AccountRole.BRANCH_ADMIN) return account.branchId === actor.branch_id;
       return account.branchId === actor.branch_id && account.role !== AccountRole.GUEST;
@@ -422,7 +549,12 @@ export class ChatInboxService {
     if (actor.role === AccountRole.BRANCH_ADMIN) {
       return instance.branchId === actor.branch_id && instance.createdByAdminId === actor.account_id;
     }
-    if (actor.role === AccountRole.STAFF || actor.role === AccountRole.AI || actor.role === AccountRole.GUEST) {
+    if (
+      actor.role === AccountRole.STAFF ||
+      actor.role === AccountRole.FRONT_DESK ||
+      actor.role === AccountRole.AI ||
+      actor.role === AccountRole.GUEST
+    ) {
       return instance.branchId === actor.branch_id;
     }
     return false;
@@ -508,13 +640,20 @@ export class ChatInboxService {
   }
 
   private async visibleOpenTasks(actor: AuthPrincipal) {
-    const where: Prisma.TaskWhereInput = { status: { in: [...OPEN_TASK_STATUSES] } };
+    const where: Prisma.TaskWhereInput = {
+      status: { in: [...OPEN_TASK_STATUSES] },
+      archiveStatus: TaskArchiveStatus.ACTIVE,
+      NOT: {
+        sourceAi: { is: { kind: "room", serviceOpen: false } },
+      },
+    };
     if (actor.role === AccountRole.HOTEL_OWNER) {
       where.hotelOwnerId = actor.hotel_owner_id ?? undefined;
       where.hotelId = actor.hotel_id ?? undefined;
     } else if (
       actor.role === AccountRole.BRANCH_ADMIN ||
       actor.role === AccountRole.STAFF ||
+      actor.role === AccountRole.FRONT_DESK ||
       actor.role === AccountRole.AI
     ) {
       where.branchId = actor.branch_id ?? undefined;
@@ -528,10 +667,86 @@ export class ChatInboxService {
     });
   }
 
+  /** 同一 AI 在其他员工会话里的最新完整通知，供还没写到本人会话时对齐展示 */
+  private async latestAiNotifyByInstance(hotelId: string) {
+    const rows = await this.prisma.message.findMany({
+      where: {
+        hotelId,
+        action: { in: ["guest_service_notify", "guest_relay_notify"] },
+        conversation: {
+          archiveStatus: ConversationArchiveStatus.ACTIVE,
+          type: "ai_staff",
+        },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 300,
+      select: {
+        body: true,
+        conversation: { select: { peerKey: true } },
+      },
+    });
+    const map = new Map<string, string>();
+    for (const row of rows) {
+      const peerKey = row.conversation.peerKey ?? "";
+      const aiId = peerKey.startsWith("ai:") ? peerKey.split(":")[1] : "";
+      const body = row.body.trim();
+      if (!aiId || !body || map.has(aiId)) continue;
+      map.set(aiId, body);
+    }
+    return map;
+  }
+
+  private preferSharedAiNotify(own: string, shared: string | undefined, taskPreview: string): string {
+    const text = own.trim();
+    const full = shared?.trim() || "";
+    const stub =
+      !text ||
+      text === "暂无消息" ||
+      text === taskPreview ||
+      /^任务：/.test(text);
+    if (full && stub) return full;
+    return text || full || taskPreview || "暂无消息";
+  }
+
+  private taskPreviewLine(task: {
+    serviceCode: string;
+    configSnapshot?: Prisma.JsonValue | null;
+  }): string {
+    const slots = this.readTaskSlots(task.configSnapshot ?? null);
+    const summary =
+      (typeof slots.summary === "string" && slots.summary.trim()) ||
+      (typeof slots.guest_text === "string" && slots.guest_text.trim()) ||
+      "";
+    const service =
+      task.serviceCode === "guest_service"
+        ? "客房服务"
+        : task.serviceCode === "delivery"
+          ? "客房送物"
+          : task.serviceCode === "cleaning"
+            ? "客房清扫"
+            : task.serviceCode;
+    if (summary) {
+      const short = summary.length > 40 ? `${summary.slice(0, 40)}…` : summary;
+      return `${service}：${short}`;
+    }
+    return `${service} · 待处理`;
+  }
+
+  private readTaskSlots(snapshot: Prisma.JsonValue | null): Record<string, unknown> {
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return {};
+    const slots = (snapshot as Record<string, unknown>).slots;
+    if (!slots || typeof slots !== "object" || Array.isArray(slots)) return {};
+    return slots as Record<string, unknown>;
+  }
+
   private async tasksForAi(actor: AuthPrincipal, aiInstanceId: string) {
     const tasks = await this.visibleOpenTasks(actor);
     const recent = await this.prisma.task.findMany({
-      where: { sourceAiInstanceId: aiInstanceId, hotelId: actor.hotel_id ?? undefined },
+      where: {
+        sourceAiInstanceId: aiInstanceId,
+        hotelId: actor.hotel_id ?? undefined,
+        archiveStatus: TaskArchiveStatus.ACTIVE,
+      },
       orderBy: { updatedAt: "desc" },
       take: 20,
     });
@@ -549,6 +764,7 @@ export class ChatInboxService {
       room_id: task.roomId,
       version: task.version,
       updated_at: task.updatedAt.toISOString(),
+      summary: this.taskPreviewLine(task),
     }));
   }
 
@@ -591,6 +807,7 @@ export class ChatInboxService {
       actor.role === AccountRole.HOTEL_OWNER ||
       actor.role === AccountRole.BRANCH_ADMIN ||
       actor.role === AccountRole.STAFF ||
+      actor.role === AccountRole.FRONT_DESK ||
       actor.role === AccountRole.AI ||
       actor.role === AccountRole.GUEST
     ) {

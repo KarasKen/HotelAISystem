@@ -7,9 +7,21 @@ export const ROLE_LABEL: Record<string, string> = {
   hotel_owner: "酒店老板",
   branch_admin: "酒店经理",
   staff: "服务员",
-  ai: "客房 AI",
+  front_desk: "前台",
+  ai: "AI",
   guest: "旅客",
 };
+
+export const AI_KIND_LABEL: Record<string, string> = {
+  room: "客房 AI",
+  front_desk: "前台 AI",
+  broadcast: "播报 AI",
+};
+
+export function aiRoleLabel(aiKind?: string | null): string {
+  if (aiKind && AI_KIND_LABEL[aiKind]) return AI_KIND_LABEL[aiKind];
+  return "AI";
+}
 
 export function navForRole(role: string): NavItem[] {
   switch (role) {
@@ -52,6 +64,13 @@ export function navForRole(role: string): NavItem[] {
       ];
     case "staff":
       return [
+        { id: "tasks", label: "任务" },
+        { id: "chat", label: "聊天" },
+        { id: "profile", label: "个人设置" },
+      ];
+    case "front_desk":
+      return [
+        { id: "workbench", label: "工作台" },
         { id: "tasks", label: "任务" },
         { id: "chat", label: "聊天" },
         { id: "profile", label: "个人设置" },

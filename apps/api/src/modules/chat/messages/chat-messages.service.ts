@@ -68,8 +68,11 @@ export class ChatMessagesService {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, decision.reason ?? "send denied");
     }
 
-    // Explicit staff → AI rejection at every entry
-    if (actor.role === AccountRole.STAFF && targetIsAi) {
+    // Explicit staff/前台 → AI rejection at every entry
+    if (
+      (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) &&
+      targetIsAi
+    ) {
       await this.accessAudit.recordDenial({
         actor,
         action: "chat.message.send",

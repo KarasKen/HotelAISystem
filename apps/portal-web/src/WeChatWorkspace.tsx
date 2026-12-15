@@ -7,7 +7,7 @@ import {
   PersonalSettingsPanel,
   RoomsPage,
 } from "./App";
-import { ROLE_LABEL } from "./roles";
+import { ROLE_LABEL, aiRoleLabel } from "./roles";
 import type { Session } from "./session";
 
 type Person = {
@@ -15,6 +15,8 @@ type Person = {
   kind: "account" | "ai";
   account_id: string | null;
   ai_instance_id: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
   display_name: string;
   role: string;
   branch_id: string | null;
@@ -35,6 +37,8 @@ type InboxSession = {
   last_message_at: string;
   peer_account_id: string | null;
   peer_ai_instance_id: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
   branch_id: string | null;
   branch_name: string | null;
   open_task_count: number;
@@ -69,6 +73,7 @@ type TaskItem = {
   room_number?: string | null;
   summary?: string | null;
   created_at?: string | null;
+  updated_at?: string | null;
 };
 
 type OpenChat = {
@@ -77,6 +82,10 @@ type OpenChat = {
   role: string;
   kind: string;
   can_send: boolean;
+  peer_account_id?: string | null;
+  peer_ai_instance_id?: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
   tasks: TaskItem[];
   member_names?: string[];
 };
@@ -101,11 +110,56 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export function usesWeChatShell(role: string): boolean {
-  return role === "hotel_owner" || role === "branch_admin" || role === "staff";
+  return (
+    role === "hotel_owner" ||
+    role === "branch_admin" ||
+    role === "staff" ||
+    role === "front_desk"
+  );
 }
 
 function avatarText(name: string): string {
   return name.trim().slice(0, 1) || "聊";
+}
+
+/** 客房 AI 未开放住次时头像灰显 */
+function isStayClosedAi(item: {
+  kind?: string;
+  role?: string;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
+}): boolean {
+  const isAi = item.kind === "ai" || item.role === "ai";
+  if (!isAi) return false;
+  if ((item.ai_kind ?? "room") !== "room") return false;
+  return item.stay_open === false;
+}
+
+function TaskIdentity(props: {
+  sourceAiName?: string | null;
+  roomNumber?: string | null;
+}) {
+  const aiName = props.sourceAiName?.trim() || "";
+  const room = props.roomNumber?.trim();
+  return (
+    <>
+      <span
+        className="wx-task-identity"
+        title={aiName || "未记录来源 AI"}
+        aria-label={aiName ? `来源 ${aiName}` : "未记录来源 AI"}
+      >
+        <span className="wx-task-avatar">{avatarText(aiName || "AI")}</span>
+        <em className="wx-task-username">{aiName || "—"}</em>
+      </span>
+      <span
+        className={`wx-task-room-badge${room ? "" : " missing"}`}
+        title={room ? `房间 ${room}` : "未绑定房间"}
+      >
+        <strong>{room || "—"}</strong>
+        <em>{room ? "房间" : "未绑房"}</em>
+      </span>
+    </>
+  );
 }
 
 function roleClass(role: string): string {
@@ -206,36 +260,96 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [completedTasks, setCompletedTasks] = useState<TaskItem[]>([]);
+  const [recycleTasks, setRecycleTasks] = useState<TaskItem[]>([]);
+  const [recycleChats, setRecycleChats] = useState<
+    Array<{
+      id: string;
+      branch_name?: string | null;
+      room_id?: string | null;
+      recycled_at?: string | null;
+      preview: Array<{ body: string }>;
+    }>
+  >([]);
+  const [canPurgeCompleted, setCanPurgeCompleted] = useState(false);
   const [taskFilter, setTaskFilter] = useState("all");
   const [taskPage, setTaskPage] = useState(1);
   const [taskPageInput, setTaskPageInput] = useState("1");
   const [ownerHideAi, setOwnerHideAi] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [checkoutArmed, setCheckoutArmed] = useState(false);
   const TASK_PAGE_SIZE = 10;
   const [settingsView, setSettingsView] = useState<
-    "menu" | "personal" | "org" | "rooms" | "finance" | "home"
+    "menu" | "personal" | "org" | "rooms" | "finance" | "home" | "recycle" | "completed"
   >("menu");
 
-  async function loadInbox() {
+  async function loadInbox(opts?: { lockStay?: { aiInstanceId: string; stay_open: boolean } }) {
     const data = await api<Inbox>("/v1/chat/inbox", { token: props.session.accessToken });
     setInbox(data);
+    setChat((prev) => {
+      if (!prev?.peer_ai_instance_id) return prev;
+      if (
+        opts?.lockStay &&
+        opts.lockStay.aiInstanceId === prev.peer_ai_instance_id
+      ) {
+        return { ...prev, stay_open: opts.lockStay.stay_open };
+      }
+      const person = data.people.find((row) => row.ai_instance_id === prev.peer_ai_instance_id);
+      if (!person || person.stay_open === prev.stay_open) return prev;
+      return { ...prev, stay_open: person.stay_open };
+    });
+  }
+
+  function branchQuery(activeRegion = region) {
+    return activeRegion !== "all"
+      ? activeRegion
+      : props.session.role === "hotel_owner"
+        ? undefined
+        : props.session.branchId ?? undefined;
   }
 
   async function loadTasks(activeRegion = region) {
-    const branchId =
-      activeRegion !== "all"
-        ? activeRegion
-        : props.session.role === "hotel_owner"
-          ? undefined
-          : props.session.branchId;
     const data = await api<{ items: TaskItem[] }>("/v1/tasks", {
       token: props.session.accessToken,
       query: {
         hotel_id: props.session.hotelId,
-        branch_id: branchId,
+        branch_id: branchQuery(activeRegion),
       },
     });
     setTasks(data.items ?? []);
+  }
+
+  async function loadCompletedLibrary(activeRegion = region) {
+    const data = await api<{ items: TaskItem[]; can_purge?: boolean }>("/v1/archive/completed", {
+      token: props.session.accessToken,
+      query: {
+        hotel_id: props.session.hotelId,
+        branch_id: branchQuery(activeRegion),
+      },
+    });
+    setCompletedTasks(data.items ?? []);
+    setCanPurgeCompleted(Boolean(data.can_purge));
+  }
+
+  async function loadRecycleBin(activeRegion = region) {
+    const data = await api<{
+      conversations: Array<{
+        id: string;
+        branch_name?: string | null;
+        room_id?: string | null;
+        recycled_at?: string | null;
+        preview: Array<{ body: string }>;
+      }>;
+      tasks: TaskItem[];
+    }>("/v1/archive/recycle-bin", {
+      token: props.session.accessToken,
+      query: {
+        hotel_id: props.session.hotelId,
+        branch_id: branchQuery(activeRegion),
+      },
+    });
+    setRecycleChats(data.conversations ?? []);
+    setRecycleTasks(data.tasks ?? []);
   }
 
   useEffect(() => {
@@ -295,6 +409,83 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
     await loadInbox();
   }
 
+  const canManageStay =
+    props.session.role === "hotel_owner" ||
+    props.session.role === "branch_admin" ||
+    props.session.role === "front_desk";
+
+  async function openStayForAi(aiInstanceId: string, title: string) {
+    if (chat?.stay_open === true) {
+      window.alert(`「${title}」当前已是开放状态`);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{
+        binding_code?: string | null;
+        stay_id?: string | null;
+        room_id?: string | null;
+        service_open?: boolean;
+      }>(`/v1/stays/by-ai/${aiInstanceId}/open`, {
+        method: "POST",
+        token: props.session.accessToken,
+      });
+      await loadInbox({ lockStay: { aiInstanceId, stay_open: true } });
+      if (chat?.peer_ai_instance_id === aiInstanceId) {
+        // 开房=新客人：空白会话，不上拉回收站旧聊天
+        setMessages([]);
+        const opened = await api<OpenChat>("/v1/chat/direct", {
+          method: "POST",
+          token: props.session.accessToken,
+          body: {
+            peer_ai_instance_id: aiInstanceId,
+            ...(chat.peer_account_id ? { peer_account_id: chat.peer_account_id } : {}),
+          },
+        });
+        setChat({
+          ...opened,
+          ai_kind: opened.ai_kind ?? chat.ai_kind ?? null,
+          peer_ai_instance_id: opened.peer_ai_instance_id ?? aiInstanceId,
+          stay_open: true,
+        });
+        await refreshMessages(opened.conversation_id);
+      }
+      const code = res.binding_code ? `\n入住码：${res.binding_code}` : "";
+      window.alert(`已向「${title}」下达开放，本住从空白会话开始${code}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "开放失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkoutStayForAi(aiInstanceId: string, title: string) {
+    if (!checkoutArmed) {
+      setCheckoutArmed(true);
+      return;
+    }
+    setCheckoutArmed(false);
+    setBusy(true);
+    setError(null);
+    try {
+      await api<{ service_open?: boolean }>(`/v1/stays/by-ai/${aiInstanceId}/checkout`, {
+        method: "POST",
+        token: props.session.accessToken,
+      });
+      await loadInbox({ lockStay: { aiInstanceId, stay_open: false } });
+      setMessages([]);
+      setChat((prev) => (prev ? { ...prev, stay_open: false, tasks: [] } : prev));
+      window.alert(`「${title}」退房完成：已关闭服务，任务与聊天已归档`);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "退房失败";
+      setError(message);
+      window.alert(`退房失败：${message}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openPerson(person: Person) {
     setError(null);
     try {
@@ -306,7 +497,12 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
           ...(person.ai_instance_id ? { peer_ai_instance_id: person.ai_instance_id } : {}),
         },
       });
-      setChat(opened);
+      setChat({
+        ...opened,
+        ai_kind: opened.ai_kind ?? person.ai_kind ?? null,
+        peer_ai_instance_id: opened.peer_ai_instance_id ?? person.ai_instance_id,
+        stay_open: opened.stay_open ?? person.stay_open ?? null,
+      });
       setTab("messages");
       await refreshMessages(opened.conversation_id);
       await loadInbox();
@@ -318,6 +514,18 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
   async function openSession(item: InboxSession) {
     setError(null);
     try {
+      // AI 会话走 direct，保证带上任务列表并落到正确会话
+      if (item.kind === "ai" || item.peer_ai_instance_id) {
+        const person = inbox?.people.find(
+          (row) =>
+            (item.peer_ai_instance_id && row.ai_instance_id === item.peer_ai_instance_id) ||
+            (item.peer_account_id && row.account_id === item.peer_account_id),
+        );
+        if (person) {
+          await openPerson(person);
+          return;
+        }
+      }
       if (item.conversation_id) {
         await openConversation(item.conversation_id);
         return;
@@ -449,8 +657,15 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
     return [...groups.entries()].map(([title, items]) => ({ title, items }));
   }, [people, contactMode]);
 
-  const visibleTasks = tasks.filter((task) => {
+  const boardSource =
+    taskFilter === "completed_library"
+      ? completedTasks
+      : taskFilter === "recycle"
+        ? recycleTasks
+        : tasks;
+  const visibleTasks = boardSource.filter((task) => {
     if (region !== "all" && task.branch_id && task.branch_id !== region) return false;
+    if (taskFilter === "completed_library" || taskFilter === "recycle") return true;
     return taskFilter === "all" || task.status === taskFilter;
   });
   const taskPageCount = Math.max(1, Math.ceil(visibleTasks.length / TASK_PAGE_SIZE));
@@ -459,7 +674,11 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
     (safeTaskPage - 1) * TASK_PAGE_SIZE,
     safeTaskPage * TASK_PAGE_SIZE,
   );
-  const openTaskCount = visibleTasks.filter((task) => OPEN_TASK_STATUS.has(task.status)).length;
+  const openTaskCount = tasks.filter((task) => {
+    if (region !== "all" && task.branch_id && task.branch_id !== region) return false;
+    return OPEN_TASK_STATUS.has(task.status);
+  }).length;
+  const archiveReadOnly = taskFilter === "completed_library" || taskFilter === "recycle";
   const unreadTotal = regionSessions.reduce((sum, item) => sum + item.unread_count, 0);
   const regionMenu = regionOpen ? (
     <div className="wx-region-menu" role="menu">
@@ -558,7 +777,12 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
             {sessions.map((item) => (
               <li key={item.session_key}>
                 <button type="button" className={item.pinned ? "pinned" : ""} onClick={() => void openSession(item)}>
-                  <span className={`wx-avatar ${roleClass(item.role)}`}>{item.kind === "group" ? "群" : avatarText(item.title)}</span>
+                  <span
+                    className={`wx-avatar ${roleClass(item.role)}${isStayClosedAi(item) ? " closed" : ""}`}
+                    title={isStayClosedAi(item) ? "未开放住次" : undefined}
+                  >
+                    {item.kind === "group" ? "群" : avatarText(item.title)}
+                  </span>
                   <span className="wx-row-main">
                     <span className="wx-row-top">
                       <strong>{item.title}</strong>
@@ -616,12 +840,24 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
               <div key={group.title}>
                 <div className="wx-group-title">{group.title}</div>
                 {group.items.map((person) => (
-                  <button key={person.person_id} type="button" className="wx-contact" onClick={() => void openPerson(person)}>
-                    <span className={`wx-avatar ${roleClass(person.role)}`}>{avatarText(person.display_name)}</span>
+                  <button
+                    key={person.person_id}
+                    type="button"
+                    className={`wx-contact${isStayClosedAi(person) ? " closed" : ""}`}
+                    onClick={() => void openPerson(person)}
+                  >
+                    <span
+                      className={`wx-avatar ${roleClass(person.role)}${isStayClosedAi(person) ? " closed" : ""}`}
+                      title={isStayClosedAi(person) ? "未开放住次" : undefined}
+                    >
+                      {avatarText(person.display_name)}
+                    </span>
                     <span>
                       <strong>{person.display_name}</strong>
                       <em>
-                        {ROLE_LABEL[person.role] ?? person.role}
+                        {person.kind === "ai"
+                          ? `${aiRoleLabel(person.ai_kind)}${person.stay_open === false ? " · 未开放" : ""}`
+                          : (ROLE_LABEL[person.role] ?? person.role)}
                         {person.branch_name ? ` · ${person.branch_name}` : ""}
                       </em>
                     </span>
@@ -642,17 +878,75 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
         {tab === "messages" && chat ? (
           <div className="wx-chat">
             <header className="wx-chat-head">
-              <button type="button" className="wx-back" onClick={() => setChat(null)}>
+              <button
+                type="button"
+                className="wx-back"
+                onClick={() => {
+                  setCheckoutArmed(false);
+                  setChat(null);
+                }}
+              >
                 返回
               </button>
               <div>
                 <strong>{chat.title}</strong>
                 <div className="muted">
-                  {chat.kind === "group" ? "人员群" : (ROLE_LABEL[chat.role] ?? chat.role)}
+                  {chat.kind === "group"
+                    ? "人员群"
+                    : chat.kind === "ai"
+                      ? aiRoleLabel(chat.ai_kind)
+                      : (ROLE_LABEL[chat.role] ?? chat.role)}
                   {chat.can_send ? "" : " · 只读"}
                 </div>
               </div>
             </header>
+            {canManageStay &&
+            chat.kind === "ai" &&
+            (chat.ai_kind ?? "room") === "room" &&
+            chat.peer_ai_instance_id ? (
+              <div className="wx-stay-commands">
+                <div className="wx-stay-status">
+                  <span className="muted">客房指令</span>
+                  <strong className={chat.stay_open ? "open" : "closed"}>
+                    {busy
+                      ? "处理中…"
+                      : chat.stay_open
+                        ? "当前：已开放"
+                        : "当前：未开放（灰显）"}
+                  </strong>
+                </div>
+                <div className="wx-stay-actions">
+                  <button
+                    type="button"
+                    className={chat.stay_open ? undefined : "primary"}
+                    disabled={busy}
+                    onClick={() => {
+                      setCheckoutArmed(false);
+                      void openStayForAi(chat.peer_ai_instance_id!, chat.title);
+                    }}
+                  >
+                    {busy ? "处理中…" : "下达开放"}
+                  </button>
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => void checkoutStayForAi(chat.peer_ai_instance_id!, chat.title)}
+                  >
+                    {busy ? "退房中…" : checkoutArmed ? "再点一次确认退房" : "下达退房"}
+                  </button>
+                  {checkoutArmed ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setCheckoutArmed(false)}
+                    >
+                      取消
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
             {chat.tasks?.length ? (
               <div className="wx-related">
                 <strong>相关任务</strong>
@@ -660,6 +954,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                   <div key={task.id} className="wx-task-card">
                     <span>
                       {SERVICE_LABEL[task.service_code] ?? task.service_code} · {STATUS_LABEL[task.status] ?? task.status}
+                      {task.summary ? ` · ${task.summary}` : ""}
                     </span>
                     {chat.kind !== "ai" || props.session.role !== "staff" ? (
                       <button type="button" onClick={() => void send(`任务：${SERVICE_LABEL[task.service_code] ?? task.service_code}，状态 ${STATUS_LABEL[task.status] ?? task.status}`, "task_card")}>
@@ -717,8 +1012,10 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
         {tab === "contacts" ? (
           <div className="wx-placeholder">
             <h2>通讯录</h2>
-            <p>每个账号都像一位联系人。点开头像即可聊天。</p>
-            <p className="muted">全员可以看到当前身份可见的全部联系人，分店模式按分店酒店分组。</p>
+            <p>每个账号都像一位联系人。点开头像进入聊天。</p>
+            <p className="muted">
+              老板 / 经理 / 前台进入客房 AI 会话后，可下达开放与退房指令。
+            </p>
           </div>
         ) : null}
 
@@ -727,44 +1024,82 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
             <h2>任务看板</h2>
             <div className="wx-task-filters">
               {[
-                ["all", "全部"],
+                ["all", "进行中"],
                 ["pending_accept", "待接单"],
                 ["in_service", "服务中"],
                 ["manual_handle", "人工处理"],
-                ["completed", "已完成"],
+                ["completed_library", "已完成库"],
+                ["recycle", "回收站"],
               ].map(([value, label]) => (
                 <button
                   key={value}
                   type="button"
                   className={taskFilter === value ? "active" : ""}
                   onClick={() => {
-                    setTaskFilter(value ?? "all");
+                    const next = value ?? "all";
+                    setTaskFilter(next);
                     setTaskPage(1);
                     setTaskPageInput("1");
+                    if (next === "completed_library") void loadCompletedLibrary().catch(() => undefined);
+                    if (next === "recycle") void loadRecycleBin().catch(() => undefined);
                   }}
                 >
                   {label}
                 </button>
               ))}
             </div>
+            {taskFilter === "recycle" ? (
+              <p className="muted">退房后未完成任务与对客聊天在此只读留存，满一个月自动清除。</p>
+            ) : null}
+            {taskFilter === "completed_library" ? (
+              <p className="muted">
+                已完成任务进入历史库便于统计。
+                {props.session.role === "staff" ? "员工仅可见近一个月。" : null}
+                {canPurgeCompleted ? "老板可清除。" : null}
+              </p>
+            ) : null}
+            {taskFilter === "recycle" && recycleChats.length > 0 ? (
+              <div className="wx-task-list" style={{ marginBottom: 12 }}>
+                {recycleChats.map((chatRow) => (
+                  <article key={chatRow.id} className="wx-task-row">
+                    <div className="wx-task-main">
+                      <div className="wx-task-title">
+                        <strong>回收聊天</strong>
+                        {chatRow.room_id ? <span className="wx-task-room">房 {chatRow.room_id}</span> : null}
+                      </div>
+                      <div className="wx-task-meta">
+                        {chatRow.recycled_at ? <span>{formatDateTime(chatRow.recycled_at)}</span> : null}
+                        {chatRow.branch_name ? <span>{chatRow.branch_name}</span> : null}
+                      </div>
+                      <p className="wx-task-summary">
+                        {chatRow.preview.map((item) => item.body).join(" / ") || "（无预览）"}
+                      </p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : null}
             <div className="wx-task-list">
               {pagedTasks.map((task) => (
                 <article key={task.id} className="wx-task-row">
+                  <TaskIdentity sourceAiName={task.source_ai_name} roomNumber={task.room_number} />
                   <div className="wx-task-main">
                     <div className="wx-task-title">
                       <strong>{SERVICE_LABEL[task.service_code] ?? task.service_code}</strong>
                       <span className="wx-task-status">{STATUS_LABEL[task.status] ?? task.status}</span>
-                      {task.room_number ? <span className="wx-task-room">房 {task.room_number}</span> : null}
                     </div>
                     <div className="wx-task-meta">
                       {task.created_at ? <span>{formatDateTime(task.created_at)}</span> : null}
                       {task.branch_name ? <span>{task.branch_name}</span> : null}
-                      {task.source_ai_name ? <span>{task.source_ai_name}</span> : null}
                       <span>{task.priority}</span>
                     </div>
                     {task.summary ? <p className="wx-task-summary">{task.summary}</p> : null}
                   </div>
-                  {props.session.role === "staff" || props.session.role === "branch_admin" || props.session.role === "hotel_owner" ? (
+                  {!archiveReadOnly &&
+                  (props.session.role === "staff" ||
+                    props.session.role === "branch_admin" ||
+                    props.session.role === "hotel_owner" ||
+                    props.session.role === "front_desk") ? (
                     <div className="wx-task-actions">
                       <button type="button" onClick={() => void act(task, "accept")}>
                         接单
@@ -866,7 +1201,13 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                       <span>
                         <strong>组织与账号</strong>
                         <br />
-                        <span className="muted">账号列表 · 生成下级</span>
+                        <span className="muted">
+                          {props.session.role === "hotel_owner" && region !== "all"
+                            ? "本分店账号 · 生成服务员/前台/AI"
+                            : props.session.role === "hotel_owner"
+                              ? "全局账号 · 生成酒店经理"
+                              : "账号列表 · 生成下级"}
+                        </span>
                       </span>
                       <span className="muted">›</span>
                     </button>
@@ -883,6 +1224,42 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                       <span className="muted">›</span>
                     </button>
                   ) : null}
+                  <button
+                    type="button"
+                    className="settings-item"
+                    onClick={() => {
+                      setSettingsView("recycle");
+                      void loadRecycleBin().catch(() => undefined);
+                    }}
+                  >
+                    <span>
+                      <strong>回收站</strong>
+                      <br />
+                      <span className="muted">退房归档 · 只读 · 满月清除</span>
+                    </span>
+                    <span className="muted">›</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="settings-item"
+                    onClick={() => {
+                      setSettingsView("completed");
+                      void loadCompletedLibrary().catch(() => undefined);
+                    }}
+                  >
+                    <span>
+                      <strong>已完成内容库</strong>
+                      <br />
+                      <span className="muted">
+                        {props.session.role === "staff"
+                          ? "本分店近一个月"
+                          : props.session.role === "branch_admin"
+                            ? "本分店全部"
+                            : "全店统计 · 可清除"}
+                      </span>
+                    </span>
+                    <span className="muted">›</span>
+                  </button>
                 </div>
                 {props.session.role === "staff" ? (
                   <p className="muted">服务员可在消息里与可见人员沟通，并在任务看板处理任务。</p>
@@ -908,7 +1285,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                 <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
                   ← 返回设置
                 </button>
-                <OrgPage session={props.session} />
+                <OrgPage session={props.session} activeRegion={region} />
               </>
             ) : null}
             {settingsView === "rooms" ? (
@@ -925,6 +1302,108 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                   ← 返回设置
                 </button>
                 <FinancePage session={props.session} />
+              </>
+            ) : null}
+            {settingsView === "recycle" ? (
+              <>
+                <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
+                  ← 返回设置
+                </button>
+                <h2>回收站</h2>
+                <p className="muted">只读查看退房后的聊天与未完成任务，满一个月自动清除。</p>
+                {recycleChats.length === 0 && recycleTasks.length === 0 ? (
+                  <p className="muted">回收站为空。</p>
+                ) : null}
+                {recycleChats.map((chatRow) => (
+                  <article key={chatRow.id} className="wx-task-row">
+                    <div className="wx-task-main">
+                      <strong>回收聊天</strong>
+                      <p className="wx-task-summary">
+                        {chatRow.preview.map((item) => item.body).join(" / ") || "（无预览）"}
+                      </p>
+                    </div>
+                  </article>
+                ))}
+                {recycleTasks.map((task) => (
+                  <article key={task.id} className="wx-task-row">
+                    <TaskIdentity sourceAiName={task.source_ai_name} roomNumber={task.room_number} />
+                    <div className="wx-task-main">
+                      <div className="wx-task-title">
+                        <strong>{SERVICE_LABEL[task.service_code] ?? task.service_code}</strong>
+                        <span className="wx-task-status">{STATUS_LABEL[task.status] ?? task.status}</span>
+                      </div>
+                      <div className="wx-task-meta">
+                        {task.created_at ? <span>{formatDateTime(task.created_at)}</span> : null}
+                        {task.branch_name ? <span>{task.branch_name}</span> : null}
+                      </div>
+                      {task.summary ? <p className="wx-task-summary">{task.summary}</p> : null}
+                    </div>
+                  </article>
+                ))}
+              </>
+            ) : null}
+            {settingsView === "completed" ? (
+              <>
+                <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
+                  ← 返回设置
+                </button>
+                <h2>已完成内容库</h2>
+                <p className="muted">
+                  {props.session.role === "staff"
+                    ? "仅本分店近一个月。"
+                    : props.session.role === "branch_admin"
+                      ? "本分店全部已完成任务。"
+                      : "全店已完成任务，可清除。"}
+                </p>
+                {canPurgeCompleted ? (
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy || completedTasks.length === 0}
+                    onClick={() => {
+                      void (async () => {
+                        if (!window.confirm("确认清除当前可见范围内的已完成内容库？此操作不可恢复。")) {
+                          return;
+                        }
+                        setBusy(true);
+                        try {
+                          await api("/v1/archive/completed", {
+                            method: "DELETE",
+                            token: props.session.accessToken,
+                            body: {
+                              hotel_id: props.session.hotelId,
+                              branch_id: branchQuery(),
+                            },
+                          });
+                          await loadCompletedLibrary();
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "清除失败");
+                        } finally {
+                          setBusy(false);
+                        }
+                      })();
+                    }}
+                  >
+                    清除已完成库
+                  </button>
+                ) : null}
+                {completedTasks.length === 0 ? <p className="muted">暂无已完成记录。</p> : null}
+                {completedTasks.map((task) => (
+                  <article key={task.id} className="wx-task-row">
+                    <TaskIdentity sourceAiName={task.source_ai_name} roomNumber={task.room_number} />
+                    <div className="wx-task-main">
+                      <div className="wx-task-title">
+                        <strong>{SERVICE_LABEL[task.service_code] ?? task.service_code}</strong>
+                        <span className="wx-task-status">{STATUS_LABEL[task.status] ?? task.status}</span>
+                      </div>
+                      <div className="wx-task-meta">
+                        {task.created_at ? <span>{formatDateTime(task.created_at)}</span> : null}
+                        {task.branch_name ? <span>{task.branch_name}</span> : null}
+                      </div>
+                      {task.summary ? <p className="wx-task-summary">{task.summary}</p> : null}
+                    </div>
+                  </article>
+                ))}
               </>
             ) : null}
           </div>

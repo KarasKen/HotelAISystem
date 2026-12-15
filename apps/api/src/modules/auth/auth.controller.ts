@@ -43,7 +43,8 @@ export class AuthController {
   </header>
   <main id="board" class="grid"></main>
   <script>
-    const roleLabel = { hotel_owner: "酒店老板", branch_admin: "酒店经理", staff: "服务员", ai: "客房 AI" };
+    const roleLabel = { hotel_owner: "酒店老板", branch_admin: "酒店经理", front_desk: "前台", staff: "服务员", ai: "AI" };
+    const aiKindLabel = { room: "客房 AI", front_desk: "前台 AI", broadcast: "播报 AI" };
     const owner = new URLSearchParams(location.search).get("owner_login") || "jd01@qq.com";
     const board = document.getElementById("board");
     const summary = document.getElementById("summary");
@@ -57,9 +58,13 @@ export class AuthController {
           const tile = document.createElement("section");
           tile.className = "tile";
           const title = document.createElement("h2");
-          title.textContent = account.display_name + " · " + (roleLabel[account.role] || account.role) + " · " + account.login_name;
+          const roleText = account.role === "ai"
+            ? (aiKindLabel[account.ai_kind] || "AI")
+            : (roleLabel[account.role] || account.role);
+          title.textContent = account.display_name + " · " + roleText + " · " + account.login_name;
           const frame = document.createElement("iframe");
           frame.title = account.display_name + " " + account.login_name;
+          // 统一 App（8081）手机排版；麦克风交给 iframe + 快速登录 Chrome 预授权
           frame.allow = "microphone; autoplay; clipboard-write";
           frame.src = "http://localhost:8081/?quick_account=" + encodeURIComponent(account.account_id) + "&quick_view=settings&_=" + Date.now();
           tile.appendChild(title);

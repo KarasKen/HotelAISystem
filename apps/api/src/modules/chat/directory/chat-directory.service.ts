@@ -21,7 +21,11 @@ export class ChatDirectoryService {
     } else if (actor.role === AccountRole.BRANCH_ADMIN) {
       where.branchId = actor.branch_id;
       where.createdByAdminId = actor.account_id;
-    } else if (actor.role === AccountRole.STAFF || actor.role === AccountRole.AI) {
+    } else if (
+      actor.role === AccountRole.STAFF ||
+      actor.role === AccountRole.FRONT_DESK ||
+      actor.role === AccountRole.AI
+    ) {
       where.branchId = actor.branch_id;
     } else if (this.policies.isPlatformAdmin(actor)) {
       if (query.hotel_id) where.hotelId = query.hotel_id;

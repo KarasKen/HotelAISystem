@@ -1,7 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import type { AuthPrincipal } from "@hotel/contracts";
-import { AccountRole, ConversationType, ErrorReasonCode } from "@hotel/domain";
+import {
+  AccountRole,
+  ConversationArchiveStatus,
+  ConversationType,
+  ErrorReasonCode,
+} from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { ChatMessagesService } from "../chat/messages/chat-messages.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -106,21 +111,34 @@ export class StaffBridgeService {
     const peerKey = aiInstanceId
       ? `ai:${aiInstanceId}:${peerAccountId}`
       : this.directKey(actor.account_id, peerAccountId);
+    const withMembers = { members: true } as const;
+
+    // 只往活跃会话写通知。旧实现按 peerKey 裸查，会把开房后的新消息写进退房回收站里的会话，
+    // 列表只看 ACTIVE → 就变成「有任务、暂无消息」。
     let conversation = await this.prisma.conversation.findFirst({
-      where: { hotelId: actor.hotel_id, peerKey },
-      include: { members: true },
+      where: {
+        hotelId: actor.hotel_id,
+        peerKey,
+        archiveStatus: ConversationArchiveStatus.ACTIVE,
+      },
+      include: withMembers,
+      orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
     });
     if (!conversation) {
       conversation = await this.prisma.conversation.findFirst({
         where: {
           hotelId: actor.hotel_id,
           type: ConversationType.AI_STAFF,
+          archiveStatus: ConversationArchiveStatus.ACTIVE,
           members: { some: { accountId: actor.account_id } },
           AND: [{ members: { some: { accountId: peerAccountId } } }],
         },
-        include: { members: true },
+        include: withMembers,
+        orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
       });
     }
+
+    // 开房后新通知只写 ACTIVE；没有则新建空会话。上住正文留在回收站，绝不拉回。
     if (!conversation) {
       conversation = await this.prisma.$transaction(async (tx) => {
         const created = await tx.conversation.create({
@@ -151,7 +169,7 @@ export class StaffBridgeService {
         });
         return tx.conversation.findUniqueOrThrow({
           where: { id: created.id },
-          include: { members: true },
+          include: withMembers,
         });
       });
     } else {
@@ -167,8 +185,11 @@ export class StaffBridgeService {
     return conversation;
   }
 
-  /** 本店全部服务员 */
-  private async listBranchStaff(input: {
+  /**
+   * 本店只读接收人：服务员和前台。
+   * 与经理、老板收到同一段通知正文，避免前台列表只能落到任务摘要。
+   */
+  private async listBranchReaders(input: {
     hotel_id: string;
     branch_id: string;
   }) {
@@ -176,10 +197,10 @@ export class StaffBridgeService {
       where: {
         hotelId: input.hotel_id,
         branchId: input.branch_id,
-        role: AccountRole.STAFF,
+        role: { in: [AccountRole.STAFF, AccountRole.FRONT_DESK] },
         status: "active",
       },
-      select: { id: true, displayName: true },
+      select: { id: true, displayName: true, role: true },
     });
   }
 
@@ -258,28 +279,31 @@ export class StaffBridgeService {
         }
       }
 
-      // 同步给本店全部服务员：只读 AI 会话
-      const staffList = await this.listBranchStaff({
+      // 同步给本店服务员和前台：只读 AI 会话，正文与经理相同
+      const readers = await this.listBranchReaders({
         hotel_id: actor.hotel_id!,
         branch_id: input.branch_id,
       });
       let staffNotified = 0;
-      for (const staff of staffList) {
+      let frontDeskNotified = 0;
+      for (const reader of readers) {
+        if (reader.id === manager.id) continue;
         try {
-          const staffConv = await this.ensureConversation(actor, staff.id, input.branch_id, {
+          const readerConv = await this.ensureConversation(actor, reader.id, input.branch_id, {
             peerCanSend: false,
           });
           await this.messages.send(actor, {
-            conversation_id: staffConv.id,
-            client_message_id: `ai-notify-staff-${staff.id}-${randomUUID()}`,
+            conversation_id: readerConv.id,
+            client_message_id: `ai-notify-${reader.role}-${reader.id}-${randomUUID()}`,
             body,
             action,
-            receiver_account_id: staff.id,
+            receiver_account_id: reader.id,
           });
-          staffNotified += 1;
+          if (reader.role === AccountRole.FRONT_DESK) frontDeskNotified += 1;
+          else staffNotified += 1;
         } catch (error) {
           this.logger.warn(
-            `notify staff ${staff.id} failed: ${error instanceof Error ? error.message : "unknown"}`,
+            `notify ${reader.role} ${reader.id} failed: ${error instanceof Error ? error.message : "unknown"}`,
           );
         }
       }
@@ -291,6 +315,7 @@ export class StaffBridgeService {
         message_id: sent.message_id,
         owner_notified: ownerNotified,
         staff_notified: staffNotified,
+        front_desk_notified: frontDeskNotified,
       };
     } catch (error) {
       this.logger.warn(

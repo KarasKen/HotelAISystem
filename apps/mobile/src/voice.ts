@@ -40,6 +40,14 @@ function friendlyMediaError(error: unknown): string {
   return message || "无法开启麦克风";
 }
 
+/** 上游 ASR 报错转中文：45000081=开麦后没持续收到音频（多半采到虚拟麦静音） */
+function friendlyAsrError(raw: string): string {
+  if (/45000081/.test(raw)) {
+    return "语音识别等包超时：开麦后没有持续收到麦克风数据（常见于虚拟麦无声）。请改用系统默认实体麦后重开麦";
+  }
+  return raw || "语音识别失败";
+}
+
 function base64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
   const bytes = new Uint8Array(binary.length);
@@ -178,58 +186,75 @@ function labelsLooselyMatch(a: string, b: string): boolean {
   return x === y || x.includes(y) || y.includes(x);
 }
 
-let micPermissionPrimed = false;
+const MIC_AUDIO_BASE: MediaTrackConstraints = {
+  channelCount: { ideal: 1 },
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
 
-async function ensureMicPermission(): Promise<void> {
-  if (micPermissionPrimed) return;
-  let probe: MediaStream | null = null;
+/**
+ * 开房后可调用：若浏览器已永久授权则静默就绪，不再弹窗。
+ * 未授权时不主动弹窗，留给用户点「开麦」（有手势）时一次性申请。
+ */
+export async function primeMicrophoneAccess(): Promise<"granted" | "prompt" | "denied" | "unknown"> {
+  if (!canUseBrowserVoice()) return "unknown";
   try {
-    probe = await navigator.mediaDevices.getUserMedia({ audio: true });
-    micPermissionPrimed = true;
-  } catch (error) {
-    throw new Error(friendlyMediaError(error));
-  } finally {
-    probe?.getTracks().forEach((t) => t.stop());
+    const perm = await navigator.permissions.query({
+      name: "microphone" as PermissionName,
+    });
+    return perm.state === "granted" || perm.state === "denied" || perm.state === "prompt"
+      ? perm.state
+      : "unknown";
+  } catch {
+    return "unknown";
   }
 }
 
 /**
- * 解析「此刻系统应生效」的输入麦：
+ * 解析「此刻系统应生效」的输入麦（需已有麦克风授权才能读到 label）：
  * 1) 读 browser 的 default 条目 label（会随 Windows 默认输入变化）
- * 2) 若 default 落在虚拟通讯麦，则改选非虚拟实体麦（对齐系统「讲话或录制」）
+ * 2) 只要存在非虚拟实体麦，就永远返回实体麦的真实 deviceId（绝不返回 "default"/
+ *    "communications"——它们可能被 Chrome 路由到记忆里的 Oculus，导致采到静音）
+ * 3) default 落在虚拟麦（或读不到名）时，按 Realtek/麦克风 打分选最佳实体麦
  */
-async function resolveSystemActiveMic(opts?: {
-  skipPermissionProbe?: boolean;
-}): Promise<{ deviceId: string; label: string }> {
-  if (!opts?.skipPermissionProbe) {
-    await ensureMicPermission();
-  }
-
+async function resolveSystemActiveMic(): Promise<{ deviceId: string; label: string }> {
   const inputs = (await navigator.mediaDevices.enumerateDevices()).filter(
     (d) => d.kind === "audioinput" && d.deviceId,
   );
   const physical = inputs.filter(
     (d) => d.deviceId !== "default" && d.deviceId !== "communications",
   );
+  const physicalUsable = physical.filter((d) => !isVirtualMicLabel(d.label || ""));
+  const bestPhysical = [...physicalUsable].sort(
+    (a, b) => scoreMicLabel(b.label) - scoreMicLabel(a.label),
+  )[0];
   const defaultEntry = inputs.find((d) => d.deviceId === "default");
   const defaultName = stripDefaultPrefix(defaultEntry?.label || "");
 
+  // Windows 默认输入是实体麦 → 映射到对应实体设备的真实 id（不要用 "default"）
   if (defaultName && !isVirtualMicLabel(defaultName)) {
     const matched =
-      physical.find((d) => labelsLooselyMatch(d.label, defaultName)) ??
-      physical.find((d) => stripDefaultPrefix(d.label).toLowerCase() === defaultName.toLowerCase());
+      physicalUsable.find((d) => labelsLooselyMatch(d.label, defaultName)) ??
+      physicalUsable.find(
+        (d) => stripDefaultPrefix(d.label).toLowerCase() === defaultName.toLowerCase(),
+      );
     if (matched) {
       return { deviceId: matched.deviceId, label: matched.label || defaultName };
+    }
+    // 名字对不上具体设备，但确实有实体麦：退而选最佳实体麦，仍不走 "default"
+    if (bestPhysical) {
+      return { deviceId: bestPhysical.deviceId, label: bestPhysical.label || defaultName };
     }
     return { deviceId: "default", label: defaultName };
   }
 
-  const usable = physical.filter((d) => !isVirtualMicLabel(d.label || ""));
-  usable.sort((a, b) => scoreMicLabel(b.label) - scoreMicLabel(a.label));
-  if (usable[0]) {
-    return { deviceId: usable[0].deviceId, label: usable[0].label || "麦克风" };
+  // Windows 默认落在虚拟麦（或读不到名）→ 选最佳非虚拟实体麦
+  if (bestPhysical) {
+    return { deviceId: bestPhysical.deviceId, label: bestPhysical.label || "麦克风" };
   }
 
+  // 实在没有任何实体麦 → 用任意可用项兜底（可能是虚拟麦）
   const fallback = defaultEntry ?? physical[0] ?? inputs[0];
   if (!fallback?.deviceId) throw new Error("未检测到可用麦克风");
   return {
@@ -238,31 +263,121 @@ async function resolveSystemActiveMic(opts?: {
   };
 }
 
-async function openMicStream(deviceId: string): Promise<MediaStream> {
-  const base: MediaTrackConstraints = {
-    channelCount: { ideal: 1 },
-    echoCancellation: true,
-    noiseSuppression: true,
-    autoGainControl: true,
-  };
+/** 枚举全部非虚拟实体输入麦（按 Realtek/麦克风 打分排序，便于逐个 exact 尝试） */
+async function listPhysicalMics(): Promise<MediaDeviceInfo[]> {
+  const inputs = (await navigator.mediaDevices.enumerateDevices()).filter(
+    (d) =>
+      d.kind === "audioinput" &&
+      d.deviceId &&
+      d.deviceId !== "default" &&
+      d.deviceId !== "communications",
+  );
+  const usable = inputs.filter((d) => !isVirtualMicLabel(d.label || ""));
+  usable.sort((a, b) => scoreMicLabel(b.label) - scoreMicLabel(a.label));
+  return usable;
+}
+
+/**
+ * 用 deviceId:{exact} 锁定某个实体麦：Chrome 的站点设备记忆（常指 Oculus）无法再把
+ * 我们顶回去。失败（设备被占用/拔出）返回 null，交上层尝试其它实体麦。
+ */
+async function openExactMic(
+  deviceId: string,
+): Promise<{ stream: MediaStream; deviceId: string; label: string } | null> {
   try {
-    return await navigator.mediaDevices.getUserMedia({
-      audio: {
-        ...base,
-        deviceId: deviceId === "default" ? { ideal: "default" } : { exact: deviceId },
-      },
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { ...MIC_AUDIO_BASE, deviceId: { exact: deviceId } },
     });
-  } catch {
-    try {
-      return await navigator.mediaDevices.getUserMedia({
-        audio: {
-          ...base,
-          deviceId: deviceId === "default" ? { ideal: "default" } : { ideal: deviceId },
-        },
-      });
-    } catch (error) {
-      throw new Error(friendlyMediaError(error));
+    const track = stream.getAudioTracks()[0];
+    if (track && track.readyState !== "live") {
+      stream.getTracks().forEach((t) => t.stop());
+      return null;
     }
+    return { stream, deviceId, label: track?.label?.trim() || "麦克风" };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 开麦取流（修复「Chrome 记住 Oculus / default 指向虚拟麦 → ASR 收不到声
+ * → 45000081 等包超时」）：
+ * 1) 先用最朴素约束拿一次授权，不锁 Chrome 记忆的设备；
+ * 2) enumerateDevices 解析 Windows 面向的实体麦；
+ * 3) 若当前轨道是虚拟麦、或不等于该实体麦，用 deviceId:{exact} 强制切到实体麦
+ *    （exact 让 Chrome 站点记忆无法再顶回 Oculus；不用 ideal）；
+ * 4) exact 失败则逐个尝试其它实体麦；只有确实没有任何实体麦时才保留虚拟流。
+ */
+async function openMicStream(): Promise<{ stream: MediaStream; deviceId: string; label: string }> {
+  let permStream: MediaStream;
+  try {
+    permStream = await navigator.mediaDevices.getUserMedia({
+      audio: { ...MIC_AUDIO_BASE },
+    });
+  } catch (error) {
+    throw new Error(friendlyMediaError(error));
+  }
+
+  const track = permStream.getAudioTracks()[0];
+  const label = track?.label?.trim() || "麦克风";
+  const deviceId = track?.getSettings?.().deviceId || "default";
+  const currentIsVirtual = isVirtualMicLabel(label);
+
+  let preferred: { deviceId: string; label: string } | null = null;
+  try {
+    preferred = await resolveSystemActiveMic();
+  } catch {
+    preferred = null;
+  }
+
+  // 当前轨道已经是目标实体麦（非虚拟且 id/名一致）→ 直接用，避免无谓重开
+  if (
+    !currentIsVirtual &&
+    preferred &&
+    (preferred.deviceId === deviceId || labelsLooselyMatch(preferred.label, label))
+  ) {
+    return {
+      stream: permStream,
+      deviceId: deviceId !== "default" ? deviceId : preferred.deviceId,
+      label,
+    };
+  }
+
+  // 需要切到实体麦：先试首选，再逐个试其它实体麦（都走 exact）
+  const candidates: string[] = [];
+  const preferredIsRealPhysical =
+    !!preferred &&
+    preferred.deviceId !== "default" &&
+    preferred.deviceId !== "communications" &&
+    !isVirtualMicLabel(preferred.label);
+  if (preferredIsRealPhysical && preferred) candidates.push(preferred.deviceId);
+  for (const dev of await listPhysicalMics()) {
+    if (!candidates.includes(dev.deviceId)) candidates.push(dev.deviceId);
+  }
+
+  for (const id of candidates) {
+    const exact = await openExactMic(id);
+    if (exact && !isVirtualMicLabel(exact.label)) {
+      permStream.getTracks().forEach((t) => t.stop());
+      return exact;
+    }
+    exact?.stream.getTracks().forEach((t) => t.stop());
+  }
+
+  // 确实没有任何实体麦，只能保留首包流（可能是虚拟麦）
+  return { stream: permStream, deviceId, label };
+}
+
+/** 播放跟系统默认输出（支持 setSinkId 时）；系统改扬声器后下一句起生效 */
+async function applySystemDefaultSink(audio: HTMLAudioElement): Promise<void> {
+  const el = audio as HTMLAudioElement & {
+    setSinkId?: (id: string) => Promise<void>;
+  };
+  if (typeof el.setSinkId !== "function") return;
+  try {
+    await el.setSinkId("default");
+  } catch {
+    /* 忽略不支持或未授权输出设备的环境 */
   }
 }
 
@@ -275,8 +390,13 @@ export class PcmMicStreamer {
   private pending = new Int16Array(0);
   private readonly frameSamples = 3200;
   private activeDeviceId = "";
-  private onFrame: ((pcm: Int16Array) => void) | null = null;
   private onLevel: ((level01: number) => void) | null = null;
+  /** 未开麦时留下的帧，约 3 秒（15×200ms） */
+  private ring: Int16Array[] = [];
+  private hold: Int16Array[] = [];
+  private holding = false;
+  private liveFrame: ((pcm: Int16Array) => void) | null = null;
+  private readonly ringFrames = 15;
   private onDevice: ((label: string) => void) | null = null;
   private followTimer: ReturnType<typeof setInterval> | null = null;
   private swapping = false;
@@ -288,13 +408,13 @@ export class PcmMicStreamer {
   deviceLabel = "";
 
   async start(
-    onFrame: (pcm: Int16Array) => void,
+    onFrame?: ((pcm: Int16Array) => void) | null,
     onLevel?: (level01: number) => void,
     onDevice?: (label: string) => void,
   ): Promise<void> {
     if (!canUseBrowserVoice()) throw new Error("当前环境不支持麦克风流式采集");
     this.stopped = false;
-    this.onFrame = onFrame;
+    this.liveFrame = onFrame ?? null;
     this.onLevel = onLevel ?? null;
     this.onDevice = onDevice ?? null;
 
@@ -306,24 +426,17 @@ export class PcmMicStreamer {
     this.context = context;
     const resumePromise = context.resume().catch(() => undefined);
 
-    let preferred: { deviceId: string; label: string };
+    let opened: { stream: MediaStream; deviceId: string; label: string };
     try {
-      preferred = await resolveSystemActiveMic();
+      // 单次 getUserMedia（ideal default），已授权时不再弹选麦窗
+      opened = await openMicStream();
     } catch (error) {
       await context.close().catch(() => undefined);
       this.context = null;
       this.stopped = true;
       throw error;
     }
-
-    try {
-      this.stream = await openMicStream(preferred.deviceId);
-    } catch (error) {
-      await context.close().catch(() => undefined);
-      this.context = null;
-      this.stopped = true;
-      throw error;
-    }
+    this.stream = opened.stream;
 
     await resumePromise;
     if (context.state === "suspended") {
@@ -335,11 +448,11 @@ export class PcmMicStreamer {
       await context.close().catch(() => undefined);
       this.context = null;
       this.stopped = true;
-      throw new Error("音频上下文未能启动，请再点一次「开启语音输入」");
+      throw new Error("音频上下文未能启动，请再点一次「开麦」");
     }
 
     this.dest = context.createMediaStreamDestination();
-    this.bindStream(this.stream, preferred.deviceId);
+    this.bindStream(this.stream, opened.deviceId);
 
     navigator.mediaDevices.addEventListener?.("devicechange", this.onDeviceChange);
     // 系统改默认麦时，部分环境不派发 devicechange，短轮询补齐「实时对齐」
@@ -394,7 +507,7 @@ export class PcmMicStreamer {
         const slice = merged.subarray(offset, offset + this.frameSamples);
         const copy = new Int16Array(slice.length);
         copy.set(slice);
-        this.onFrame?.(copy);
+        this.noteFrame(copy);
         offset += this.frameSamples;
       }
       this.pending = merged.subarray(offset);
@@ -404,19 +517,66 @@ export class PcmMicStreamer {
     processor.connect(this.dest);
   }
 
+  get capturing(): boolean {
+    return !this.stopped && Boolean(this.context);
+  }
+
+  private noteFrame(frame: Int16Array) {
+    if (this.holding) {
+      this.hold.push(frame);
+      return;
+    }
+    if (this.liveFrame) {
+      this.liveFrame(frame);
+      return;
+    }
+    this.ring.push(frame);
+    while (this.ring.length > this.ringFrames) this.ring.shift();
+  }
+
+  /** 开麦：先拿走约 3 秒缓存。此间新帧暂存，避免和缓存前后颠倒 */
+  beginForward(): Int16Array[] {
+    this.holding = true;
+    this.liveFrame = null;
+    return this.ring.splice(0, this.ring.length);
+  }
+
+  /** 缓存发完后接上流式帧 */
+  releaseForward(onFrame: (pcm: Int16Array) => void) {
+    const extra = this.hold.splice(0, this.hold.length);
+    this.holding = false;
+    this.liveFrame = onFrame;
+    for (const frame of extra) onFrame(frame);
+  }
+
+  /** 关麦：停发送，采集和缓存继续 */
+  endForward() {
+    this.holding = false;
+    this.liveFrame = null;
+    this.hold = [];
+  }
+
   private async syncToSystemMic() {
     if (this.stopped || this.swapping || !this.context) return;
     this.swapping = true;
     try {
-      const next = await resolveSystemActiveMic({ skipPermissionProbe: true });
-      const currentLabel = this.deviceLabel;
+      const next = await resolveSystemActiveMic();
+      const onVirtual = isVirtualMicLabel(this.deviceLabel);
       const sameId = next.deviceId === this.activeDeviceId;
-      const sameLabel = labelsLooselyMatch(next.label, currentLabel);
-      if (sameId && sameLabel) return;
-
-      const fresh = await openMicStream(next.deviceId);
+      const sameLabel = labelsLooselyMatch(next.label, this.deviceLabel);
+      if (!onVirtual && (sameId || sameLabel)) return;
+      if (onVirtual && isVirtualMicLabel(next.label) && (sameId || sameLabel)) return;
+      const opened = await openMicStream();
+      if (
+        !onVirtual &&
+        labelsLooselyMatch(opened.label, this.deviceLabel) &&
+        opened.deviceId === this.activeDeviceId
+      ) {
+        opened.stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const old = this.stream;
-      this.bindStream(fresh, next.deviceId);
+      this.bindStream(opened.stream, opened.deviceId);
       old?.getTracks().forEach((t) => t.stop());
     } catch {
       /* 切换失败时保持旧麦，下一轮再试 */
@@ -454,7 +614,10 @@ export class PcmMicStreamer {
     this.stream = null;
     this.deviceLabel = "";
     this.activeDeviceId = "";
-    this.onFrame = null;
+    this.liveFrame = null;
+    this.ring = [];
+    this.hold = [];
+    this.holding = false;
     this.onLevel = null;
     this.onDevice = null;
     return leftover;
@@ -463,25 +626,33 @@ export class PcmMicStreamer {
 
 
 export type PreparedAsrSession = {
-  /** 麦克风 PCM；开麦后推入（先本地 2s 环缓，起说再补发+推流） */
+  /** 麦克风 PCM。识别会话在开房时已经接通，这里只推真实声音 */
   pushPcm: (pcm: Int16Array) => void;
-  /** true=开麦采样；false=停采并释放上游 ASR */
+  /** true=开麦采样；false=关麦。不重新建立识别会话 */
   setAcceptingMic: (on: boolean) => void;
   close: () => void;
 };
 
 const PCM_FRAME_SAMPLES = 3200; // 200ms @ 16kHz（官方最优分包）
-/** 本地预滚环缓：约 2s，起说时整段补发给上游，避免丢头字 */
-const PREROLL_FRAMES = 10;
+/** 上游还没就绪时先留下的帧。约 16s，接通后整段补发，不再按 2s 丢掉开头 */
+const UNSENT_CAP = 80;
 const SPEECH_RMS = 450;
-const END_SILENCE_FRAMES = 5; // ~1s，与端侧分句兜底一致
+const END_SILENCE_FRAMES = 6; // ~1.2s，略拉长减少尾音再切一句
+/** 一句发出后的冷却：忽略尾包单字/标点再触发的自动发送 */
+const UTTERANCE_COOLDOWN_MS = 1400;
+
+/** 尾包常见「。」「嗯」单字或纯标点，不应当成新一句去打断上一轮 */
+function isTrivialUtterance(text: string): boolean {
+  const t = text.replace(/\s+/g, "").trim();
+  if (!t) return true;
+  if (t.length <= 1) return true;
+  if (/^[\p{P}\p{S}]+$/u.test(t)) return true;
+  return false;
+}
 
 /**
- * 进页预连 Socket；真正开麦后：
- * - 本地持续采样，维护约 2s 环缓
- * - 无有效语音时只缓存在本地（满 2s 自然挤掉旧帧）
- * - 判定起说后：拉起/复用上游 ASR，先把环缓整段补发，再实时推流
- * 这比「长时间静音保活灌进同一会话」更符合官方建议，也更不易丢头字。
+ * 开房即拉起火山识别会话，未开麦时用静音帧保活。
+ * 开麦只开始推真实声音，不再在按钮里 asr.start。
  */
 export async function prepareAsrSession(opts: {
   token: string;
@@ -502,6 +673,8 @@ export async function prepareAsrSession(opts: {
   let consumedText = "";
   let speechSeen = false;
   let silenceFrames = 0;
+  let emitCooldownUntil = 0;
+  let armLockUntil = 0;
   const ring: Int16Array[] = [];
   let upstreamReady = false;
   let armingPromise: Promise<void> | null = null;
@@ -538,7 +711,7 @@ export async function prepareAsrSession(opts: {
     const copy = new Int16Array(pcm.length);
     copy.set(pcm);
     ring.push(copy);
-    while (ring.length > PREROLL_FRAMES) ring.shift();
+    while (ring.length > UNSENT_CAP) ring.shift();
   };
 
   const sendPcmUpstream = (pcm: Int16Array) => {
@@ -546,8 +719,51 @@ export async function prepareAsrSession(opts: {
     socket.emit("asr.audio", { pcm_base64: int16ToBase64(pcm) });
   };
 
+  const SILENCE_KEEPALIVE_MS = 200;
+  const silentFrame = new Int16Array(PCM_FRAME_SAMPLES);
+  let micAudioLive = false;
+  let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  const stopKeepalive = () => {
+    if (!keepaliveTimer) return;
+    clearInterval(keepaliveTimer);
+    keepaliveTimer = null;
+  };
+  const startKeepalive = () => {
+    stopKeepalive();
+    if (closed || micAudioLive) return;
+    keepaliveTimer = setInterval(() => {
+      if (closed || micAudioLive || !upstreamReady) return;
+      socket.emit("asr.audio", { pcm_base64: int16ToBase64(silentFrame) });
+    }, SILENCE_KEEPALIVE_MS);
+  };
+
   const flushRingUpstream = () => {
-    for (const frame of ring) sendPcmUpstream(frame);
+    const frames = ring.splice(0, ring.length);
+    for (const frame of frames) sendPcmUpstream(frame);
+  };
+
+  const armAndFlush = async () => {
+    try {
+      await ensureUpstream();
+      if (closed) return;
+      flushRingUpstream();
+      phase = "streaming";
+      if (!micAudioLive) startKeepalive();
+    } catch (error) {
+      phase = "buffering";
+      upstreamReady = false;
+      if (!closed) {
+        opts.onLost?.(error instanceof Error ? error : new Error("无法启动语音识别"));
+      }
+    }
+  };
+
+  const beginArm = () => {
+    if (closed) return;
+    if (phase === "streaming" && upstreamReady) return;
+    if (armingPromise || phase === "arming") return;
+    phase = "arming";
+    void armAndFlush();
   };
 
   const stopUpstreamSession = () => {
@@ -601,15 +817,15 @@ export async function prepareAsrSession(opts: {
       text = text.slice(consumedText.length).trim();
     }
     if (!text || text === lastEmittedUtterance) return;
+    if (isTrivialUtterance(text)) return;
+    if (Date.now() < emitCooldownUntil) return;
     lastEmittedUtterance = text;
     consumedText = (finalText || raw).trim();
+    emitCooldownUntil = Date.now() + UTTERANCE_COOLDOWN_MS;
+    armLockUntil = Date.now() + UTTERANCE_COOLDOWN_MS;
     opts.onUtterance?.(text);
-    // 一句结束后回到本地缓冲，下一句重新起会话+预滚，避免静音污染与丢头字
-    phase = "buffering";
     speechSeen = false;
     silenceFrames = 0;
-    ring.length = 0;
-    stopUpstreamSession();
   };
 
   const detachAsrHandlers = () => {
@@ -624,6 +840,7 @@ export async function prepareAsrSession(opts: {
     if (closed) return;
     closed = true;
     upstreamReady = false;
+    stopKeepalive();
     detachAsrHandlers();
     rejectReady(error);
     opts.onLost?.(error);
@@ -649,14 +866,21 @@ export async function prepareAsrSession(opts: {
       emitUtterance(data.definite_utterance || text);
     }
   };
-  const onDone = () => {
+  const onDone = (data?: { text?: string }) => {
     upstreamReady = false;
+    if (data?.text?.trim()) finalText = data.text.trim();
+    // 上游一包结束时常只给 done、不给 definite；这里必须落成一句，否则只转写不发送
+    if (acceptingMic && (phase === "streaming" || phase === "arming") && finalText.trim()) {
+      emitUtterance(finalText);
+    }
     if (phase === "streaming" || phase === "arming") {
       phase = "buffering";
     }
+    // 会话被上游关掉时马上重连，开麦期间的声音留在队列里，不再空等
+    beginArm();
   };
   const onError = (data: { message?: string }) => {
-    const err = new Error(data.message ?? "ASR failed");
+    const err = new Error(friendlyAsrError(data.message ?? ""));
     upstreamReady = false;
     if (!readySettled) {
       rejectReady(err);
@@ -678,46 +902,28 @@ export async function prepareAsrSession(opts: {
   socket.on("asr.error", onError);
   socket.on("disconnect", onDisconnect);
 
-  // 只预连 Socket；上游 ASR 等到起说再 start（避免静音保活污染会话）
+  // 开房返回前识别会话已经 ready。没开麦时静音保活，避免 8 秒无音频被火山掐断。
+  await ensureUpstream();
+  if (closed) throw new Error("语音识别未能就绪");
+  phase = "streaming";
+  startKeepalive();
+
   return {
     pushPcm: (pcm) => {
       if (!pcm.length || closed || !acceptingMic) return;
-      // 环缓始终更新：无语音时超过约 2s 的旧帧会被挤掉（等同「无效则丢」）
-      pushRing(pcm);
-
+      if (!micAudioLive) {
+        micAudioLive = true;
+        stopKeepalive();
+      }
       const rms = frameRms(pcm);
       const isSpeech = rms >= SPEECH_RMS;
 
-      if (phase === "buffering") {
-        if (!isSpeech) {
-          speechSeen = false;
-          silenceFrames = 0;
-          return;
-        }
-        phase = "arming";
-        speechSeen = true;
-        silenceFrames = 0;
-        void (async () => {
-          try {
-            await ensureUpstream();
-            if (closed || !acceptingMic) return;
-            flushRingUpstream();
-            phase = "streaming";
-          } catch (error) {
-            phase = "buffering";
-            upstreamReady = false;
-            opts.onLost?.(error instanceof Error ? error : new Error("无法启动语音识别"));
-          }
-        })();
+      if (phase !== "streaming" || !upstreamReady) {
+        pushRing(pcm);
+        beginArm();
         return;
       }
 
-      if (phase === "arming") {
-        // start 过程中的帧已进 ring，ready 后会整段 flush
-        return;
-      }
-
-      // streaming：实时推，并做端侧静音兜底分句
       sendPcmUpstream(pcm);
       if (isSpeech) {
         speechSeen = true;
@@ -735,20 +941,15 @@ export async function prepareAsrSession(opts: {
       acceptingMic = on;
       speechSeen = false;
       silenceFrames = 0;
-      phase = "buffering";
-      ring.length = 0;
-      if (!on) {
-        stopUpstreamSession();
-        finalText = "";
-        consumedText = "";
-        lastEmittedUtterance = "";
-        opts.onPartial("");
-      }
+      micAudioLive = false;
+      if (!on) opts.onPartial("");
+      if (!closed) startKeepalive();
     },
     close: () => {
       if (closed) return;
       closed = true;
       acceptingMic = false;
+      stopKeepalive();
       stopUpstreamSession();
       detachAsrHandlers();
     },
@@ -810,6 +1011,7 @@ export async function speakTextStream(opts: { token: string; text: string }): Pr
   const blob = new Blob(parts, { type: "audio/mpeg" });
   const url = URL.createObjectURL(blob);
   const audio = new Audio(url);
+  await applySystemDefaultSink(audio);
   await audio.play().catch(() => undefined);
   await new Promise<void>((resolve) => {
     audio.addEventListener("ended", () => resolve(), { once: true });
@@ -860,6 +1062,7 @@ function createMp3StreamPlayer(): {
       const url = URL.createObjectURL(new Blob([next], { type: "audio/mpeg" }));
       const audio = new Audio(url);
       try {
+        await applySystemDefaultSink(audio);
         await audio.play();
         await new Promise<void>((resolve) => {
           audio.addEventListener("ended", () => resolve(), { once: true });
@@ -908,6 +1111,7 @@ function createMp3StreamPlayer(): {
 
   const mediaSource = new MediaSource();
   const audio = new Audio();
+  void applySystemDefaultSink(audio);
   const objectUrl = URL.createObjectURL(mediaSource);
   audio.src = objectUrl;
   audio.preload = "auto";

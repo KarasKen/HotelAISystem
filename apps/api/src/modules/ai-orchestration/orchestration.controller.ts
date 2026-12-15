@@ -12,6 +12,7 @@ type TurnBody = {
   text: string;
   conversation_id?: string;
   message_id?: string;
+  client_message_id?: string;
   prior_slots?: Record<string, unknown>;
   hotel_handoff_script?: string;
   room_id?: string | null;
@@ -76,6 +77,27 @@ export class OrchestrationController {
     @Query("after_message_id") afterMessageId?: string,
   ) {
     return this.orchestration.listStaffReplies(principal, afterMessageId ?? null);
+  }
+
+  /** 当前住次对客 AI 气泡历史（仅 active，退房后为空） */
+  @Get("guest-history")
+  guestHistory(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Query("room_id") roomId?: string,
+    @Query("stay_id") stayId?: string,
+    @Query("limit") limit?: string,
+  ) {
+    return this.orchestration.listGuestHistory(principal, {
+      room_id: roomId ?? null,
+      stay_id: stayId ?? null,
+      limit: limit ? Number(limit) : 200,
+    });
+  }
+
+  /** 当前登录 AI 的类型与房间绑定 */
+  @Get("me")
+  me(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.orchestration.resolveAiProfile(principal);
   }
 
   @Post("drafts/:id/confirm")
