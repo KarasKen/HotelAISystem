@@ -463,22 +463,25 @@ export class PcmMicStreamer {
 
 
 export type PreparedAsrSession = {
-  /** 麦克风 PCM；开麦后推入。首帧会自动停掉静音保活 */
+  /** 麦克风 PCM；开麦后推入（先本地 2s 环缓，起说再补发+推流） */
   pushPcm: (pcm: Int16Array) => void;
-  /**
-   * true=进入收麦模式（仍可短暂保活直到首帧 PCM，避免 getUserMedia 空窗掐断上游）
-   * false=关麦并恢复静音保活
-   */
+  /** true=开麦采样；false=停采并释放上游 ASR */
   setAcceptingMic: (on: boolean) => void;
   close: () => void;
 };
 
-const SILENCE_FRAME_SAMPLES = 3200; // 200ms @ 16kHz
-const SILENCE_KEEPALIVE_MS = 200;
+const PCM_FRAME_SAMPLES = 3200; // 200ms @ 16kHz（官方最优分包）
+/** 本地预滚环缓：约 2s，起说时整段补发给上游，避免丢头字 */
+const PREROLL_FRAMES = 10;
+const SPEECH_RMS = 450;
+const END_SILENCE_FRAMES = 5; // ~1s，与端侧分句兜底一致
 
 /**
- * 进页即拉起识别会话；未开麦时发静音帧保活。
- * 按钮只应开关麦克风，不再在这里重新建连。
+ * 进页预连 Socket；真正开麦后：
+ * - 本地持续采样，维护约 2s 环缓
+ * - 无有效语音时只缓存在本地（满 2s 自然挤掉旧帧）
+ * - 判定起说后：拉起/复用上游 ASR，先把环缓整段补发，再实时推流
+ * 这比「长时间静音保活灌进同一会话」更符合官方建议，也更不易丢头字。
  */
 export async function prepareAsrSession(opts: {
   token: string;
@@ -493,48 +496,101 @@ export async function prepareAsrSession(opts: {
   let finalText = "";
   let closed = false;
   let acceptingMic = false;
-  /** 真正收到麦 PCM 后才停保活 */
-  let micAudioLive = false;
+  /** buffering=只本地缓；arming=正在 asr.start；streaming=已推上游 */
+  let phase: "buffering" | "arming" | "streaming" = "buffering";
   let lastEmittedUtterance = "";
   let consumedText = "";
-  let awaitingFreshSpeech = false;
   let speechSeen = false;
   let silenceFrames = 0;
-  let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
-  const SPEECH_RMS = 400;
-  const SILENCE_FRAMES = 5; // ~1s
-  const silentFrame = new Int16Array(SILENCE_FRAME_SAMPLES);
+  const ring: Int16Array[] = [];
+  let upstreamReady = false;
+  let armingPromise: Promise<void> | null = null;
 
   let resolveReady!: () => void;
   let rejectReady!: (error: Error) => void;
   let readySettled = false;
-  const ready = new Promise<void>((resolve, reject) => {
-    resolveReady = () => {
-      if (readySettled) return;
-      readySettled = true;
-      resolve();
-    };
-    rejectReady = (error) => {
-      if (readySettled) return;
-      readySettled = true;
-      reject(error);
-    };
-  });
 
-  const stopKeepalive = () => {
-    if (keepaliveTimer) {
-      clearInterval(keepaliveTimer);
-      keepaliveTimer = null;
+  const resetReadyGate = () => {
+    readySettled = false;
+    return new Promise<void>((resolve, reject) => {
+      resolveReady = () => {
+        if (readySettled) return;
+        readySettled = true;
+        resolve();
+      };
+      rejectReady = (error) => {
+        if (readySettled) return;
+        readySettled = true;
+        reject(error);
+      };
+    });
+  };
+
+  let ready = resetReadyGate();
+
+  const frameRms = (pcm: Int16Array) => {
+    let sum = 0;
+    for (let i = 0; i < pcm.length; i++) sum += pcm[i]! * pcm[i]!;
+    return Math.sqrt(sum / Math.max(1, pcm.length));
+  };
+
+  const pushRing = (pcm: Int16Array) => {
+    const copy = new Int16Array(pcm.length);
+    copy.set(pcm);
+    ring.push(copy);
+    while (ring.length > PREROLL_FRAMES) ring.shift();
+  };
+
+  const sendPcmUpstream = (pcm: Int16Array) => {
+    if (!pcm.length || closed || !upstreamReady) return;
+    socket.emit("asr.audio", { pcm_base64: int16ToBase64(pcm) });
+  };
+
+  const flushRingUpstream = () => {
+    for (const frame of ring) sendPcmUpstream(frame);
+  };
+
+  const stopUpstreamSession = () => {
+    upstreamReady = false;
+    try {
+      socket.emit("asr.abort", {});
+    } catch {
+      /* ignore */
     }
   };
 
-  const startKeepalive = () => {
-    stopKeepalive();
-    if (closed || micAudioLive) return;
-    keepaliveTimer = setInterval(() => {
-      if (closed || micAudioLive) return;
-      socket.emit("asr.audio", { pcm_base64: int16ToBase64(silentFrame) });
-    }, SILENCE_KEEPALIVE_MS);
+  const ensureUpstream = async () => {
+    if (closed) throw new Error("识别会话已关闭");
+    if (upstreamReady) return;
+    if (armingPromise) {
+      await armingPromise;
+      return;
+    }
+    armingPromise = (async () => {
+      stopUpstreamSession();
+      ready = resetReadyGate();
+      finalText = "";
+      consumedText = "";
+      lastEmittedUtterance = "";
+      socket.emit("asr.start", { sample_rate: 16000 }, (ack?: { ok?: boolean; error?: string }) => {
+        if (ack && ack.ok === false) {
+          rejectReady(new Error(ack.error || "无法启动语音识别"));
+        }
+      });
+      await Promise.race([
+        ready,
+        new Promise<void>((_, reject) => {
+          setTimeout(() => reject(new Error("语音识别连接超时，请重试")), 10_000);
+        }),
+      ]);
+      if (closed) throw new Error("识别会话已关闭");
+      upstreamReady = true;
+    })();
+    try {
+      await armingPromise;
+    } finally {
+      armingPromise = null;
+    }
   };
 
   const emitUtterance = (raw: string) => {
@@ -547,8 +603,13 @@ export async function prepareAsrSession(opts: {
     if (!text || text === lastEmittedUtterance) return;
     lastEmittedUtterance = text;
     consumedText = (finalText || raw).trim();
-    awaitingFreshSpeech = true;
     opts.onUtterance?.(text);
+    // 一句结束后回到本地缓冲，下一句重新起会话+预滚，避免静音污染与丢头字
+    phase = "buffering";
+    speechSeen = false;
+    silenceFrames = 0;
+    ring.length = 0;
+    stopUpstreamSession();
   };
 
   const detachAsrHandlers = () => {
@@ -562,7 +623,7 @@ export async function prepareAsrSession(opts: {
   const lose = (error: Error) => {
     if (closed) return;
     closed = true;
-    stopKeepalive();
+    upstreamReady = false;
     detachAsrHandlers();
     rejectReady(error);
     opts.onLost?.(error);
@@ -576,7 +637,7 @@ export async function prepareAsrSession(opts: {
     const text = data.text ?? "";
     if (text) {
       finalText = text;
-      if (acceptingMic) {
+      if (acceptingMic && phase === "streaming") {
         const display =
           consumedText && text.startsWith(consumedText)
             ? text.slice(consumedText.length).trim() || text
@@ -589,10 +650,22 @@ export async function prepareAsrSession(opts: {
     }
   };
   const onDone = () => {
-    lose(new Error("语音识别会话已结束"));
+    upstreamReady = false;
+    if (phase === "streaming" || phase === "arming") {
+      phase = "buffering";
+    }
   };
   const onError = (data: { message?: string }) => {
-    lose(new Error(data.message ?? "ASR failed"));
+    const err = new Error(data.message ?? "ASR failed");
+    upstreamReady = false;
+    if (!readySettled) {
+      rejectReady(err);
+      return;
+    }
+    if (acceptingMic && phase !== "buffering") {
+      phase = "buffering";
+      opts.onLost?.(err);
+    }
   };
   const onDisconnect = () => {
     lose(new Error("语音通道已断开"));
@@ -605,44 +678,53 @@ export async function prepareAsrSession(opts: {
   socket.on("asr.error", onError);
   socket.on("disconnect", onDisconnect);
 
-  socket.emit("asr.start", { sample_rate: 16000 }, (ack?: { ok?: boolean; error?: string }) => {
-    if (ack && ack.ok === false) {
-      rejectReady(new Error(ack.error || "无法启动语音识别"));
-    }
-  });
-
-  await Promise.race([
-    ready,
-    new Promise<void>((_, reject) => {
-      setTimeout(() => reject(new Error("语音识别连接超时，请重试")), 10_000);
-    }),
-  ]);
-
-  if (closed) throw new Error("语音识别未能就绪");
-  startKeepalive();
-
+  // 只预连 Socket；上游 ASR 等到起说再 start（避免静音保活污染会话）
   return {
     pushPcm: (pcm) => {
       if (!pcm.length || closed || !acceptingMic) return;
-      if (!micAudioLive) {
-        micAudioLive = true;
-        stopKeepalive();
-      }
-      socket.emit("asr.audio", { pcm_base64: int16ToBase64(pcm) });
+      // 环缓始终更新：无语音时超过约 2s 的旧帧会被挤掉（等同「无效则丢」）
+      pushRing(pcm);
 
-      let sum = 0;
-      for (let i = 0; i < pcm.length; i++) sum += pcm[i]! * pcm[i]!;
-      const rms = Math.sqrt(sum / Math.max(1, pcm.length));
-      if (rms >= SPEECH_RMS) {
-        if (awaitingFreshSpeech) {
-          awaitingFreshSpeech = false;
-          lastEmittedUtterance = "";
+      const rms = frameRms(pcm);
+      const isSpeech = rms >= SPEECH_RMS;
+
+      if (phase === "buffering") {
+        if (!isSpeech) {
+          speechSeen = false;
+          silenceFrames = 0;
+          return;
         }
+        phase = "arming";
+        speechSeen = true;
+        silenceFrames = 0;
+        void (async () => {
+          try {
+            await ensureUpstream();
+            if (closed || !acceptingMic) return;
+            flushRingUpstream();
+            phase = "streaming";
+          } catch (error) {
+            phase = "buffering";
+            upstreamReady = false;
+            opts.onLost?.(error instanceof Error ? error : new Error("无法启动语音识别"));
+          }
+        })();
+        return;
+      }
+
+      if (phase === "arming") {
+        // start 过程中的帧已进 ring，ready 后会整段 flush
+        return;
+      }
+
+      // streaming：实时推，并做端侧静音兜底分句
+      sendPcmUpstream(pcm);
+      if (isSpeech) {
         speechSeen = true;
         silenceFrames = 0;
       } else if (speechSeen) {
         silenceFrames += 1;
-        if (silenceFrames >= SILENCE_FRAMES) {
+        if (silenceFrames >= END_SILENCE_FRAMES) {
           speechSeen = false;
           silenceFrames = 0;
           emitUtterance(finalText);
@@ -653,25 +735,22 @@ export async function prepareAsrSession(opts: {
       acceptingMic = on;
       speechSeen = false;
       silenceFrames = 0;
-      if (on) {
-        // 开麦瞬间先继续保活，等首帧 PCM 再停，避免授权弹窗空窗导致上游超时
-        micAudioLive = false;
-        if (!closed) startKeepalive();
-      } else {
-        micAudioLive = false;
-        if (!closed) startKeepalive();
+      phase = "buffering";
+      ring.length = 0;
+      if (!on) {
+        stopUpstreamSession();
+        finalText = "";
+        consumedText = "";
+        lastEmittedUtterance = "";
+        opts.onPartial("");
       }
     },
     close: () => {
       if (closed) return;
       closed = true;
-      stopKeepalive();
+      acceptingMic = false;
+      stopUpstreamSession();
       detachAsrHandlers();
-      try {
-        socket.emit("asr.abort", {});
-      } catch {
-        /* ignore */
-      }
     },
   };
 }
@@ -739,6 +818,225 @@ export async function speakTextStream(opts: { token: string; text: string }): Pr
   URL.revokeObjectURL(url);
 }
 
+function concatUint8(chunks: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const c of chunks) total += c.byteLength;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
+/**
+ * 连续播放流式 MP3：优先 MediaSource 无缝拼接。
+ * 旧实现「每片 new Audio()」会在片缝产生卡顿/颤抖。
+ */
+function createMp3StreamPlayer(): {
+  push: (bytes: Uint8Array) => void;
+  end: () => Promise<void>;
+  abort: () => void;
+} {
+  const canMse =
+    typeof MediaSource !== "undefined" &&
+    typeof MediaSource.isTypeSupported === "function" &&
+    MediaSource.isTypeSupported("audio/mpeg");
+
+  if (!canMse) {
+    const pending: Uint8Array[] = [];
+    let coalesced: Uint8Array[] = [];
+    let coalescedBytes = 0;
+    let playBusy = false;
+    let finished = false;
+    const MIN_BYTES = 16_384;
+
+    const playNext = async () => {
+      if (playBusy) return;
+      const next = pending.shift();
+      if (!next) return;
+      playBusy = true;
+      const url = URL.createObjectURL(new Blob([next], { type: "audio/mpeg" }));
+      const audio = new Audio(url);
+      try {
+        await audio.play();
+        await new Promise<void>((resolve) => {
+          audio.addEventListener("ended", () => resolve(), { once: true });
+          setTimeout(() => resolve(), 60_000);
+        });
+      } catch {
+        /* ignore */
+      } finally {
+        URL.revokeObjectURL(url);
+        playBusy = false;
+        if (pending.length) void playNext();
+      }
+    };
+
+    const flushCoalesce = (force: boolean) => {
+      if (!coalescedBytes) return;
+      if (!force && coalescedBytes < MIN_BYTES) return;
+      pending.push(concatUint8(coalesced));
+      coalesced = [];
+      coalescedBytes = 0;
+      void playNext();
+    };
+
+    return {
+      push: (bytes) => {
+        if (!bytes.length || finished) return;
+        coalesced.push(bytes);
+        coalescedBytes += bytes.byteLength;
+        flushCoalesce(false);
+      },
+      end: async () => {
+        finished = true;
+        flushCoalesce(true);
+        while (playBusy || pending.length) {
+          await new Promise((r) => setTimeout(r, 60));
+        }
+      },
+      abort: () => {
+        finished = true;
+        pending.length = 0;
+        coalesced = [];
+        coalescedBytes = 0;
+      },
+    };
+  }
+
+  const mediaSource = new MediaSource();
+  const audio = new Audio();
+  const objectUrl = URL.createObjectURL(mediaSource);
+  audio.src = objectUrl;
+  audio.preload = "auto";
+
+  let sourceBuffer: SourceBuffer | null = null;
+  const queue: Uint8Array[] = [];
+  let closed = false;
+  let endRequested = false;
+  let resolveEnded: (() => void) | null = null;
+  const endedPromise = new Promise<void>((resolve) => {
+    resolveEnded = resolve;
+  });
+
+  const tryEndOfStream = () => {
+    if (!endRequested || !sourceBuffer || sourceBuffer.updating || queue.length) return;
+    if (mediaSource.readyState === "open") {
+      try {
+        mediaSource.endOfStream();
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+
+  const pump = () => {
+    if (closed || !sourceBuffer || sourceBuffer.updating || !queue.length) {
+      tryEndOfStream();
+      return;
+    }
+    const chunk = queue.shift()!;
+    try {
+      sourceBuffer.appendBuffer(chunk);
+    } catch {
+      // 偶发 QuotaExceeded：丢掉最旧缓冲再试
+      try {
+        if (sourceBuffer.buffered.length) {
+          const start = sourceBuffer.buffered.start(0);
+          const end = Math.min(start + 2, sourceBuffer.buffered.end(0) - 0.1);
+          if (end > start) sourceBuffer.remove(start, end);
+        }
+      } catch {
+        /* ignore */
+      }
+      queue.unshift(chunk);
+    }
+  };
+
+  mediaSource.addEventListener("sourceopen", () => {
+    try {
+      sourceBuffer = mediaSource.addSourceBuffer("audio/mpeg");
+      sourceBuffer.mode = "sequence";
+      sourceBuffer.addEventListener("updateend", () => {
+        pump();
+        tryEndOfStream();
+      });
+      pump();
+    } catch {
+      closed = true;
+      resolveEnded?.();
+    }
+  });
+
+  audio.addEventListener("ended", () => resolveEnded?.(), { once: true });
+
+  const ensurePlaying = () => {
+    if (audio.paused) {
+      void audio.play().catch(() => undefined);
+    }
+  };
+
+  return {
+    push: (bytes) => {
+      if (!bytes.length || closed) return;
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      queue.push(copy);
+      pump();
+      ensurePlaying();
+    },
+    end: async () => {
+      endRequested = true;
+      tryEndOfStream();
+      // 等播完或超时
+      await Promise.race([
+        endedPromise,
+        new Promise<void>((resolve) => setTimeout(resolve, 120_000)),
+      ]);
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        /* ignore */
+      }
+    },
+    abort: () => {
+      closed = true;
+      endRequested = true;
+      queue.length = 0;
+      try {
+        audio.pause();
+      } catch {
+        /* ignore */
+      }
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        /* ignore */
+      }
+      resolveEnded?.();
+    },
+  };
+}
+
+/** 按标点/长度攒句再送 TTS，避免逐字合成导致韵律发颤 */
+function flushableTtsSuffix(pending: string): { flush: string; rest: string } {
+  const text = pending;
+  if (!text) return { flush: "", rest: "" };
+  const punct = /[。！？；!?;\n]/g;
+  let last = -1;
+  let m: RegExpExecArray | null;
+  while ((m = punct.exec(text))) last = m.index;
+  if (last >= 0) {
+    return { flush: text.slice(0, last + 1), rest: text.slice(last + 1) };
+  }
+  if (text.length >= 28) {
+    return { flush: text, rest: "" };
+  }
+  return { flush: "", rest: text };
+}
+
 /**
  * 随 LLM reply delta 增量送入双向 TTS，边生成边播报。
  */
@@ -748,40 +1046,13 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
   abort: () => void;
 }> {
   let spoken = "";
-  const playQueue: Uint8Array[] = [];
-  let playBusy = false;
-  let streamFinished = false;
-
-  const playNext = async () => {
-    if (playBusy) return;
-    const next = playQueue.shift();
-    if (!next) return;
-    playBusy = true;
-    const copy = new Uint8Array(next.byteLength);
-    copy.set(next);
-    const blob = new Blob([copy], { type: "audio/mpeg" });
-    const url = URL.createObjectURL(blob);
-    const audio = new Audio(url);
-    try {
-      await audio.play();
-      await new Promise<void>((resolve) => {
-        audio.addEventListener("ended", () => resolve(), { once: true });
-        setTimeout(() => resolve(), 60_000);
-      });
-    } catch {
-      /* ignore playback errors */
-    } finally {
-      URL.revokeObjectURL(url);
-      playBusy = false;
-      if (playQueue.length) void playNext();
-    }
-  };
+  let pendingText = "";
+  const player = createMp3StreamPlayer();
 
   let socket: Socket;
   try {
     socket = await ensureSharedVoiceSocket(opts.token);
   } catch {
-    // Socket 失败时退回整段合成
     let last = "";
     return {
       pushCumulativeText: (fullText) => {
@@ -792,6 +1063,7 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
       },
       abort: () => {
         last = "";
+        player.abort();
       },
     };
   }
@@ -830,11 +1102,9 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
 
   const onAudio = (data: { audio_base64?: string }) => {
     if (!data.audio_base64) return;
-    playQueue.push(base64ToBytes(data.audio_base64));
-    void playNext();
+    player.push(base64ToBytes(data.audio_base64));
   };
   const onDone = () => {
-    streamFinished = true;
     resolveReady();
     resolveDone();
   };
@@ -858,6 +1128,12 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
     socket.off("tts.error", onError);
   };
 
+  const emitTtsText = (text: string) => {
+    const piece = text.trim();
+    if (!piece) return;
+    socket.emit("tts.text", { text: piece });
+  };
+
   try {
     await Promise.race([
       ready,
@@ -867,6 +1143,7 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
     ]);
   } catch {
     detachTts();
+    player.abort();
     try {
       socket.emit("tts.abort", {});
     } catch {
@@ -890,29 +1167,35 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
     pushCumulativeText: (fullText) => {
       const next = fullText.trim();
       if (!next) return;
+      let suffix = "";
       if (next.startsWith(spoken)) {
-        const suffix = next.slice(spoken.length);
-        if (!suffix) return;
-        socket.emit("tts.text", { text: suffix });
-        spoken = next;
-        return;
+        suffix = next.slice(spoken.length);
+      } else {
+        suffix = next;
+        pendingText = "";
       }
-      socket.emit("tts.text", { text: next });
       spoken = next;
+      if (!suffix) return;
+      pendingText += suffix;
+      const { flush, rest } = flushableTtsSuffix(pendingText);
+      pendingText = rest;
+      if (flush) emitTtsText(flush);
     },
     finish: async () => {
+      if (pendingText.trim()) {
+        emitTtsText(pendingText);
+        pendingText = "";
+      }
       socket.emit("tts.end", {});
       setTimeout(() => resolveDone(), 8_000);
       await done.catch(() => undefined);
-      while (playBusy || playQueue.length) {
-        await new Promise((r) => setTimeout(r, 80));
-        if (streamFinished && !playBusy && !playQueue.length) break;
-      }
+      await player.end().catch(() => undefined);
       detachTts();
-      // 不 disconnect：共享通道留给预热 ASR
     },
     abort: () => {
+      pendingText = "";
       socket.emit("tts.abort", {});
+      player.abort();
       rejectDone(new Error("TTS aborted"));
       detachTts();
     },

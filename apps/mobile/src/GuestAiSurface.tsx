@@ -226,6 +226,11 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
     ]);
     setText("");
     let speaker: Awaited<ReturnType<typeof createStreamingSpeaker>> | null = null;
+    // 播报时短暂停收麦，避免 AI 声回灌进识别造成发颤/抢麦
+    const resumeMicAfterSpeak = voiceInputOnRef.current;
+    if (resumeMicAfterSpeak) {
+      asrRef.current?.setAcceptingMic(false);
+    }
     if (voiceEnabled) {
       try {
         speaker = await createStreamingSpeaker({ token: props.session.accessToken });
@@ -272,6 +277,9 @@ export function GuestAiSurface(props: { session: GuestSession; onLogout: () => v
       setTurns((rows) => rows.filter((row) => row.id !== thinkingId));
       setError(err instanceof Error ? err.message : "发送失败");
     } finally {
+      if (resumeMicAfterSpeak && voiceInputOnRef.current) {
+        asrRef.current?.setAcceptingMic(true);
+      }
       setBusy(false);
       busyRef.current = false;
       const pending = pendingUtteranceRef.current;

@@ -30,10 +30,15 @@ export function buildAsrFullClientRequest(sequence: number, sampleRate = 16000):
       enable_punc: true,
       enable_ddc: true,
       show_utterances: true,
-      // 连续收音场景关闭二遍识别，优先低时延流式分句
-      enable_nonstream: false,
-      /** 静音判停窗口（ms），用于自动分句 */
-      end_window_size: 800,
+      // 官方建议：二遍识别提升分句终稿准确率（流式上屏 + nostream 重识别）
+      enable_nonstream: true,
+      /** 静音判停（ms），官方推荐 800–1000 */
+      end_window_size: 1000,
+      /**
+       * 起始阶段强制按有声处理，避免弱起音/短静音被过早判停或丢头字。
+       * 官方推荐 1000，需配合 end_window_size。
+       */
+      force_to_speech_time: 1000,
       result_type: "full",
     },
   };
