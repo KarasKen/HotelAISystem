@@ -9,39 +9,92 @@ type ProviderRow = {
   model: string;
   api_key_configured: boolean;
   api_key_masked: string | null;
+  billing_ak_configured?: boolean;
+  billing_ak_masked?: string | null;
   enabled: boolean;
   is_default: boolean;
 };
 
+type UsageRow = {
+  provider: string;
+  queryable: boolean;
+  currency: string | null;
+  remaining: string | null;
+  spent: string | null;
+  details: Record<string, unknown>;
+  message: string;
+};
+
 export function LlmProvidersPage() {
   const [rows, setRows] = useState<ProviderRow[]>([]);
+  const [usage, setUsage] = useState<Record<string, UsageRow>>({});
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<
-    Record<string, { base_url: string; model: string; api_key: string }>
+    Record<
+      string,
+      {
+        base_url: string;
+        model: string;
+        api_key: string;
+        billing_access_key_id: string;
+        billing_secret_access_key: string;
+      }
+    >
   >({});
 
   async function reload() {
     try {
-      const list = (await api.request<ProviderRow[]>("GET", "/v1/system/llm-providers")) as ProviderRow[];
+      const list = await api.request<ProviderRow[]>("GET", "/v1/system/llm-providers");
       setRows(list);
       const next: typeof drafts = {};
-      for (const r of list) {
-        next[r.provider] = {
-          base_url: r.base_url,
-          model: r.model,
+      for (const row of list) {
+        next[row.provider] = {
+          base_url: row.base_url,
+          model: row.model,
           api_key: "",
+          billing_access_key_id: "",
+          billing_secret_access_key: "",
         };
       }
       setDrafts(next);
       setError(null);
+      void refreshUsage(list.map((row) => row.provider));
     } catch (err) {
       if (err instanceof ApiClientError && err.status === 403) {
-        setError("仅系统/运营管理员可配置大模型。");
+        setError("仅系统管理员和运营管理员可配置大模型。");
       } else {
         setError(err instanceof Error ? err.message : "加载失败");
       }
     }
+  }
+
+  async function refreshUsage(providers: string[]) {
+    const next: Record<string, UsageRow> = {};
+    await Promise.all(
+      providers
+        .filter((provider) => provider !== "mock")
+        .map(async (provider) => {
+          try {
+            next[provider] = await api.request<UsageRow>(
+              "GET",
+              `/v1/system/llm-providers/${provider}/usage`,
+            );
+          } catch (err) {
+            next[provider] = {
+              provider,
+              queryable: false,
+              currency: null,
+              remaining: null,
+              spent: null,
+              details: {},
+              message: err instanceof Error ? err.message : "费用查询失败",
+            };
+          }
+        }),
+    );
+    setUsage(next);
   }
 
   useEffect(() => {
@@ -49,19 +102,28 @@ export function LlmProvidersPage() {
   }, []);
 
   async function save(provider: string, makeDefault = false) {
-    const d = drafts[provider];
-    if (!d) return;
+    const draft = drafts[provider];
+    if (!draft) return;
     setBusy(provider);
+    setMessage(null);
     try {
-      await api.request("PUT", `/v1/system/llm-providers/${provider}`, {
-        body: {
-          base_url: d.base_url,
-          model: d.model,
-          ...(d.api_key.trim() ? { api_key: d.api_key.trim() } : {}),
-          enabled: true,
-          make_default: makeDefault,
-        },
-      });
+      const body: Record<string, unknown> = {
+        base_url: draft.base_url,
+        model: draft.model,
+        enabled: true,
+        make_default: makeDefault,
+      };
+      if (draft.api_key.trim()) body.api_key = draft.api_key.trim();
+      if (provider === "volcano") {
+        if (draft.billing_access_key_id.trim()) {
+          body.billing_access_key_id = draft.billing_access_key_id.trim();
+        }
+        if (draft.billing_secret_access_key.trim()) {
+          body.billing_secret_access_key = draft.billing_secret_access_key.trim();
+        }
+      }
+      await api.request("PUT", `/v1/system/llm-providers/${provider}`, { body });
+      setMessage(makeDefault ? `${provider} 已设为默认并启用` : `${provider} 已保存`);
       await reload();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存失败");
@@ -72,15 +134,18 @@ export function LlmProvidersPage() {
 
   async function test(provider: string) {
     setBusy(provider);
+    setMessage(null);
     try {
       const res = await api.request<{ ok: boolean; error?: string; sample_intent?: string }>(
         "POST",
         `/v1/system/llm-providers/${provider}/test`,
       );
       if (!res.ok) setError(res.error ?? "探测失败");
-      else setError(null);
+      else {
+        setError(null);
+        setMessage(`探测成功：intent=${res.sample_intent ?? "ok"}`);
+      }
       await reload();
-      window.alert(res.ok ? `探测成功：intent=${res.sample_intent}` : `探测失败：${res.error}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "探测失败");
     } finally {
@@ -89,76 +154,148 @@ export function LlmProvidersPage() {
   }
 
   return (
-    <section>
-      <h2>大模型供应商（系统管理员）</h2>
-      <p>先接火山方舟与 DeepSeek；密钥由管理员配置，接口永不回传明文。</p>
-      {error ? <p>{error}</p> : null}
-      <ul>
-        {rows.map((r) => {
-          const d = drafts[r.provider] ?? { base_url: "", model: "", api_key: "" };
-          return (
-            <li key={r.provider} style={{ marginBottom: 24 }}>
-              <h3>
-                {r.display_name}（{r.provider}）
-                {r.is_default ? " · 当前默认" : ""}
-                {r.api_key_configured ? ` · 密钥 ${r.api_key_masked}` : " · 未配置密钥"}
-              </h3>
+    <section className="panel">
+      <h2>大模型配置</h2>
+      <p className="muted">
+        在这里配置火山方舟（豆包）和 DeepSeek。密钥只保存在服务端加密配置里，页面不会回传明文。火山方舟的 Model /
+        Endpoint 请填写接入点 ID，例如 ep-xxxxxxxx。DeepSeek 可用 API Key 查剩余余额；火山余额需另配费用中心
+        AK/SK。
+      </p>
+      {error ? <p className="error">{error}</p> : null}
+      {message ? <p className="muted">{message}</p> : null}
+      {rows.map((row) => {
+        const draft = drafts[row.provider] ?? {
+          base_url: "",
+          model: "",
+          api_key: "",
+          billing_access_key_id: "",
+          billing_secret_access_key: "",
+        };
+        const bill = usage[row.provider];
+        return (
+          <div key={row.provider} className="provider">
+            <h3>
+              {row.display_name}
+              {row.is_default ? <span className="badge">当前默认</span> : null}
+              {row.enabled ? <span className="badge">已启用</span> : <span className="badge">未启用</span>}
+            </h3>
+            <p className="muted">
+              {row.api_key_configured ? `推理密钥已配置：${row.api_key_masked}` : "尚未配置推理密钥"}
+            </p>
+            {row.provider !== "mock" ? (
+              <p className="muted">
+                {bill
+                  ? bill.queryable
+                    ? `剩余：${bill.remaining ?? "—"} ${bill.currency ?? ""}；花费：${bill.spent ?? "接口未提供"}`
+                    : bill.message
+                  : "费用信息加载中…"}
+              </p>
+            ) : null}
+            <label>
+              Base URL
+              <input
+                value={draft.base_url}
+                onChange={(event) =>
+                  setDrafts({ ...drafts, [row.provider]: { ...draft, base_url: event.target.value } })
+                }
+              />
+            </label>
+            <label>
+              Model / Endpoint
+              <input
+                value={draft.model}
+                onChange={(event) =>
+                  setDrafts({ ...drafts, [row.provider]: { ...draft, model: event.target.value } })
+                }
+                placeholder={row.provider === "volcano" ? "ep-xxxxxxxx" : "deepseek-chat"}
+              />
+            </label>
+            {row.provider !== "mock" ? (
               <label>
-                Base URL
+                API Key（留空表示不改）
                 <input
-                  value={d.base_url}
-                  onChange={(e) =>
-                    setDrafts({ ...drafts, [r.provider]: { ...d, base_url: e.target.value } })
+                  type="password"
+                  value={draft.api_key}
+                  onChange={(event) =>
+                    setDrafts({ ...drafts, [row.provider]: { ...draft, api_key: event.target.value } })
                   }
-                  style={{ width: "100%" }}
+                  autoComplete="off"
                 />
               </label>
-              <label>
-                Model / Endpoint
-                <input
-                  value={d.model}
-                  onChange={(e) =>
-                    setDrafts({ ...drafts, [r.provider]: { ...d, model: e.target.value } })
-                  }
-                  placeholder={r.provider === "volcano" ? "ep-xxxxxxxx" : "deepseek-chat"}
-                  style={{ width: "100%" }}
-                />
-              </label>
-              {r.provider !== "mock" && (
+            ) : null}
+            {row.provider === "volcano" ? (
+              <>
+                <p className="muted">
+                  费用查询用的火山 IAM Access Key
+                  {row.billing_ak_configured
+                    ? `（已配置：${row.billing_ak_masked ?? "****"}）`
+                    : "（可选，未配置则无法查余额）"}
+                </p>
                 <label>
-                  API Key（留空表示不改）
+                  Billing Access Key ID（留空不改）
                   <input
-                    type="password"
-                    value={d.api_key}
-                    onChange={(e) =>
-                      setDrafts({ ...drafts, [r.provider]: { ...d, api_key: e.target.value } })
+                    value={draft.billing_access_key_id}
+                    onChange={(event) =>
+                      setDrafts({
+                        ...drafts,
+                        [row.provider]: { ...draft, billing_access_key_id: event.target.value },
+                      })
                     }
                     autoComplete="off"
-                    style={{ width: "100%" }}
                   />
                 </label>
-              )}
-              <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                <button type="button" disabled={busy === r.provider} onClick={() => void save(r.provider)}>
-                  保存
-                </button>
-                <button
-                  type="button"
-                  disabled={busy === r.provider}
-                  onClick={() => void save(r.provider, true)}
-                >
-                  设为默认并启用
-                </button>
-                {r.provider !== "mock" && (
-                  <button type="button" disabled={busy === r.provider} onClick={() => void test(r.provider)}>
+                <label>
+                  Billing Secret Access Key（留空不改）
+                  <input
+                    type="password"
+                    value={draft.billing_secret_access_key}
+                    onChange={(event) =>
+                      setDrafts({
+                        ...drafts,
+                        [row.provider]: { ...draft, billing_secret_access_key: event.target.value },
+                      })
+                    }
+                    autoComplete="off"
+                  />
+                </label>
+              </>
+            ) : null}
+            <div className="row">
+              <button type="button" disabled={busy === row.provider} onClick={() => void save(row.provider)}>
+                保存
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy === row.provider}
+                onClick={() => void save(row.provider, true)}
+              >
+                设为默认并启用
+              </button>
+              {row.provider !== "mock" ? (
+                <>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy === row.provider}
+                    onClick={() => void test(row.provider)}
+                  >
                     探测调用
                   </button>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy === row.provider}
+                    onClick={() => void refreshUsage([row.provider])}
+                  >
+                    刷新费用
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
+        );
+      })}
     </section>
   );
 }

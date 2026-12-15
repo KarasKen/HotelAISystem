@@ -343,6 +343,9 @@ function PageBody(props: { page: string; session: Session }) {
       return <FinancePage session={props.session} />;
     case "llm":
       return <LlmPage session={props.session} />;
+    case "profile":
+    case "security":
+      return <PersonalSettingsPanel session={props.session} />;
     case "audit":
       return <AuditPage session={props.session} />;
     case "tasks":
@@ -365,6 +368,137 @@ function PageBody(props: { page: string; session: Session }) {
     default:
       return <HomePage session={props.session} />;
   }
+}
+
+export function PersonalSettingsPanel(props: {
+  session: Session;
+  onBack?: () => void;
+  initialView?: "menu" | "password";
+}) {
+  return (
+    <>
+      <section className="panel">
+        {props.onBack ? (
+          <button type="button" className="linkish" onClick={props.onBack}>
+            ← 返回设置
+          </button>
+        ) : null}
+        <h2>个人设置</h2>
+        <p className="muted">
+          {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+        </p>
+      </section>
+      <ChangePasswordPanel session={props.session} />
+    </>
+  );
+}
+
+export function ChangePasswordPanel(props: {
+  session: Session;
+  onBack?: () => void;
+}) {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (props.session.kind === "guest") {
+    return (
+      <section className="panel">
+        <h2>修改密码</h2>
+        <p className="muted">旅客入住码登录没有登录密码，无需修改。</p>
+      </section>
+    );
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setMessage(null);
+    if (newPassword.length < 6) {
+      setError("新密码至少 6 位");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("两次输入的新密码不一致");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api("/v1/auth/change-password", {
+        method: "POST",
+        token: props.session.accessToken,
+        body: {
+          current_password: currentPassword,
+          new_password: newPassword,
+          ...(props.session.refreshToken
+            ? { refresh_token: props.session.refreshToken }
+            : {}),
+        },
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMessage("密码已更新。其他设备上的登录已失效，本机可继续使用。");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "修改失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      {props.onBack ? (
+        <button type="button" className="linkish" onClick={props.onBack}>
+          ← 返回个人设置
+        </button>
+      ) : null}
+      <h2>修改密码</h2>
+      <p className="muted">请输入当前密码和新密码。修改成功后，其他设备需要重新登录。</p>
+      <form className="form-grid" onSubmit={(event) => void submit(event)}>
+        <label>
+          当前密码
+          <input
+            type="password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            autoComplete="current-password"
+            required
+          />
+        </label>
+        <label>
+          新密码
+          <input
+            type="password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            autoComplete="new-password"
+            minLength={6}
+            required
+          />
+        </label>
+        <label>
+          确认新密码
+          <input
+            type="password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            autoComplete="new-password"
+            minLength={6}
+            required
+          />
+        </label>
+        {error ? <p className="error">{error}</p> : null}
+        {message ? <p className="muted">{message}</p> : null}
+        <button type="submit" className="primary" disabled={busy}>
+          {busy ? "提交中…" : "保存新密码"}
+        </button>
+      </form>
+    </section>
+  );
 }
 
 export function HomePage(props: { session: Session }) {
@@ -430,59 +564,657 @@ function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
 }
 
 export function OrgPage(props: { session: Session }) {
-  const [tick, setTick] = useState(0);
-  const { data, error, loading } = useLoad(
-    () =>
-      api<{ items: Array<{ id: string; display_name: string; role: string; status: string; branch_id: string | null; branch_display_name?: string | null; login_name?: string | null }> }>(
-        "/v1/organization/accounts",
-        {
-          token: props.session.accessToken,
-          query: { hotel_id: props.session.hotelId },
-        },
-      ),
-    [props.session.accessToken, props.session.hotelId, tick],
-  );
+  const isPlatform =
+    props.session.role === "system_admin" ||
+    props.session.role === "ops_admin" ||
+    props.session.role === "sub_ops_admin";
+  if (isPlatform) {
+    return (
+      <>
+        <HotelAccountsPanel session={props.session} />
+        <PlatformAccountsPanel session={props.session} />
+      </>
+    );
+  }
+  return <HotelOrgPanel session={props.session} />;
+}
+
+type HotelAccountRow = {
+  id: string;
+  display_name: string;
+  login_name: string | null;
+  role: string;
+  status: string;
+  hotel_display_name: string | null;
+  public_hotel_id: string | null;
+  branch_display_name: string | null;
+  owner_org_display_name: string | null;
+};
+
+function HotelAccountsPanel(props: { session: Session }) {
+  const [items, setItems] = useState<HotelAccountRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setLoading(true);
+    api<{ items: HotelAccountRow[] }>("/v1/organization/hotel-accounts", {
+      token: props.session.accessToken,
+    })
+      .then((res) => {
+        setItems(res.items);
+        setError(null);
+      })
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : "加载失败"))
+      .finally(() => setLoading(false));
+  }, [props.session.accessToken]);
 
   return (
-    <>
-      {props.session.role === "hotel_owner" ? (
-        <HotelSetup session={props.session} onChanged={() => setTick((n) => n + 1)} />
-      ) : null}
-      {props.session.role === "branch_admin" ? (
-        <BranchAccountCreate session={props.session} onChanged={() => setTick((n) => n + 1)} />
-      ) : null}
-      <section className="panel">
-        <h2>组织与账号</h2>
-        {props.session.role === "branch_admin" ? (
-          <p className="muted">仅显示本分店且由当前管理员创建的账号。</p>
-        ) : null}
-        {props.session.role === "sub_ops_admin" ? <p className="muted">子运营不能新增子运营，也不能修改上级账号。</p> : null}
-        {loading ? <p>加载中…</p> : null}
-        {error ? <p className="error">{error}</p> : null}
-        {data ? (
-          <table>
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>角色</th>
-                <th>分店酒店</th>
-                <th>状态</th>
+    <section className="panel">
+      <h2>酒店账号</h2>
+      <p className="muted">全部酒店老板及其下属经理、服务员、AI 账号。</p>
+      {loading ? <p>加载中…</p> : null}
+      {error ? <p className="error">{error}</p> : null}
+      {!loading && !error ? (
+        <table>
+          <thead>
+            <tr>
+              <th>姓名</th>
+              <th>登录账号</th>
+              <th>角色</th>
+              <th>酒店</th>
+              <th>酒店 ID</th>
+              <th>分店</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item) => (
+              <tr key={item.id}>
+                <td>{item.display_name}</td>
+                <td>{item.login_name ?? "—"}</td>
+                <td>{ROLE_LABEL[item.role] ?? item.role}</td>
+                <td>{item.hotel_display_name ?? item.owner_org_display_name ?? "—"}</td>
+                <td>{item.public_hotel_id ? item.public_hotel_id.toUpperCase() : "—"}</td>
+                <td>{item.branch_display_name ?? "—"}</td>
+                <td>{item.status}</td>
               </tr>
-            </thead>
-            <tbody>
-              {data.items.map((item) => (
-                <tr key={item.id}>
-                  <td>{item.display_name}</td>
-                  <td>{ROLE_LABEL[item.role] ?? item.role}</td>
-                  <td>{item.branch_display_name ?? "—"}</td>
-                  <td>{item.status}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+            ))}
+            {items.length === 0 ? (
+              <tr>
+                <td colSpan={7}>暂无酒店账号</td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      ) : null}
+    </section>
+  );
+}
+
+function HotelOrgPanel(props: { session: Session }) {
+  const [hub, setHub] = useState<"menu" | "create" | "list">("menu");
+
+  if (hub === "create") {
+    return (
+      <>
+        <button type="button" className="linkish" onClick={() => setHub("menu")}>
+          ← 返回组织与账号
+        </button>
+        {props.session.role === "hotel_owner" ? (
+          <HotelSetup session={props.session} onChanged={() => undefined} />
         ) : null}
-      </section>
-    </>
+        {props.session.role === "branch_admin" ? (
+          <BranchAccountCreate session={props.session} onChanged={() => undefined} />
+        ) : null}
+      </>
+    );
+  }
+
+  if (hub === "list") {
+    return <HotelManagedAccountList session={props.session} onBack={() => setHub("menu")} />;
+  }
+
+  return (
+    <section className="panel">
+      <h2>组织与账号</h2>
+      <p className="muted">
+        {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+      </p>
+      <div className="settings-menu">
+        <button type="button" className="settings-item" onClick={() => setHub("list")}>
+          <span>
+            <strong>账号列表</strong>
+            <br />
+            <span className="muted">删除 · 重置密码 · 重置账号</span>
+          </span>
+          <span className="muted">›</span>
+        </button>
+        <button type="button" className="settings-item" onClick={() => setHub("create")}>
+          <span>
+            <strong>生成账号</strong>
+            <br />
+            <span className="muted">
+              {props.session.role === "hotel_owner" ? "生成酒店经理" : "生成服务员 / AI"}
+            </span>
+          </span>
+          <span className="muted">›</span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+type ManagedHotelAccount = {
+  id: string;
+  display_name: string;
+  login_name?: string | null;
+  role: string;
+  status: string;
+  branch_display_name?: string | null;
+  can_reset_password?: boolean;
+  can_reset_credentials?: boolean;
+  can_delete?: boolean;
+  cascade_delete?: boolean;
+};
+
+const HOTEL_ACCOUNT_PAGE_SIZE = 8;
+const HOTEL_ROLE_RANK: Record<string, number> = {
+  hotel_owner: 0,
+  branch_admin: 1,
+  staff: 2,
+  ai: 3,
+};
+
+function hotelAccountGroupKey(item: ManagedHotelAccount): string {
+  return item.branch_display_name?.trim() || (item.role === "hotel_owner" ? "酒店本部" : "未分店");
+}
+
+function hotelAvatarText(name: string): string {
+  return name.trim().slice(0, 1) || "账";
+}
+
+function HotelManagedAccountList(props: { session: Session; onBack: () => void }) {
+  const [items, setItems] = useState<ManagedHotelAccount[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  async function reload() {
+    try {
+      const data = await api<{ items: ManagedHotelAccount[] }>("/v1/organization/accounts", {
+        token: props.session.accessToken,
+        query: { hotel_id: props.session.hotelId },
+      });
+      setItems(data.items);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载失败");
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+  }, [props.session.accessToken, props.session.hotelId]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows = q
+      ? items.filter((item) =>
+          [
+            item.display_name,
+            item.login_name ?? "",
+            ROLE_LABEL[item.role] ?? item.role,
+            item.branch_display_name ?? "",
+            item.status,
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(q),
+        )
+      : items;
+    return rows.slice().sort((a, b) => {
+      const ga = hotelAccountGroupKey(a);
+      const gb = hotelAccountGroupKey(b);
+      if (ga !== gb) return ga.localeCompare(gb, "zh-CN");
+      const ra = HOTEL_ROLE_RANK[a.role] ?? 9;
+      const rb = HOTEL_ROLE_RANK[b.role] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return a.display_name.localeCompare(b.display_name, "zh-CN");
+    });
+  }, [items, query]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / HOTEL_ACCOUNT_PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageItems = filtered.slice(
+    (currentPage - 1) * HOTEL_ACCOUNT_PAGE_SIZE,
+    currentPage * HOTEL_ACCOUNT_PAGE_SIZE,
+  );
+  const groups = useMemo(() => {
+    const map = new Map<string, ManagedHotelAccount[]>();
+    for (const item of pageItems) {
+      const key = hotelAccountGroupKey(item);
+      const list = map.get(key) ?? [];
+      list.push(item);
+      map.set(key, list);
+    }
+    return [...map.entries()];
+  }, [pageItems]);
+
+  async function resetPassword(row: ManagedHotelAccount) {
+    const next = window.prompt(`为「${row.display_name}」设置新密码（至少 6 位）`);
+    if (!next) return;
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    try {
+      await api(`/v1/organization/accounts/${row.id}/reset-password`, {
+        method: "POST",
+        token: props.session.accessToken,
+        body: { password: next },
+      });
+      setMessage(`已重置 ${row.display_name} 的密码`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重置密码失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetCredentials(row: ManagedHotelAccount) {
+    const login = window.prompt(`为「${row.display_name}」设置新的登录账号`, row.login_name ?? "");
+    if (!login) return;
+    const password = window.prompt(`为「${row.display_name}」设置新密码（至少 6 位）`);
+    if (!password) return;
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    try {
+      await api(`/v1/organization/accounts/${row.id}/reset-credentials`, {
+        method: "POST",
+        token: props.session.accessToken,
+        body: { login_name: login.trim(), password },
+      });
+      setMessage(`已重置 ${row.display_name} 的登录账号和密码`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重置账号失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeAccount(row: ManagedHotelAccount) {
+    if (!window.confirm(`确认删除「${row.display_name}」？`)) return;
+    if (!window.confirm(`再次确认：删除后不可恢复。确定删除「${row.display_name}」？`)) return;
+    let confirmCascade = false;
+    if (row.role === "branch_admin" || row.cascade_delete) {
+      if (
+        !window.confirm(
+          `最后确认：删除酒店经理「${row.display_name}」将同时删除其下所有服务员和 AI 账号。是否继续？`,
+        )
+      ) {
+        return;
+      }
+      confirmCascade = true;
+    }
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    try {
+      const res = await api<{ cascaded_count?: number }>(`/v1/organization/accounts/${row.id}/delete`, {
+        method: "POST",
+        token: props.session.accessToken,
+        body: { confirm_cascade: confirmCascade },
+      });
+      setMessage(
+        res.cascaded_count
+          ? `已删除 ${row.display_name}，并级联删除 ${res.cascaded_count} 个下级账号`
+          : `已删除 ${row.display_name}`,
+      );
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <button type="button" className="linkish" onClick={props.onBack}>
+        ← 返回组织与账号
+      </button>
+      <h2>账号列表</h2>
+      <p className="muted">按分店归类，可搜索、翻页，并管理下级账号。</p>
+      {props.session.role === "branch_admin" ? (
+        <p className="muted">仅显示本分店且由当前管理员创建的账号。</p>
+      ) : null}
+      <label>
+        搜索
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="姓名 / 登录账号 / 分店 / 角色"
+        />
+      </label>
+      {error ? <p className="error">{error}</p> : null}
+      {message ? <p className="muted">{message}</p> : null}
+      <div className="account-groups">
+        {groups.map(([group, rows]) => {
+          const closed = collapsed[group] === true;
+          return (
+            <div key={group} className="account-group">
+              <button
+                type="button"
+                className="account-group-head"
+                onClick={() => setCollapsed((prev) => ({ ...prev, [group]: !closed }))}
+              >
+                <strong>
+                  {closed ? "▸" : "▾"} {group}
+                </strong>
+                <span className="muted">{rows.length} 人</span>
+              </button>
+              {closed
+                ? null
+                : rows.map((item) => (
+                    <div key={item.id} className="account-row">
+                      <div className="account-main">
+                        <span className="account-avatar">{hotelAvatarText(item.display_name)}</span>
+                        <div>
+                          <strong>
+                            {item.display_name} · {ROLE_LABEL[item.role] ?? item.role}
+                          </strong>
+                          <p className="muted">
+                            {item.login_name ?? "—"} · {item.status}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="action-strip">
+                        {item.can_reset_password ? (
+                          <button
+                            type="button"
+                            className="action-chip"
+                            disabled={busy}
+                            onClick={() => void resetPassword(item)}
+                          >
+                            重置密码
+                          </button>
+                        ) : null}
+                        {item.can_reset_credentials ? (
+                          <button
+                            type="button"
+                            className="action-chip"
+                            disabled={busy}
+                            onClick={() => void resetCredentials(item)}
+                          >
+                            重置账号
+                          </button>
+                        ) : null}
+                        {item.can_delete ? (
+                          <button
+                            type="button"
+                            className="action-chip danger"
+                            disabled={busy}
+                            onClick={() => void removeAccount(item)}
+                          >
+                            删除
+                          </button>
+                        ) : null}
+                        {!item.can_reset_password &&
+                        !item.can_reset_credentials &&
+                        !item.can_delete ? (
+                          <span className="muted">当前账号</span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+            </div>
+          );
+        })}
+        {filtered.length === 0 ? <p className="muted">没有匹配的账号</p> : null}
+      </div>
+      {filtered.length > 0 ? (
+        <div className="pager">
+          <button
+            type="button"
+            className="linkish"
+            disabled={currentPage <= 1}
+            onClick={() => setPage((n) => Math.max(1, n - 1))}
+          >
+            上一页
+          </button>
+          <span className="muted">
+            {currentPage} / {totalPages} · 共 {filtered.length} 人
+          </span>
+          <button
+            type="button"
+            className="linkish"
+            disabled={currentPage >= totalPages}
+            onClick={() => setPage((n) => Math.min(totalPages, n + 1))}
+          >
+            下一页
+          </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+type PlatformAccountRow = {
+  id: string;
+  display_name: string;
+  login_name: string | null;
+  role: string;
+  status: string;
+  can_reset_password: boolean;
+  can_reset_login: boolean;
+  can_delete: boolean;
+};
+
+function PlatformAccountsPanel(props: { session: Session }) {
+  const [items, setItems] = useState<PlatformAccountRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [displayName, setDisplayName] = useState("");
+  const [loginName, setLoginName] = useState("");
+  const [password, setPassword] = useState("");
+  const createRole = props.session.role === "system_admin" ? "ops_admin" : "sub_ops_admin";
+  const canCreate =
+    props.session.role === "system_admin" || props.session.role === "ops_admin";
+
+  async function reload() {
+    try {
+      const res = await api<{ items: PlatformAccountRow[] }>("/v1/organization/platform-accounts", {
+        token: props.session.accessToken,
+      });
+      setItems(res.items);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载失败");
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+  }, [props.session.accessToken]);
+
+  async function createAccount(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    try {
+      await api("/v1/organization/platform-accounts", {
+        method: "POST",
+        token: props.session.accessToken,
+        body: {
+          display_name: displayName.trim(),
+          login_name: loginName.trim(),
+          password,
+          role: createRole,
+        },
+      });
+      setDisplayName("");
+      setLoginName("");
+      setPassword("");
+      setMessage(createRole === "ops_admin" ? "运营管理员已创建" : "子运营管理员已创建");
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "创建失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetPassword(row: PlatformAccountRow) {
+    const next = window.prompt(`为「${row.display_name}」设置新密码（至少 6 位）`);
+    if (!next) return;
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    try {
+      await api(`/v1/organization/platform-accounts/${row.id}/reset-password`, {
+        method: "POST",
+        token: props.session.accessToken,
+        body: { password: next },
+      });
+      setMessage(`已重置 ${row.display_name} 的密码`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重置密码失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetLogin(row: PlatformAccountRow) {
+    const next = window.prompt(`为「${row.display_name}」设置新的登录账号`, row.login_name ?? "");
+    if (!next) return;
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    try {
+      await api(`/v1/organization/platform-accounts/${row.id}/reset-login`, {
+        method: "POST",
+        token: props.session.accessToken,
+        body: { login_name: next.trim() },
+      });
+      setMessage(`已重置 ${row.display_name} 的登录账号`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重置账号失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeAccount(row: PlatformAccountRow) {
+    if (!window.confirm(`确认删除「${row.display_name}」？`)) return;
+    setBusy(true);
+    setMessage(null);
+    setError(null);
+    try {
+      await api(`/v1/organization/platform-accounts/${row.id}`, {
+        method: "DELETE",
+        token: props.session.accessToken,
+      });
+      setMessage(`已删除 ${row.display_name}`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel">
+      <h2>平台账号</h2>
+      <p className="muted">
+        {props.session.role === "system_admin"
+          ? "可创建运营管理员，并重置其密码与登录账号。"
+          : props.session.role === "ops_admin"
+            ? "可创建自己的子运营管理员，并重置密码或删除。"
+            : "子运营不能新增子运营，也不能修改上级账号。"}
+      </p>
+      {error ? <p className="error">{error}</p> : null}
+      {message ? <p className="muted">{message}</p> : null}
+      {canCreate ? (
+        <form className="form-grid" onSubmit={(event) => void createAccount(event)}>
+          <h3>新建{createRole === "ops_admin" ? "运营管理员" : "子运营管理员"}</h3>
+          <label>
+            姓名
+            <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} required />
+          </label>
+          <label>
+            登录账号
+            <input value={loginName} onChange={(e) => setLoginName(e.target.value)} required />
+          </label>
+          <label>
+            初始密码
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              minLength={6}
+              required
+            />
+          </label>
+          <button type="submit" className="primary" disabled={busy}>
+            创建
+          </button>
+        </form>
+      ) : null}
+      <table>
+        <thead>
+          <tr>
+            <th>姓名</th>
+            <th>登录账号</th>
+            <th>角色</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((item) => (
+            <tr key={item.id}>
+              <td>{item.display_name}</td>
+              <td>{item.login_name ?? "—"}</td>
+              <td>{ROLE_LABEL[item.role] ?? item.role}</td>
+              <td>{item.status}</td>
+              <td>
+                {item.can_reset_password ? (
+                  <button type="button" className="linkish" disabled={busy} onClick={() => void resetPassword(item)}>
+                    重置密码
+                  </button>
+                ) : null}{" "}
+                {item.can_reset_login ? (
+                  <button type="button" className="linkish" disabled={busy} onClick={() => void resetLogin(item)}>
+                    重置账号
+                  </button>
+                ) : null}{" "}
+                {item.can_delete ? (
+                  <button type="button" className="linkish" disabled={busy} onClick={() => void removeAccount(item)}>
+                    删除
+                  </button>
+                ) : null}
+                {!item.can_reset_password && !item.can_reset_login && !item.can_delete ? "—" : null}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
   );
 }
 
@@ -810,28 +1542,293 @@ export function FinancePage(props: { session: Session }) {
   );
 }
 
+type LlmProviderRow = {
+  provider: string;
+  display_name: string;
+  base_url: string;
+  model: string;
+  api_key_configured: boolean;
+  api_key_masked: string | null;
+  billing_ak_configured?: boolean;
+  billing_ak_masked?: string | null;
+  enabled: boolean;
+  is_default: boolean;
+};
+
+type LlmUsageRow = {
+  provider: string;
+  queryable: boolean;
+  currency: string | null;
+  remaining: string | null;
+  spent: string | null;
+  message: string;
+};
+
 function LlmPage(props: { session: Session }) {
-  const { data, error, loading } = useLoad(
-    () =>
-      api<Array<{ provider: string; display_name: string; model: string; enabled: boolean; is_default: boolean }>>(
-        "/v1/system/llm-providers",
-        { token: props.session.accessToken },
-      ),
-    [props.session.accessToken],
-  );
+  const [rows, setRows] = useState<LlmProviderRow[]>([]);
+  const [usage, setUsage] = useState<Record<string, LlmUsageRow>>({});
+  const [drafts, setDrafts] = useState<
+    Record<
+      string,
+      {
+        base_url: string;
+        model: string;
+        api_key: string;
+        billing_access_key_id: string;
+        billing_secret_access_key: string;
+      }
+    >
+  >({});
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  async function refreshUsage(providers: string[]) {
+    const next: Record<string, LlmUsageRow> = {};
+    await Promise.all(
+      providers
+        .filter((provider) => provider !== "mock")
+        .map(async (provider) => {
+          try {
+            next[provider] = await api<LlmUsageRow>(`/v1/system/llm-providers/${provider}/usage`, {
+              token: props.session.accessToken,
+            });
+          } catch (err) {
+            next[provider] = {
+              provider,
+              queryable: false,
+              currency: null,
+              remaining: null,
+              spent: null,
+              message: err instanceof Error ? err.message : "费用查询失败",
+            };
+          }
+        }),
+    );
+    setUsage(next);
+  }
+
+  async function reload() {
+    setLoading(true);
+    try {
+      const list = await api<LlmProviderRow[]>("/v1/system/llm-providers", {
+        token: props.session.accessToken,
+      });
+      setRows(list);
+      const next: typeof drafts = {};
+      for (const row of list) {
+        next[row.provider] = {
+          base_url: row.base_url,
+          model: row.model,
+          api_key: "",
+          billing_access_key_id: "",
+          billing_secret_access_key: "",
+        };
+      }
+      setDrafts(next);
+      setError(null);
+      void refreshUsage(list.map((row) => row.provider));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载失败");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+  }, [props.session.accessToken]);
+
+  async function save(provider: string, makeDefault = false) {
+    const draft = drafts[provider];
+    if (!draft) return;
+    setBusy(provider);
+    setMessage(null);
+    try {
+      const body: Record<string, unknown> = {
+        base_url: draft.base_url,
+        model: draft.model,
+        enabled: true,
+        make_default: makeDefault,
+      };
+      if (draft.api_key.trim()) body.api_key = draft.api_key.trim();
+      if (provider === "volcano") {
+        if (draft.billing_access_key_id.trim()) {
+          body.billing_access_key_id = draft.billing_access_key_id.trim();
+        }
+        if (draft.billing_secret_access_key.trim()) {
+          body.billing_secret_access_key = draft.billing_secret_access_key.trim();
+        }
+      }
+      await api(`/v1/system/llm-providers/${provider}`, {
+        method: "PUT",
+        token: props.session.accessToken,
+        body,
+      });
+      setMessage(makeDefault ? `${provider} 已设为默认并启用` : `${provider} 已保存`);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存失败");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function test(provider: string) {
+    setBusy(provider);
+    setMessage(null);
+    try {
+      const res = await api<{ ok: boolean; error?: string; sample_intent?: string }>(
+        `/v1/system/llm-providers/${provider}/test`,
+        { method: "POST", token: props.session.accessToken },
+      );
+      if (!res.ok) setError(res.error ?? "探测失败");
+      else {
+        setError(null);
+        setMessage(`探测成功：intent=${res.sample_intent ?? "ok"}`);
+      }
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "探测失败");
+    } finally {
+      setBusy(null);
+    }
+  }
+
   return (
     <section className="panel">
-      <h2>大模型</h2>
+      <h2>大模型配置</h2>
+      <p className="muted">
+        系统管理员和运营管理员可在这里配置火山方舟（豆包）和 DeepSeek。火山方舟请填写接入点 ID（如 ep-xxxxxxxx）和 API Key。DeepSeek 可查剩余余额；火山余额需另配费用中心 AK/SK。
+      </p>
       {loading ? <p>加载中…</p> : null}
       {error ? <p className="error">{error}</p> : null}
-      <ul className="list">
-        {(data ?? []).map((row) => (
-          <li key={row.provider}>
-            {row.display_name} · {row.model || "未设置模型"} · {row.enabled ? "启用" : "停用"}
-            {row.is_default ? " · 默认" : ""}
-          </li>
-        ))}
-      </ul>
+      {message ? <p className="muted">{message}</p> : null}
+      <div className="form-grid">
+        {rows.map((row) => {
+          const draft = drafts[row.provider] ?? {
+            base_url: "",
+            model: "",
+            api_key: "",
+            billing_access_key_id: "",
+            billing_secret_access_key: "",
+          };
+          const bill = usage[row.provider];
+          return (
+            <div key={row.provider} className="panel" style={{ boxShadow: "none", border: "1px solid #e4e9f0" }}>
+              <h3>
+                {row.display_name}
+                {row.is_default ? " · 当前默认" : ""}
+                {row.enabled ? " · 已启用" : " · 未启用"}
+              </h3>
+              <p className="muted">
+                {row.api_key_configured ? `推理密钥已配置：${row.api_key_masked}` : "尚未配置推理密钥"}
+              </p>
+              {row.provider !== "mock" ? (
+                <p className="muted">
+                  {bill
+                    ? bill.queryable
+                      ? `剩余：${bill.remaining ?? "—"} ${bill.currency ?? ""}；花费：${bill.spent ?? "接口未提供"}`
+                      : bill.message
+                    : "费用信息加载中…"}
+                </p>
+              ) : null}
+              <label>
+                Base URL
+                <input
+                  value={draft.base_url}
+                  onChange={(event) =>
+                    setDrafts({ ...drafts, [row.provider]: { ...draft, base_url: event.target.value } })
+                  }
+                />
+              </label>
+              <label>
+                Model / Endpoint
+                <input
+                  value={draft.model}
+                  onChange={(event) =>
+                    setDrafts({ ...drafts, [row.provider]: { ...draft, model: event.target.value } })
+                  }
+                  placeholder={row.provider === "volcano" ? "ep-xxxxxxxx" : "deepseek-chat"}
+                />
+              </label>
+              {row.provider !== "mock" ? (
+                <label>
+                  API Key（留空表示不改）
+                  <input
+                    type="password"
+                    value={draft.api_key}
+                    onChange={(event) =>
+                      setDrafts({ ...drafts, [row.provider]: { ...draft, api_key: event.target.value } })
+                    }
+                    autoComplete="off"
+                  />
+                </label>
+              ) : null}
+              {row.provider === "volcano" ? (
+                <>
+                  <p className="muted">
+                    费用查询 IAM AK
+                    {row.billing_ak_configured
+                      ? `（已配置：${row.billing_ak_masked ?? "****"}）`
+                      : "（可选）"}
+                  </p>
+                  <label>
+                    Billing Access Key ID（留空不改）
+                    <input
+                      value={draft.billing_access_key_id}
+                      onChange={(event) =>
+                        setDrafts({
+                          ...drafts,
+                          [row.provider]: { ...draft, billing_access_key_id: event.target.value },
+                        })
+                      }
+                      autoComplete="off"
+                    />
+                  </label>
+                  <label>
+                    Billing Secret Access Key（留空不改）
+                    <input
+                      type="password"
+                      value={draft.billing_secret_access_key}
+                      onChange={(event) =>
+                        setDrafts({
+                          ...drafts,
+                          [row.provider]: { ...draft, billing_secret_access_key: event.target.value },
+                        })
+                      }
+                      autoComplete="off"
+                    />
+                  </label>
+                </>
+              ) : null}
+              <div className="row">
+                <button type="button" className="primary" disabled={busy === row.provider} onClick={() => void save(row.provider)}>
+                  保存
+                </button>
+                <button type="button" disabled={busy === row.provider} onClick={() => void save(row.provider, true)}>
+                  设为默认并启用
+                </button>
+                {row.provider !== "mock" ? (
+                  <>
+                    <button type="button" disabled={busy === row.provider} onClick={() => void test(row.provider)}>
+                      探测调用
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy === row.provider}
+                      onClick={() => void refreshUsage([row.provider])}
+                    >
+                      刷新费用
+                    </button>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }

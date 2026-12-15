@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
-import { FinancePage, HomePage, OrgPage, PadPage, RoomsPage } from "./App";
+import {
+  FinancePage,
+  HomePage,
+  OrgPage,
+  PadPage,
+  PersonalSettingsPanel,
+  RoomsPage,
+} from "./App";
 import { ROLE_LABEL } from "./roles";
 import type { Session } from "./session";
 
@@ -140,6 +147,9 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [taskFilter, setTaskFilter] = useState("all");
   const [busy, setBusy] = useState(false);
+  const [settingsView, setSettingsView] = useState<
+    "menu" | "personal" | "org" | "rooms" | "finance" | "pad" | "home"
+  >("menu");
 
   async function loadInbox() {
     const data = await api<Inbox>("/v1/chat/inbox", { token: props.session.accessToken });
@@ -377,7 +387,14 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
         <button type="button" className={tab === "tasks" ? "active" : ""} onClick={() => setTab("tasks")}>
           任务
         </button>
-        <button type="button" className={tab === "settings" ? "active" : ""} onClick={() => setTab("settings")}>
+        <button
+          type="button"
+          className={tab === "settings" ? "active" : ""}
+          onClick={() => {
+            setTab("settings");
+            setSettingsView("menu");
+          }}
+        >
           设置
         </button>
       </aside>
@@ -600,15 +617,105 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
 
         {tab === "settings" ? (
           <div className="wx-settings">
-            <HomePage session={props.session} />
-            {props.session.role === "hotel_owner" || props.session.role === "branch_admin" ? <OrgPage session={props.session} /> : null}
-            {props.session.role === "hotel_owner" || props.session.role === "branch_admin" ? <RoomsPage session={props.session} /> : null}
-            {props.session.role === "hotel_owner" ? <FinancePage session={props.session} /> : null}
-            {props.session.role === "ai" ? <PadPage session={props.session} /> : null}
-            {props.session.role === "staff" ? <p className="muted">服务员可在消息里与可见人员沟通，并在任务看板处理任务。</p> : null}
-            <button type="button" className="primary" onClick={props.onLogout}>
-              退出登录
-            </button>
+            {settingsView === "menu" ? (
+              <>
+                <h2>设置</h2>
+                <p className="muted">
+                  {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+                </p>
+                <div className="settings-menu">
+                  <button type="button" className="settings-item" onClick={() => setSettingsView("personal")}>
+                    <span>
+                      <strong>个人设置</strong>
+                      <br />
+                      <span className="muted">修改自己的登录密码</span>
+                    </span>
+                    <span className="muted">›</span>
+                  </button>
+                  <button type="button" className="settings-item" onClick={() => setSettingsView("home")}>
+                    <span>工作台概览</span>
+                    <span className="muted">›</span>
+                  </button>
+                  {props.session.role === "hotel_owner" || props.session.role === "branch_admin" ? (
+                    <button type="button" className="settings-item" onClick={() => setSettingsView("org")}>
+                      <span>
+                        <strong>组织与账号</strong>
+                        <br />
+                        <span className="muted">账号列表 · 生成下级</span>
+                      </span>
+                      <span className="muted">›</span>
+                    </button>
+                  ) : null}
+                  {props.session.role === "hotel_owner" || props.session.role === "branch_admin" ? (
+                    <button type="button" className="settings-item" onClick={() => setSettingsView("rooms")}>
+                      <span>房间与设备</span>
+                      <span className="muted">›</span>
+                    </button>
+                  ) : null}
+                  {props.session.role === "hotel_owner" ? (
+                    <button type="button" className="settings-item" onClick={() => setSettingsView("finance")}>
+                      <span>积分与余额</span>
+                      <span className="muted">›</span>
+                    </button>
+                  ) : null}
+                  {props.session.role === "ai" ? (
+                    <button type="button" className="settings-item" onClick={() => setSettingsView("pad")}>
+                      <span>客房服务</span>
+                      <span className="muted">›</span>
+                    </button>
+                  ) : null}
+                </div>
+                {props.session.role === "staff" ? (
+                  <p className="muted">服务员可在消息里与可见人员沟通，并在任务看板处理任务。</p>
+                ) : null}
+                <button type="button" className="primary" onClick={props.onLogout}>
+                  退出登录
+                </button>
+              </>
+            ) : null}
+            {settingsView === "personal" ? (
+              <PersonalSettingsPanel session={props.session} onBack={() => setSettingsView("menu")} />
+            ) : null}
+            {settingsView === "home" ? (
+              <>
+                <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
+                  ← 返回设置
+                </button>
+                <HomePage session={props.session} />
+              </>
+            ) : null}
+            {settingsView === "org" ? (
+              <>
+                <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
+                  ← 返回设置
+                </button>
+                <OrgPage session={props.session} />
+              </>
+            ) : null}
+            {settingsView === "rooms" ? (
+              <>
+                <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
+                  ← 返回设置
+                </button>
+                <RoomsPage session={props.session} />
+              </>
+            ) : null}
+            {settingsView === "finance" ? (
+              <>
+                <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
+                  ← 返回设置
+                </button>
+                <FinancePage session={props.session} />
+              </>
+            ) : null}
+            {settingsView === "pad" ? (
+              <>
+                <button type="button" className="linkish" onClick={() => setSettingsView("menu")}>
+                  ← 返回设置
+                </button>
+                <PadPage session={props.session} />
+              </>
+            ) : null}
           </div>
         ) : null}
       </section>
@@ -623,7 +730,15 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
         <button type="button" className={tab === "tasks" ? "active" : ""} onClick={() => { setTab("tasks"); setChat(null); }}>
           任务
         </button>
-        <button type="button" className={tab === "settings" ? "active" : ""} onClick={() => { setTab("settings"); setChat(null); }}>
+        <button
+          type="button"
+          className={tab === "settings" ? "active" : ""}
+          onClick={() => {
+            setTab("settings");
+            setSettingsView("menu");
+            setChat(null);
+          }}
+        >
           设置
         </button>
       </nav>

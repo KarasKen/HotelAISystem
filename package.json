@@ -11,6 +11,7 @@
     "dev:portal": "pnpm --filter @hotel/portal-web dev",
     "dev:mobile": "pnpm --filter @hotel/mobile start",
     "dev:admin": "pnpm --filter @hotel/admin-web dev",
+    "dev:platform": "pnpm --filter @hotel/admin-web dev",
     "dev:pad": "pnpm --filter @hotel/pad-web dev",
     "dev:frontdesk": "pnpm --filter @hotel/frontdesk-web dev",
     "dev:staff": "pnpm --filter @hotel/staff-mobile start",

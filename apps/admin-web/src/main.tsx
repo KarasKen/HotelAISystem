@@ -1,6 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { loadPlatformSession } from "./session";
+import { setAccessToken } from "./lib/client";
+
+const saved = loadPlatformSession();
+if (saved) setAccessToken(saved.accessToken);
 
 const root = document.getElementById("root");
 if (!root) {

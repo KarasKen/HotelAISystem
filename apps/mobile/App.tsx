@@ -40,19 +40,105 @@ type GuestBindResponse = {
   room_id: string;
 };
 
+const MOBILE_SESSION_KEY = "hotel_mobile_session";
+
+function readQuickParam(name: string): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get(name);
+}
+
+function sessionStore(): Storage | null {
+  try {
+    if (typeof window === "undefined") return null;
+    if (readQuickParam("quick_account") || window.self !== window.top) {
+      return typeof sessionStorage === "undefined" ? null : sessionStorage;
+    }
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function loadMobileSession(): Session | null {
+  try {
+    const store = sessionStore();
+    if (!store) return null;
+    const raw = store.getItem(MOBILE_SESSION_KEY);
+    return raw ? (JSON.parse(raw) as Session) : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveMobileSession(session: Session | null) {
+  try {
+    const store = sessionStore();
+    if (!store) return;
+    if (!session) store.removeItem(MOBILE_SESSION_KEY);
+    else store.setItem(MOBILE_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    // Session still works for this window when storage is unavailable.
+  }
+}
+
+function rememberSession(next: Session | null) {
+  if (!next) {
+    rememberMobileAuth(null);
+    saveMobileSession(null);
+    return;
+  }
+  rememberMobileAuth(
+    next.refreshToken
+      ? { accessToken: next.accessToken, refreshToken: next.refreshToken }
+      : { accessToken: next.accessToken },
+  );
+  saveMobileSession(next);
+}
+
 export default function App() {
-  const [session, setSession] = useState<Session | null>(null);
+  const quickAccount = readQuickParam("quick_account");
+  const openSettings = readQuickParam("quick_view") === "settings";
+  const [session, setSession] = useState<Session | null>(() => {
+    if (quickAccount) return null;
+    const saved = loadMobileSession();
+    if (saved) rememberSession(saved);
+    return saved;
+  });
   const [page, setPage] = useState("home");
+  const [quickError, setQuickError] = useState<string | null>(null);
 
   function enter(next: Session) {
-    rememberMobileAuth(
-      next.refreshToken
-        ? { accessToken: next.accessToken, refreshToken: next.refreshToken }
-        : { accessToken: next.accessToken },
-    );
+    rememberSession(next);
     setSession(next);
     setPage(defaultPage(next.role));
   }
+
+  useEffect(() => {
+    if (!quickAccount) return;
+    let cancelled = false;
+    api<LoginResponse>("/v1/auth/quick-login", {
+      method: "POST",
+      body: { account_id: quickAccount },
+    })
+      .then((res) => {
+        if (cancelled) return;
+        enter({
+          accessToken: res.tokens.access_token,
+          refreshToken: res.tokens.refresh_token,
+          role: res.account.role,
+          displayName: res.account.display_name,
+          hotelId: res.principal.hotel_id,
+          ...(res.account.id ? { accountId: res.account.id } : {}),
+          branchId: res.principal.branch_id,
+        });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setQuickError(err instanceof Error ? err.message : "快速登录失败");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [quickAccount]);
 
   useEffect(() => {
     return subscribeMobileAuth((next) => {
@@ -64,6 +150,7 @@ export default function App() {
         if (!prev) return prev;
         const updated = { ...prev, accessToken: next.accessToken };
         if (next.refreshToken) updated.refreshToken = next.refreshToken;
+        saveMobileSession(updated);
         return updated;
       });
     });
@@ -73,7 +160,13 @@ export default function App() {
     return (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
-        <LoginScreen onEnter={enter} />
+        {quickAccount && !quickError ? (
+          <View style={styles.body}>
+            <Text style={styles.hero}>正在登录…</Text>
+          </View>
+        ) : (
+          <LoginScreen onEnter={enter} initialError={quickError} />
+        )}
       </SafeAreaView>
     );
   }
@@ -84,17 +177,12 @@ export default function App() {
         <StatusBar />
         <MobileWeChat
           session={session}
+          initialTab={openSettings ? "settings" : "messages"}
           onLogout={() => {
-            rememberMobileAuth(null);
+            rememberSession(null);
             setSession(null);
           }}
-          settings={
-            <View>
-              <OwnerHome session={session} />
-              {session.role === "hotel_owner" || session.role === "branch_admin" ? <OrgPage session={session} /> : null}
-              {session.role === "ai" ? <PadPage session={session} /> : null}
-            </View>
-          }
+          settings={<MobileSettingsMenu session={session} />}
         />
       </SafeAreaView>
     );
@@ -115,7 +203,7 @@ export default function App() {
         <PageBody page={current} session={session} />
         <Pressable
           onPress={() => {
-            rememberMobileAuth(null);
+            rememberSession(null);
             setSession(null);
           }}
         >
@@ -133,7 +221,7 @@ export default function App() {
   );
 }
 
-function LoginScreen(props: { onEnter: (session: Session) => void }) {
+function LoginScreen(props: { onEnter: (session: Session) => void; initialError?: string | null }) {
   const [mode, setMode] = useState<"account" | "register" | "guest">("account");
   const [loginName, setLoginName] = useState("");
   const [password, setPassword] = useState("");
@@ -143,7 +231,7 @@ function LoginScreen(props: { onEnter: (session: Session) => void }) {
   const [confirm, setConfirm] = useState("");
   const [code, setCode] = useState("");
   const [label, setLabel] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(props.initialError ?? null);
   const [busy, setBusy] = useState(false);
 
   function enterAccount(res: LoginResponse) {
@@ -309,6 +397,9 @@ function PageBody(props: { page: string; session: Session }) {
   if (props.page === "org") return <OrgPage session={props.session} />;
   if (props.page === "finance") return <FinancePage session={props.session} />;
   if (props.page === "llm") return <LlmPage session={props.session} />;
+  if (props.page === "profile" || props.page === "security") {
+    return <PersonalSettingsPage session={props.session} />;
+  }
   if (props.page === "audit") return <AuditPage session={props.session} />;
   if (props.page === "chat") return <ChatPage session={props.session} />;
   if (props.page === "pad") return <PadPage session={props.session} />;
@@ -324,6 +415,203 @@ function PageBody(props: { page: string; session: Session }) {
   return (
     <View style={styles.card}>
       <Text>当前身份没有这个页面。</Text>
+    </View>
+  );
+}
+
+function MobileSettingsMenu(props: { session: Session }) {
+  const [view, setView] = useState<"menu" | "personal" | "home" | "org" | "pad">("menu");
+
+  if (view === "personal") {
+    return (
+      <View>
+        <View style={styles.card}>
+          <Pressable onPress={() => setView("menu")}>
+            <Text style={styles.link}>← 返回设置</Text>
+          </Pressable>
+          <Text style={styles.cardTitle}>个人设置</Text>
+          <Text style={styles.muted}>
+            {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+          </Text>
+        </View>
+        <ChangePasswordPage session={props.session} embedded />
+      </View>
+    );
+  }
+  if (view === "home") {
+    return (
+      <View>
+        <Pressable onPress={() => setView("menu")}>
+          <Text style={styles.link}>← 返回设置</Text>
+        </Pressable>
+        <OwnerHome session={props.session} />
+      </View>
+    );
+  }
+  if (view === "org") {
+    return (
+      <View>
+        <Pressable onPress={() => setView("menu")}>
+          <Text style={styles.link}>← 返回设置</Text>
+        </Pressable>
+        <OrgPage session={props.session} />
+      </View>
+    );
+  }
+  if (view === "pad") {
+    return (
+      <View>
+        <Pressable onPress={() => setView("menu")}>
+          <Text style={styles.link}>← 返回设置</Text>
+        </Pressable>
+        <PadPage session={props.session} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>设置</Text>
+      <Text style={styles.muted}>
+        {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+      </Text>
+      <Pressable style={styles.settingsItem} onPress={() => setView("personal")}>
+        <View>
+          <Text style={styles.settingsItemTitle}>个人设置</Text>
+          <Text style={styles.muted}>修改自己的登录密码</Text>
+        </View>
+        <Text style={styles.muted}>›</Text>
+      </Pressable>
+      <Pressable style={styles.settingsItem} onPress={() => setView("home")}>
+        <Text style={styles.settingsItemTitle}>工作台概览</Text>
+        <Text style={styles.muted}>›</Text>
+      </Pressable>
+      {props.session.role === "hotel_owner" || props.session.role === "branch_admin" ? (
+        <Pressable style={styles.settingsItem} onPress={() => setView("org")}>
+          <View>
+            <Text style={styles.settingsItemTitle}>组织与账号</Text>
+            <Text style={styles.muted}>生成下级 · 账号列表</Text>
+          </View>
+          <Text style={styles.muted}>›</Text>
+        </Pressable>
+      ) : null}
+      {props.session.role === "ai" ? (
+        <Pressable style={styles.settingsItem} onPress={() => setView("pad")}>
+          <Text style={styles.settingsItemTitle}>客房服务</Text>
+          <Text style={styles.muted}>›</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function PersonalSettingsPage(props: { session: Session; onBack?: () => void }) {
+  return (
+    <View>
+      <View style={styles.card}>
+        {props.onBack ? (
+          <Pressable onPress={props.onBack}>
+            <Text style={styles.link}>← 返回</Text>
+          </Pressable>
+        ) : null}
+        <Text style={styles.cardTitle}>个人设置</Text>
+        <Text style={styles.muted}>
+          {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+        </Text>
+      </View>
+      <ChangePasswordPage session={props.session} embedded />
+    </View>
+  );
+}
+
+function ChangePasswordPage(props: {
+  session: Session;
+  onBack?: () => void;
+  embedded?: boolean;
+}) {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit() {
+    setError(null);
+    setMessage(null);
+    if (newPassword.length < 6) {
+      setError("新密码至少 6 位");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError("两次输入的新密码不一致");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api("/v1/auth/change-password", {
+        method: "POST",
+        token: props.session.accessToken,
+        body: {
+          current_password: currentPassword,
+          new_password: newPassword,
+          ...(props.session.refreshToken
+            ? { refresh_token: props.session.refreshToken }
+            : {}),
+        },
+      });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMessage("密码已更新。其他设备上的登录已失效，本机可继续使用。");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "修改失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={styles.card}>
+      {props.onBack ? (
+        <Pressable onPress={props.onBack}>
+          <Text style={styles.link}>← 返回个人设置</Text>
+        </Pressable>
+      ) : null}
+      <Text style={styles.cardTitle}>{props.embedded ? "修改登录密码" : "修改密码"}</Text>
+      <Text style={styles.muted}>请输入当前密码和新密码。</Text>
+      <Text style={styles.muted}>当前密码</Text>
+      <TextInput
+        style={styles.input}
+        secureTextEntry
+        value={currentPassword}
+        onChangeText={setCurrentPassword}
+        placeholder="当前密码"
+        autoCapitalize="none"
+      />
+      <Text style={styles.muted}>新密码</Text>
+      <TextInput
+        style={styles.input}
+        secureTextEntry
+        value={newPassword}
+        onChangeText={setNewPassword}
+        placeholder="新密码（至少 6 位）"
+        autoCapitalize="none"
+      />
+      <Text style={styles.muted}>确认新密码</Text>
+      <TextInput
+        style={styles.input}
+        secureTextEntry
+        value={confirmPassword}
+        onChangeText={setConfirmPassword}
+        placeholder="再次输入新密码"
+        autoCapitalize="none"
+      />
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {message ? <Text style={styles.muted}>{message}</Text> : null}
+      <Pressable style={styles.button} onPress={() => void submit()} disabled={busy}>
+        <Text style={styles.buttonText}>{busy ? "提交中…" : "保存新密码"}</Text>
+      </Pressable>
     </View>
   );
 }
@@ -356,8 +644,102 @@ function OwnerHome(props: { session: Session }) {
   );
 }
 
+type ManagedAccount = {
+  id: string;
+  display_name: string;
+  login_name?: string | null;
+  role: string;
+  status: string;
+  branch_id?: string | null;
+  branch_display_name?: string | null;
+  can_reset_password?: boolean;
+  can_reset_credentials?: boolean;
+  can_delete?: boolean;
+  cascade_delete?: boolean;
+};
+
+const ACCOUNT_PAGE_SIZE = 8;
+const ROLE_RANK: Record<string, number> = {
+  hotel_owner: 0,
+  branch_admin: 1,
+  staff: 2,
+  ai: 3,
+};
+
+function avatarText(name: string): string {
+  return name.trim().slice(0, 1) || "账";
+}
+
+function accountGroupKey(item: ManagedAccount): string {
+  return item.branch_display_name?.trim() || (item.role === "hotel_owner" ? "酒店本部" : "未分店");
+}
+
+function sortManagedAccounts(rows: ManagedAccount[]): ManagedAccount[] {
+  return rows.slice().sort((a, b) => {
+    const ga = accountGroupKey(a);
+    const gb = accountGroupKey(b);
+    if (ga !== gb) return ga.localeCompare(gb, "zh-CN");
+    const ra = ROLE_RANK[a.role] ?? 9;
+    const rb = ROLE_RANK[b.role] ?? 9;
+    if (ra !== rb) return ra - rb;
+    return a.display_name.localeCompare(b.display_name, "zh-CN");
+  });
+}
+
+function filterManagedAccounts(rows: ManagedAccount[], query: string): ManagedAccount[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return rows;
+  return rows.filter((item) => {
+    const hay = [
+      item.display_name,
+      item.login_name ?? "",
+      ROLE_LABEL[item.role] ?? item.role,
+      item.branch_display_name ?? "",
+      item.status,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  });
+}
+
 function OrgPage(props: { session: Session }) {
-  const [text, setText] = useState("加载中…");
+  const [hub, setHub] = useState<"menu" | "create" | "list">("menu");
+
+  if (hub === "create") {
+    return <OrgCreatePage session={props.session} onBack={() => setHub("menu")} />;
+  }
+  if (hub === "list") {
+    return <OrgAccountListPage session={props.session} onBack={() => setHub("menu")} />;
+  }
+
+  return (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>组织与账号</Text>
+      <Text style={styles.muted}>
+        {props.session.displayName} · {ROLE_LABEL[props.session.role] ?? props.session.role}
+      </Text>
+      <Pressable style={styles.settingsItem} onPress={() => setHub("list")}>
+        <View>
+          <Text style={styles.settingsItemTitle}>账号列表</Text>
+          <Text style={styles.muted}>删除 · 重置密码 · 重置账号</Text>
+        </View>
+        <Text style={styles.muted}>›</Text>
+      </Pressable>
+      <Pressable style={styles.settingsItem} onPress={() => setHub("create")}>
+        <View>
+          <Text style={styles.settingsItemTitle}>生成账号</Text>
+          <Text style={styles.muted}>
+            {props.session.role === "hotel_owner" ? "生成酒店经理" : "生成服务员 / AI"}
+          </Text>
+        </View>
+        <Text style={styles.muted}>›</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function OrgCreatePage(props: { session: Session; onBack: () => void }) {
   const [tick, setTick] = useState(0);
   const [publicId, setPublicId] = useState("");
   const [ownerName, setOwnerName] = useState("");
@@ -368,15 +750,6 @@ function OrgPage(props: { session: Session }) {
   const [password, setPassword] = useState("");
   const [kind, setKind] = useState<"staff" | "ai">("staff");
   const [note, setNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    api<{ items: Array<{ display_name: string; role: string }> }>("/v1/organization/accounts", {
-      token: props.session.accessToken,
-      query: { hotel_id: props.session.hotelId },
-    })
-      .then((data) => setText(data.items.map((item) => `${item.display_name} · ${ROLE_LABEL[item.role] ?? item.role}`).join("\n") || "暂无账号"))
-      .catch((err: unknown) => setText(err instanceof Error ? err.message : "加载失败"));
-  }, [props.session.accessToken, props.session.hotelId, tick]);
 
   useEffect(() => {
     if (props.session.role !== "hotel_owner") return;
@@ -410,6 +783,7 @@ function OrgPage(props: { session: Session }) {
         body,
       });
       setNote("账号设置已保存");
+      setTick((n) => n + 1);
     } catch (err) {
       setNote(err instanceof Error ? err.message : "保存失败");
     }
@@ -451,7 +825,6 @@ function OrgPage(props: { session: Session }) {
       setPassword("");
       setBranchHotelName("");
       setNote(role === "branch_admin" ? "酒店经理账号已生成，并已建立其所代表的分店酒店" : "账号已生成");
-      setTick((n) => n + 1);
     } catch (err) {
       setNote(err instanceof Error ? err.message : "创建失败");
     }
@@ -459,15 +832,17 @@ function OrgPage(props: { session: Session }) {
 
   return (
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>组织与账号</Text>
+      <Pressable onPress={props.onBack}>
+        <Text style={styles.link}>← 返回组织与账号</Text>
+      </Pressable>
+      <Text style={styles.cardTitle}>生成账号</Text>
       {props.session.role === "hotel_owner" ? (
         <>
-          <Text style={styles.muted}>老板姓名和酒店名称可以在这里补填。酒店 ID 由系统分配，生成后不能修改，酒店账号只能查看。</Text>
+          <Text style={styles.muted}>老板姓名和酒店名称可以在这里补填。酒店 ID 由系统分配，生成后不能修改。</Text>
           <TextInput style={styles.input} placeholder="老板姓名" value={ownerName} onChangeText={setOwnerName} />
           <TextInput style={styles.input} placeholder="酒店名称" value={hotelTitle} onChangeText={setHotelTitle} />
           <Text style={styles.muted}>酒店 ID</Text>
           <Text style={styles.hotelId}>{publicId ? publicId.toUpperCase() : "正在分配"}</Text>
-          <Text style={styles.muted}>下级账号登录时使用这个酒店 ID。</Text>
           <Pressable style={styles.button} onPress={() => void saveHotelId()}>
             <Text style={styles.buttonText}>保存账号设置</Text>
           </Pressable>
@@ -501,7 +876,268 @@ function OrgPage(props: { session: Session }) {
         </>
       ) : null}
       {note ? <Text>{note}</Text> : null}
-      <Text>{text}</Text>
+    </View>
+  );
+}
+
+function OrgAccountListPage(props: { session: Session; onBack: () => void }) {
+  const [items, setItems] = useState<ManagedAccount[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
+  async function reload() {
+    try {
+      const data = await api<{ items: ManagedAccount[] }>("/v1/organization/accounts", {
+        token: props.session.accessToken,
+        query: { hotel_id: props.session.hotelId },
+      });
+      setItems(data.items);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载失败");
+    }
+  }
+
+  useEffect(() => {
+    void reload();
+  }, [props.session.accessToken, props.session.hotelId]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [query]);
+
+  const filtered = useMemo(
+    () => sortManagedAccounts(filterManagedAccounts(items, query)),
+    [items, query],
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ACCOUNT_PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageItems = filtered.slice(
+    (currentPage - 1) * ACCOUNT_PAGE_SIZE,
+    currentPage * ACCOUNT_PAGE_SIZE,
+  );
+  const groups = useMemo(() => {
+    const map = new Map<string, ManagedAccount[]>();
+    for (const item of pageItems) {
+      const key = accountGroupKey(item);
+      const list = map.get(key) ?? [];
+      list.push(item);
+      map.set(key, list);
+    }
+    return [...map.entries()];
+  }, [pageItems]);
+
+  function resetPassword(row: ManagedAccount) {
+    const value =
+      typeof window !== "undefined"
+        ? window.prompt(`为「${row.display_name}」设置新密码（至少 6 位）`)
+        : null;
+    if (!value) return;
+    void (async () => {
+      setBusy(true);
+      setMessage(null);
+      setError(null);
+      try {
+        await api(`/v1/organization/accounts/${row.id}/reset-password`, {
+          method: "POST",
+          token: props.session.accessToken,
+          body: { password: value },
+        });
+        setMessage(`已重置 ${row.display_name} 的密码`);
+        await reload();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "重置密码失败");
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }
+
+  function resetCredentials(row: ManagedAccount) {
+    const login =
+      typeof window !== "undefined"
+        ? window.prompt(`为「${row.display_name}」设置新的登录账号`, row.login_name ?? "")
+        : null;
+    if (!login) return;
+    const password =
+      typeof window !== "undefined"
+        ? window.prompt(`为「${row.display_name}」设置新密码（至少 6 位）`)
+        : null;
+    if (!password) return;
+    void (async () => {
+      setBusy(true);
+      setMessage(null);
+      try {
+        await api(`/v1/organization/accounts/${row.id}/reset-credentials`, {
+          method: "POST",
+          token: props.session.accessToken,
+          body: { login_name: login.trim(), password },
+        });
+        setMessage(`已重置 ${row.display_name} 的登录账号和密码`);
+        await reload();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "重置账号失败");
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }
+
+  function removeAccount(row: ManagedAccount) {
+    const isManager = row.role === "branch_admin" || row.cascade_delete;
+    const first =
+      typeof window !== "undefined" ? window.confirm(`确认删除「${row.display_name}」？`) : false;
+    if (!first) return;
+    const second =
+      typeof window !== "undefined"
+        ? window.confirm(`再次确认：删除后不可恢复。确定删除「${row.display_name}」？`)
+        : false;
+    if (!second) return;
+    let confirmCascade = false;
+    if (isManager) {
+      const third =
+        typeof window !== "undefined"
+          ? window.confirm(
+              `最后确认：删除酒店经理「${row.display_name}」将同时删除其下所有服务员和 AI 账号。是否继续？`,
+            )
+          : false;
+      if (!third) return;
+      confirmCascade = true;
+    }
+    void (async () => {
+      setBusy(true);
+      setMessage(null);
+      try {
+        const res = await api<{ cascaded_count?: number }>(
+          `/v1/organization/accounts/${row.id}/delete`,
+          {
+            method: "POST",
+            token: props.session.accessToken,
+            body: { confirm_cascade: confirmCascade },
+          },
+        );
+        setMessage(
+          res.cascaded_count
+            ? `已删除 ${row.display_name}，并级联删除 ${res.cascaded_count} 个下级账号`
+            : `已删除 ${row.display_name}`,
+        );
+        await reload();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "删除失败");
+      } finally {
+        setBusy(false);
+      }
+    })();
+  }
+
+  return (
+    <View style={styles.card}>
+      <Pressable onPress={props.onBack}>
+        <Text style={styles.link}>← 返回组织与账号</Text>
+      </Pressable>
+      <Text style={styles.cardTitle}>账号列表</Text>
+      <Text style={styles.muted}>按分店归类，可搜索、翻页，并管理下级账号。</Text>
+      <TextInput
+        style={styles.input}
+        placeholder="搜索姓名 / 登录账号 / 分店 / 角色"
+        value={query}
+        onChangeText={setQuery}
+        autoCapitalize="none"
+      />
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {message ? <Text style={styles.muted}>{message}</Text> : null}
+      {groups.map(([group, rows]) => {
+        const closed = collapsed[group] === true;
+        return (
+          <View key={group} style={styles.accountGroup}>
+            <Pressable
+              style={styles.accountGroupHead}
+              onPress={() => setCollapsed((prev) => ({ ...prev, [group]: !closed }))}
+            >
+              <Text style={styles.settingsItemTitle}>
+                {closed ? "▸" : "▾"} {group}
+              </Text>
+              <Text style={styles.muted}>{rows.length} 人</Text>
+            </Pressable>
+            {closed
+              ? null
+              : rows.map((item) => (
+                  <View key={item.id} style={styles.accountRow}>
+                    <View style={styles.accountMain}>
+                      <View style={styles.accountAvatar}>
+                        <Text style={styles.accountAvatarText}>{avatarText(item.display_name)}</Text>
+                      </View>
+                      <View style={styles.accountMeta}>
+                        <Text style={styles.settingsItemTitle}>
+                          {item.display_name} · {ROLE_LABEL[item.role] ?? item.role}
+                        </Text>
+                        <Text style={styles.muted}>
+                          {item.login_name ?? "—"} · {item.status}
+                        </Text>
+                      </View>
+                    </View>
+                    {item.can_reset_password || item.can_reset_credentials || item.can_delete ? (
+                      <View style={styles.actionStrip}>
+                        {item.can_reset_password ? (
+                          <Pressable
+                            style={styles.actionChip}
+                            disabled={busy}
+                            onPress={() => resetPassword(item)}
+                          >
+                            <Text style={styles.actionChipText}>重置密码</Text>
+                          </Pressable>
+                        ) : null}
+                        {item.can_reset_credentials ? (
+                          <Pressable
+                            style={styles.actionChip}
+                            disabled={busy}
+                            onPress={() => resetCredentials(item)}
+                          >
+                            <Text style={styles.actionChipText}>重置账号</Text>
+                          </Pressable>
+                        ) : null}
+                        {item.can_delete ? (
+                          <Pressable
+                            style={[styles.actionChip, styles.actionChipDanger]}
+                            disabled={busy}
+                            onPress={() => removeAccount(item)}
+                          >
+                            <Text style={styles.actionChipTextDanger}>删除</Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    ) : (
+                      <Text style={styles.muted}>当前账号</Text>
+                    )}
+                  </View>
+                ))}
+          </View>
+        );
+      })}
+      {filtered.length === 0 && !error ? <Text style={styles.muted}>没有匹配的账号</Text> : null}
+      {filtered.length > 0 ? (
+        <View style={styles.pager}>
+          <Pressable
+            disabled={currentPage <= 1}
+            onPress={() => setPage((n) => Math.max(1, n - 1))}
+          >
+            <Text style={currentPage <= 1 ? styles.muted : styles.link}>上一页</Text>
+          </Pressable>
+          <Text style={styles.muted}>
+            {currentPage} / {totalPages} · 共 {filtered.length} 人
+          </Text>
+          <Pressable
+            disabled={currentPage >= totalPages}
+            onPress={() => setPage((n) => Math.min(totalPages, n + 1))}
+          >
+            <Text style={currentPage >= totalPages ? styles.muted : styles.link}>下一页</Text>
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -665,6 +1301,65 @@ const styles = StyleSheet.create({
   body: { padding: 16, gap: 12, paddingBottom: 24 },
   card: { backgroundColor: "white", borderRadius: 16, padding: 14, gap: 8, marginBottom: 12 },
   cardTitle: { fontSize: 18, fontWeight: "700", color: "#1c2430" },
+  settingsItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#eef2f6",
+    gap: 12,
+  },
+  settingsItemTitle: { fontSize: 16, fontWeight: "600", color: "#1c2430" },
+  accountGroup: {
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: "#e8eef4",
+    borderRadius: 12,
+    overflow: "hidden",
+  },
+  accountGroupHead: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: "#f7f9fc",
+  },
+  accountRow: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: "#eef2f6",
+    gap: 8,
+  },
+  accountMain: { flexDirection: "row", alignItems: "center", gap: 10 },
+  accountAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: "#1f3b57",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  accountAvatarText: { color: "white", fontWeight: "700" },
+  accountMeta: { flex: 1, gap: 2 },
+  actionStrip: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  actionChip: {
+    borderRadius: 999,
+    backgroundColor: "#e8eef4",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  actionChipDanger: { backgroundColor: "#f8e8e8" },
+  actionChipText: { color: "#1f3b57", fontSize: 12, fontWeight: "600" },
+  actionChipTextDanger: { color: "#9b2c2c", fontSize: 12, fontWeight: "600" },
+  pager: {
+    marginTop: 12,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
   tabs: {
     flexDirection: "row",
     borderTopWidth: 1,

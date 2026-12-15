@@ -70,6 +70,31 @@ button { cursor: pointer; }
   padding: 0;
   text-align: left;
 }
+.settings-menu {
+  display: grid;
+  gap: 0;
+  margin: 12px 0 16px;
+  border: 1px solid #e4e9f0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: white;
+}
+.settings-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid #eef2f6;
+  background: white;
+  padding: 14px 16px;
+  text-align: left;
+  font: inherit;
+  color: #172033;
+  cursor: pointer;
+}
+.settings-item:last-child { border-bottom: 0; }
+.settings-item:hover { background: #f7f9fc; }
 .tabs button {
   border: 1px solid #d5dbe3;
   background: #f7f4ef;
@@ -341,6 +366,78 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 }
 .wx-settings { display: grid; gap: 12px; }
 .wx-tabs { display: none; }
+
+.account-groups { display: grid; gap: 12px; margin-top: 12px; }
+.account-group {
+  border: 1px solid #e8eef4;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+}
+.account-group-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 0;
+  background: #f7f9fc;
+  cursor: pointer;
+  text-align: left;
+}
+.account-row {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid #eef2f6;
+}
+.account-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.account-main > div { min-width: 0; }
+.account-main p { margin: 4px 0 0; }
+.account-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  background: #1f3b57;
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.action-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.action-chip {
+  border: 0;
+  border-radius: 999px;
+  background: #e8eef4;
+  color: #1f3b57;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.action-chip:disabled { opacity: 0.55; cursor: default; }
+.action-chip.danger {
+  background: #f8e8e8;
+  color: #9b2c2c;
+}
+.pager {
+  margin-top: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
 
 @media (max-width: 860px) {
   .wx-shell { grid-template-columns: 1fr; padding-bottom: 64px; }

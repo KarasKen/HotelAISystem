@@ -28,6 +28,14 @@ export class LlmSettingsController {
     };
   }
 
+  @Get(":provider/usage")
+  usage(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("provider") provider: string,
+  ) {
+    return this.settings.usage(principal, provider);
+  }
+
   @Put(":provider")
   upsert(
     @CurrentPrincipal() principal: AuthPrincipal,
@@ -41,6 +49,8 @@ export class LlmSettingsController {
       enabled?: boolean;
       make_default?: boolean;
       extra?: Record<string, unknown>;
+      billing_access_key_id?: string;
+      billing_secret_access_key?: string;
     },
   ) {
     return this.settings.upsert(principal, provider, body);

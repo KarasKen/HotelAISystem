@@ -1,35 +1,254 @@
-import { useState } from "react";
-import { loadClientEnv } from "@hotel/config";
-import { AppShell } from "@hotel/ui";
-import { OrganizationPage } from "./features/organization/OrganizationPage";
-import { RoomDevicePage } from "./features/room-device/RoomDevicePage";
-import { ConfigurationPage } from "./features/configuration/ConfigurationPage";
-import { WorkbenchShell } from "./features/workspaces/WorkbenchShell";
-import { FinanceSummary } from "./features/finance/FinanceSummary";
+import { useEffect, useState, type FormEvent } from "react";
+import { HotelAccountsPage } from "./features/accounts/HotelAccountsPage";
+import { PlatformAccountsPage } from "./features/accounts/PlatformAccountsPage";
 import { LlmProvidersPage } from "./features/llm/LlmProvidersPage";
+import { ChangePasswordPage } from "./features/security/ChangePasswordPage";
+import { api, setAccessToken, setAuthLostHandler } from "./lib/client";
+import {
+  isPlatformRole,
+  loadPlatformSession,
+  savePlatformSession,
+  type PlatformSession,
+} from "./session";
+import "./styles.css";
 
-const clientEnv = loadClientEnv({
-  API_BASE_URL: import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000",
-});
+type LoginResponse = {
+  tokens: { access_token: string; refresh_token: string };
+  account: { id: string; display_name: string; role: string };
+};
 
-type Page = "org" | "rooms" | "config" | "workbench" | "finance" | "llm";
+const ROLE_LABEL: Record<string, string> = {
+  system_admin: "系统管理员",
+  ops_admin: "运营管理员",
+  sub_ops_admin: "子运营管理员",
+};
+
+type Page = "llm" | "accounts" | "hotels" | "profile" | "home";
+const PAGE_KEY = "hotel_platform_page";
+
+function readSavedPage(role?: string | null): Page {
+  try {
+    const raw = sessionStorage.getItem(PAGE_KEY);
+    if (
+      raw === "home" ||
+      raw === "hotels" ||
+      raw === "accounts" ||
+      raw === "llm" ||
+      raw === "profile"
+    ) {
+      if (raw === "llm" && role !== "system_admin" && role !== "ops_admin") return "home";
+      return raw;
+    }
+  } catch {
+    /* ignore */
+  }
+  return "home";
+}
 
 export function App() {
-  const [page, setPage] = useState<Page>("workbench");
-  const role = "hotel_owner" as const;
+  const [session, setSession] = useState<PlatformSession | null>(() => loadPlatformSession());
+  const [page, setPage] = useState<Page>(() => readSavedPage(loadPlatformSession()?.role));
+
+  useEffect(() => {
+    if (session) setAccessToken(session.accessToken);
+    else setAccessToken(null);
+  }, [session]);
+
+  useEffect(() => {
+    setAuthLostHandler(() => {
+      savePlatformSession(null);
+      setAccessToken(null);
+      setSession(null);
+    });
+    return () => setAuthLostHandler(null);
+  }, []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(PAGE_KEY, page);
+    } catch {
+      /* ignore */
+    }
+  }, [page]);
+
+  function enter(next: PlatformSession) {
+    savePlatformSession(next);
+    setAccessToken(next.accessToken);
+    setSession(next);
+    setPage("home");
+  }
+
+  function logout() {
+    savePlatformSession(null);
+    setAccessToken(null);
+    setSession(null);
+    try {
+      sessionStorage.removeItem(PAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  if (!session) return <LoginScreen onEnter={enter} />;
+
+  const canLlm = session.role === "system_admin" || session.role === "ops_admin";
+
   return (
-    <AppShell title="管理后台" subtitle={`API ${clientEnv.API_BASE_URL}`}>
-      <nav>
-        {(["org", "rooms", "config", "workbench", "finance", "llm"] as Page[]).map((p) => (
-          <button key={p} type="button" onClick={() => setPage(p)}>{p}</button>
-        ))}
-      </nav>
-      {page === "org" && <OrganizationPage role={role} onDisableConfirm={() => undefined} />}
-      {page === "rooms" && <RoomDevicePage />}
-      {page === "config" && <ConfigurationPage />}
-      {page === "workbench" && <WorkbenchShell role={role} />}
-      {page === "finance" && <FinanceSummary hotelId="demo-hotel" enabled={role === "hotel_owner"} />}
-      {page === "llm" && <LlmProvidersPage />}
-    </AppShell>
+    <div className="shell">
+      <aside className="rail">
+        <h1>平台工作台</h1>
+        <div className="who">
+          {session.displayName}
+          <br />
+          {ROLE_LABEL[session.role] ?? session.role}
+        </div>
+        <button type="button" className={page === "home" ? "active" : ""} onClick={() => setPage("home")}>
+          工作台
+        </button>
+        <button
+          type="button"
+          className={page === "hotels" ? "active" : ""}
+          onClick={() => setPage("hotels")}
+        >
+          酒店账号
+        </button>
+        <button
+          type="button"
+          className={page === "accounts" ? "active" : ""}
+          onClick={() => setPage("accounts")}
+        >
+          平台账号
+        </button>
+        {canLlm ? (
+          <button type="button" className={page === "llm" ? "active" : ""} onClick={() => setPage("llm")}>
+            大模型配置
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className={page === "profile" ? "active" : ""}
+          onClick={() => setPage("profile")}
+        >
+          个人设置
+        </button>
+        <button type="button" className="logout" onClick={logout}>
+          退出登录
+        </button>
+      </aside>
+      <main className="main">
+        {page === "home" ? (
+          <HomePage
+            session={session}
+            onOpenLlm={() => setPage("llm")}
+            onOpenAccounts={() => setPage("accounts")}
+            onOpenHotels={() => setPage("hotels")}
+            onOpenProfile={() => setPage("profile")}
+          />
+        ) : null}
+        {page === "hotels" ? <HotelAccountsPage /> : null}
+        {page === "accounts" ? <PlatformAccountsPage session={session} /> : null}
+        {page === "llm" && canLlm ? <LlmProvidersPage /> : null}
+        {page === "profile" ? <ChangePasswordPage session={session} /> : null}
+      </main>
+    </div>
+  );
+}
+
+function HomePage(props: {
+  session: PlatformSession;
+  onOpenLlm: () => void;
+  onOpenAccounts: () => void;
+  onOpenHotels: () => void;
+  onOpenProfile: () => void;
+}) {
+  const canLlm = props.session.role === "system_admin" || props.session.role === "ops_admin";
+  return (
+    <section className="panel">
+      <h2>你好，{props.session.displayName}</h2>
+      <p className="muted">
+        这里是平台工作人员入口。可查看全部酒店账号、管理运营账号；系统管理员和运营管理员还可配置火山方舟等大模型。
+      </p>
+      <div className="row">
+        <button type="button" onClick={props.onOpenHotels}>
+          打开酒店账号
+        </button>
+        <button type="button" className="secondary" onClick={props.onOpenAccounts}>
+          打开平台账号
+        </button>
+        {canLlm ? (
+          <button type="button" className="secondary" onClick={props.onOpenLlm}>
+            打开大模型配置
+          </button>
+        ) : null}
+        <button type="button" className="secondary" onClick={props.onOpenProfile}>
+          个人设置
+        </button>
+      </div>
+      {!canLlm ? (
+        <p className="muted">当前身份是子运营管理员，暂不开放大模型密钥配置。</p>
+      ) : null}
+    </section>
+  );
+}
+
+function LoginScreen(props: { onEnter: (session: PlatformSession) => void }) {
+  const [loginName, setLoginName] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.request<LoginResponse>("POST", "/v1/auth/login", {
+        auth: "none",
+        body: {
+          login_name: loginName.trim(),
+          password,
+        },
+      });
+      if (!isPlatformRole(res.account.role)) {
+        throw new Error("这个入口只给系统管理员和运营人员使用");
+      }
+      props.onEnter({
+        accessToken: res.tokens.access_token,
+        refreshToken: res.tokens.refresh_token,
+        role: res.account.role,
+        displayName: res.account.display_name,
+        accountId: res.account.id,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "登录失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="login-page">
+      <form className="login-card" onSubmit={(event) => void submit(event)}>
+        <h1>平台工作台</h1>
+        <p>系统管理员和运营人员在这里登录，配置大模型和平台能力。</p>
+        <label>
+          登录账号
+          <input value={loginName} onChange={(event) => setLoginName(event.target.value)} autoComplete="username" />
+        </label>
+        <label>
+          密码
+          <input
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            autoComplete="current-password"
+          />
+        </label>
+        {error ? <p className="error">{error}</p> : null}
+        <button type="submit" disabled={busy}>
+          {busy ? "登录中…" : "登录"}
+        </button>
+      </form>
+    </div>
   );
 }

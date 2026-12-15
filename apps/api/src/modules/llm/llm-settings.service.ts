@@ -8,6 +8,7 @@ import { decryptSecret, encryptSecret, maskSecret } from "./secret-box";
 import { MockLlmProvider } from "./mock.provider";
 import { OpenAiCompatProvider } from "./openai-compat.provider";
 import type { LlmProvider } from "./llm.types";
+import { queryVolcengineBalance } from "./volcengine-billing";
 
 export const LLM_PROVIDERS = ["mock", "volcano", "deepseek"] as const;
 export type LlmProviderId = (typeof LLM_PROVIDERS)[number];
@@ -101,6 +102,8 @@ export class LlmSettingsService implements OnModuleInit {
       enabled?: boolean;
       make_default?: boolean;
       extra?: Record<string, unknown>;
+      billing_access_key_id?: string;
+      billing_secret_access_key?: string;
     },
   ) {
     this.assertSystemAdmin(actor);
@@ -134,7 +137,37 @@ export class LlmSettingsService implements OnModuleInit {
     if (input.base_url !== undefined) data.baseUrl = input.base_url.replace(/\/$/, "");
     if (input.model !== undefined) data.model = input.model;
     if (input.enabled !== undefined) data.enabled = input.enabled;
-    if (input.extra !== undefined) data.extra = input.extra;
+
+    const prevExtra = asRecord(existing.extra);
+    let nextExtra: Record<string, unknown> | undefined;
+    if (input.extra !== undefined) {
+      nextExtra = { ...prevExtra, ...input.extra };
+    }
+    if (
+      input.billing_access_key_id !== undefined ||
+      input.billing_secret_access_key !== undefined
+    ) {
+      nextExtra = { ...(nextExtra ?? prevExtra) };
+      if (input.billing_access_key_id !== undefined) {
+        const ak = input.billing_access_key_id.trim();
+        nextExtra.billing_access_key_id = ak || null;
+        if (!ak) {
+          nextExtra.billing_secret_access_key_ciphertext = null;
+          nextExtra.billing_secret_access_key_last4 = null;
+        }
+      }
+      if (input.billing_secret_access_key !== undefined) {
+        const sk = input.billing_secret_access_key.trim();
+        if (sk === "") {
+          nextExtra.billing_secret_access_key_ciphertext = null;
+          nextExtra.billing_secret_access_key_last4 = null;
+        } else {
+          nextExtra.billing_secret_access_key_ciphertext = encryptSecret(sk);
+          nextExtra.billing_secret_access_key_last4 = sk.slice(-4);
+        }
+      }
+    }
+    if (nextExtra !== undefined) data.extra = nextExtra;
 
     if (input.api_key !== undefined) {
       const key = input.api_key.trim();
@@ -176,6 +209,9 @@ export class LlmSettingsService implements OnModuleInit {
         enabled: updated.enabled,
         is_default: updated.isDefault,
         key_updated: input.api_key !== undefined,
+        billing_key_updated:
+          input.billing_access_key_id !== undefined ||
+          input.billing_secret_access_key !== undefined,
         // never log key values
       },
     });
@@ -183,6 +219,194 @@ export class LlmSettingsService implements OnModuleInit {
     this.cache = null;
     await this.refreshActiveProvider();
     return this.serialize(updated);
+  }
+
+  async usage(actor: AuthPrincipal, provider: string) {
+    this.assertSystemAdmin(actor);
+    if (!LLM_PROVIDERS.includes(provider as LlmProviderId)) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "Unknown LLM provider");
+    }
+    await this.ensureSeedRows();
+    const row = await this.prisma.llmProviderSetting.findUnique({ where: { provider } });
+    if (!row) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Provider row missing");
+    }
+
+    if (provider === "mock") {
+      return {
+        provider,
+        queryable: false,
+        currency: null,
+        remaining: null,
+        spent: null,
+        details: {},
+        message: "本地 Mock 不产生费用",
+      };
+    }
+
+    if (provider === "deepseek") {
+      return this.usageDeepseek(row);
+    }
+    if (provider === "volcano") {
+      return this.usageVolcano(row);
+    }
+    return {
+      provider,
+      queryable: false,
+      currency: null,
+      remaining: null,
+      spent: null,
+      details: {},
+      message: "该提供商暂不支持费用查询",
+    };
+  }
+
+  private async usageDeepseek(row: {
+    apiKeyCiphertext: string | null;
+    baseUrl: string;
+  }) {
+    let apiKey = "";
+    if (row.apiKeyCiphertext) {
+      try {
+        apiKey = decryptSecret(row.apiKeyCiphertext);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!apiKey) apiKey = process.env.DEEPSEEK_API_KEY ?? "";
+    if (!apiKey) {
+      return {
+        provider: "deepseek",
+        queryable: false,
+        currency: null,
+        remaining: null,
+        spent: null,
+        details: {},
+        message: "尚未配置 DeepSeek API Key，无法查询余额",
+      };
+    }
+
+    const base = (process.env.DEEPSEEK_BASE_URL || row.baseUrl || "https://api.deepseek.com").replace(
+      /\/$/,
+      "",
+    );
+    const res = await fetch(`${base}/user/balance`, {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+    });
+    const text = await res.text();
+    let json: {
+      is_available?: boolean;
+      balance_infos?: Array<{
+        currency?: string;
+        total_balance?: string;
+        granted_balance?: string;
+        topped_up_balance?: string;
+      }>;
+    };
+    try {
+      json = JSON.parse(text) as typeof json;
+    } catch {
+      return {
+        provider: "deepseek",
+        queryable: false,
+        currency: null,
+        remaining: null,
+        spent: null,
+        details: {},
+        message: `DeepSeek 余额接口返回无法解析（HTTP ${res.status}）`,
+      };
+    }
+    if (!res.ok) {
+      return {
+        provider: "deepseek",
+        queryable: false,
+        currency: null,
+        remaining: null,
+        spent: null,
+        details: { http_status: res.status },
+        message: `DeepSeek 余额查询失败（HTTP ${res.status}）`,
+      };
+    }
+    const info = json.balance_infos?.[0];
+    return {
+      provider: "deepseek",
+      queryable: true,
+      currency: info?.currency ?? "CNY",
+      remaining: info?.total_balance ?? null,
+      spent: null,
+      details: {
+        is_available: json.is_available ?? null,
+        granted_balance: info?.granted_balance ?? null,
+        topped_up_balance: info?.topped_up_balance ?? null,
+      },
+      message:
+        "DeepSeek 可用 Key 查询剩余余额；累计花费请到 DeepSeek 控制台账单查看（本接口不返回花费）。",
+    };
+  }
+
+  private async usageVolcano(row: { extra: unknown }) {
+    const extra = asRecord(row.extra);
+    let accessKeyId =
+      typeof extra.billing_access_key_id === "string" ? extra.billing_access_key_id : "";
+    let secretAccessKey = "";
+    const cipher =
+      typeof extra.billing_secret_access_key_ciphertext === "string"
+        ? extra.billing_secret_access_key_ciphertext
+        : "";
+    if (cipher) {
+      try {
+        secretAccessKey = decryptSecret(cipher);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!accessKeyId) accessKeyId = process.env.VOLCANO_ACCESS_KEY_ID ?? "";
+    if (!secretAccessKey) {
+      secretAccessKey =
+        process.env.VOLCANO_SECRET_ACCESS_KEY ?? process.env.VOLCANO_ACCESS_KEY_SECRET ?? "";
+    }
+
+    if (!accessKeyId || !secretAccessKey) {
+      return {
+        provider: "volcano",
+        queryable: false,
+        currency: "CNY",
+        remaining: null,
+        spent: null,
+        details: {},
+        message:
+          "火山方舟推理 API Key 无法查询账号余额。请额外配置火山引擎费用中心 Access Key（AK/SK），或到火山控制台查看。",
+      };
+    }
+
+    try {
+      const balance = await queryVolcengineBalance({ accessKeyId, secretAccessKey });
+      return {
+        provider: "volcano",
+        queryable: true,
+        currency: "CNY",
+        remaining: balance.available_balance || null,
+        spent: null,
+        details: {
+          cash_balance: balance.cash_balance,
+          arrears_balance: balance.arrears_balance,
+          freeze_amount: balance.freeze_amount,
+          account_id: balance.account_id,
+        },
+        message:
+          "已用 IAM AK/SK 查询火山费用中心可用余额；按 API Key 的累计花费请到火山控制台账单查看。",
+      };
+    } catch (error) {
+      return {
+        provider: "volcano",
+        queryable: false,
+        currency: "CNY",
+        remaining: null,
+        spent: null,
+        details: {},
+        message: error instanceof Error ? error.message : "火山余额查询失败",
+      };
+    }
   }
 
   async setDefault(actor: AuthPrincipal, provider: string) {
@@ -295,6 +519,24 @@ export class LlmSettingsService implements OnModuleInit {
     extra: unknown;
     updatedAt: Date;
   }) {
+    const extra = asRecord(row.extra);
+    const billingAk =
+      typeof extra.billing_access_key_id === "string" ? extra.billing_access_key_id : "";
+    const billingLast4 =
+      typeof extra.billing_secret_access_key_last4 === "string"
+        ? extra.billing_secret_access_key_last4
+        : null;
+    const billingConfigured =
+      Boolean(billingAk && extra.billing_secret_access_key_ciphertext) ||
+      this.envBillingPresent(row.provider);
+    const publicExtra = { ...extra };
+    delete publicExtra.billing_secret_access_key_ciphertext;
+    delete publicExtra.billing_secret_access_key_last4;
+    if (billingAk) {
+      publicExtra.billing_access_key_id_masked = maskSecret(billingAk.slice(-4));
+      delete publicExtra.billing_access_key_id;
+    }
+
     return {
       id: row.id,
       provider: row.provider,
@@ -303,9 +545,14 @@ export class LlmSettingsService implements OnModuleInit {
       model: row.model,
       api_key_configured: Boolean(row.apiKeyCiphertext) || this.envKeyPresent(row.provider),
       api_key_masked: maskSecret(row.apiKeyLast4) ?? (this.envKeyPresent(row.provider) ? "****env" : null),
+      billing_ak_configured: row.provider === "volcano" ? billingConfigured : false,
+      billing_ak_masked:
+        row.provider === "volcano"
+          ? maskSecret(billingLast4) ?? (this.envBillingPresent(row.provider) ? "****env" : null)
+          : null,
       enabled: row.enabled,
       is_default: row.isDefault,
-      extra: row.extra ?? {},
+      extra: publicExtra,
       updated_at: row.updatedAt.toISOString(),
     };
   }
@@ -315,4 +562,19 @@ export class LlmSettingsService implements OnModuleInit {
     if (provider === "deepseek") return Boolean(process.env.DEEPSEEK_API_KEY);
     return false;
   }
+
+  private envBillingPresent(provider: string) {
+    if (provider !== "volcano") return false;
+    return Boolean(
+      process.env.VOLCANO_ACCESS_KEY_ID &&
+        (process.env.VOLCANO_SECRET_ACCESS_KEY || process.env.VOLCANO_ACCESS_KEY_SECRET),
+    );
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return { ...(value as Record<string, unknown>) };
+  }
+  return {};
 }

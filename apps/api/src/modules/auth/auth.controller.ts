@@ -1,4 +1,5 @@
-import { Body, Controller, HttpCode, Post, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Header, HttpCode, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
+import type { Response } from "express";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AuthService } from "./auth.service";
 import { AuthGuard, type AuthedRequest } from "./auth.guard";
@@ -12,6 +13,80 @@ export class AuthController {
   @HttpCode(200)
   login(@Body() body: unknown) {
     return this.auth.login(body);
+  }
+
+  @Get("quick-board")
+  @Header("Cache-Control", "no-store")
+  quickBoard(@Res() res: Response) {
+    res.type("html").send(`<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>jd01 酒店账号</title>
+  <style>
+    body { margin: 0; background: #d5dbe3; color: #1c2430; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+    header { position: sticky; top: 0; z-index: 2; padding: 12px 16px; background: #1f2a36; color: white; }
+    header h1 { margin: 0; font-size: 18px; }
+    header p { margin: 4px 0 0; color: #d5deea; font-size: 13px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(640px, 1fr)); gap: 14px; padding: 14px; }
+    .tile { background: white; border-radius: 12px; overflow: hidden; min-height: 760px; display: flex; flex-direction: column; box-shadow: 0 8px 20px rgba(20, 32, 48, 0.12); }
+    .tile h2 { margin: 0; padding: 10px 14px; font-size: 14px; background: #243140; color: white; font-weight: 600; }
+    iframe { border: 0; width: 100%; flex: 1; min-height: 700px; background: #f4f6f8; }
+    .error { padding: 24px; }
+    @media (max-width: 1400px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>酒店账号测试</h1>
+    <p id="summary">正在登录这个酒店的全部账号…</p>
+  </header>
+  <main id="board" class="grid"></main>
+  <script>
+    const roleLabel = { hotel_owner: "酒店老板", branch_admin: "酒店经理", staff: "服务员", ai: "客房 AI" };
+    const owner = new URLSearchParams(location.search).get("owner_login") || "jd01@qq.com";
+    const board = document.getElementById("board");
+    const summary = document.getElementById("summary");
+    fetch("/v1/auth/quick-accounts?owner_login=" + encodeURIComponent(owner))
+      .then((res) => { if (!res.ok) throw new Error("账号列表读取失败"); return res.json(); })
+      .then((data) => {
+        const accounts = data.accounts || [];
+        summary.textContent = owner + " 下共 " + accounts.length + " 个账号，已在同一窗口平铺。";
+        document.title = owner + " 酒店账号";
+        for (const account of accounts) {
+          const tile = document.createElement("section");
+          tile.className = "tile";
+          const title = document.createElement("h2");
+          title.textContent = account.display_name + " · " + (roleLabel[account.role] || account.role) + " · " + account.login_name;
+          const frame = document.createElement("iframe");
+          frame.title = account.display_name + " " + account.login_name;
+          frame.src = "http://localhost:8081/?quick_account=" + encodeURIComponent(account.account_id) + "&quick_view=settings&_=" + Date.now();
+          tile.appendChild(title);
+          tile.appendChild(frame);
+          board.appendChild(tile);
+        }
+      })
+      .catch((err) => {
+        summary.textContent = "打开失败";
+        const box = document.createElement("p");
+        box.className = "error";
+        box.textContent = err instanceof Error ? err.message : "打开失败";
+        board.appendChild(box);
+      });
+  </script>
+</body>
+</html>`);
+  }
+
+  @Get("quick-accounts")
+  quickAccounts(@Query("owner_login") ownerLogin: string, @Req() req: { socket?: { remoteAddress?: string }; ip?: string }) {
+    return this.auth.listQuickAccounts(ownerLogin ?? "", req.socket?.remoteAddress ?? req.ip);
+  }
+
+  @Post("quick-login")
+  @HttpCode(200)
+  quickLogin(@Body() body: { account_id?: string }, @Req() req: { socket?: { remoteAddress?: string }; ip?: string }) {
+    return this.auth.quickLogin(body?.account_id, req.socket?.remoteAddress ?? req.ip);
   }
 
   @Post("register")
@@ -31,6 +106,13 @@ export class AuthController {
   @UseGuards(AuthGuard)
   async logout(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: { refresh_token?: string }) {
     await this.auth.logout(principal.account_id, body?.refresh_token);
+  }
+
+  @Post("change-password")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  changePassword(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: unknown) {
+    return this.auth.changePassword(principal.account_id, body);
   }
 
   @Post("revoke-all")

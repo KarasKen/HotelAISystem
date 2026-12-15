@@ -19,12 +19,14 @@ export function navForRole(role: string): NavItem[] {
         { id: "home", label: "工作台" },
         { id: "org", label: "组织" },
         { id: "llm", label: "模型" },
+        { id: "profile", label: "设置" },
         { id: "audit", label: "审计" },
       ];
     case "sub_ops_admin":
       return [
         { id: "home", label: "工作台" },
         { id: "org", label: "组织" },
+        { id: "profile", label: "设置" },
         { id: "audit", label: "审计" },
       ];
     case "hotel_owner":
@@ -34,6 +36,7 @@ export function navForRole(role: string): NavItem[] {
         { id: "tasks", label: "任务" },
         { id: "chat", label: "聊天" },
         { id: "finance", label: "财务" },
+        { id: "profile", label: "设置" },
       ];
     case "branch_admin":
       return [
@@ -41,16 +44,19 @@ export function navForRole(role: string): NavItem[] {
         { id: "org", label: "账号" },
         { id: "tasks", label: "任务" },
         { id: "chat", label: "聊天" },
+        { id: "profile", label: "设置" },
       ];
     case "staff":
       return [
         { id: "tasks", label: "任务" },
         { id: "chat", label: "聊天" },
+        { id: "profile", label: "设置" },
       ];
     case "ai":
       return [
         { id: "pad", label: "客房" },
         { id: "tasks", label: "进度" },
+        { id: "profile", label: "设置" },
       ];
     case "guest":
       return [

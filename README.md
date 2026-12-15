@@ -10,6 +10,7 @@
 | --- | --- |
 | 网站 | `http://localhost:3000`（API 同时提供网页和接口） |
 | 统一 App | `@hotel/mobile`，直连同一服务器地址 |
+| 平台工作台 | `@hotel/admin-web`，给系统管理员和运营人员：`http://localhost:5173` |
 | `@hotel/api` | NestJS API（Prisma + PostgreSQL） |
 
 开发时先启动门户，再启动 API。浏览器打开 `http://localhost:3000`。
@@ -40,15 +41,19 @@ pnpm --filter @hotel/api prisma:seed
 pnpm dev:portal
 pnpm dev:api
 pnpm dev:mobile
+pnpm dev:platform
 ```
 
 网站地址：http://localhost:3000
 
 统一 App 直连同一服务器。手机上的 `localhost` 指向手机自身，真机调试时把 `EXPO_PUBLIC_API_BASE_URL` 设为电脑的局域网地址，例如 `http://192.168.1.8:3000`。本机也可以打开 http://localhost:8081 查看 App 排版。
 
+平台工作台：http://localhost:5173 （系统管理员 / 运营人员登录后可配置火山方舟等大模型）
+
 演示账号：
 
-- 系统管理员 `sys.admin` / `demo-sys`
+- 系统管理员 `cpqinan@qq.com` / `cpqinan1113`
+- 演示系统管理员 `sys.admin` / `demo-sys`
 - 运营 `ops.admin` / `demo-ops`
 - 子运营 `ops.sub` / `demo-ops`
 - 酒店老板 `owner.ada` / `demo-owner`（登录不用填酒店 ID）

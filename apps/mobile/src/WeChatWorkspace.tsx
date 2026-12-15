@@ -103,8 +103,13 @@ export function usesWeChatShell(role: string) {
   return role === "hotel_owner" || role === "branch_admin" || role === "staff" || role === "ai";
 }
 
-export function MobileWeChat(props: { session: MobileSession; onLogout: () => void; settings: ReactNode }) {
-  const [tab, setTab] = useState<"messages" | "contacts" | "tasks" | "settings">("messages");
+export function MobileWeChat(props: {
+  session: MobileSession;
+  onLogout: () => void;
+  settings: ReactNode;
+  initialTab?: "messages" | "contacts" | "tasks" | "settings";
+}) {
+  const [tab, setTab] = useState<"messages" | "contacts" | "tasks" | "settings">(props.initialTab ?? "messages");
   const [query, setQuery] = useState("");
   const [contactMode, setContactMode] = useState<"all" | "branch">("all");
   const [region, setRegion] = useState("all");

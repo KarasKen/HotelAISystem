@@ -48,6 +48,13 @@ export const logoutRequestSchema = z.object({
   refresh_token: z.string().min(1).optional(),
 });
 
+export const changePasswordRequestSchema = z.object({
+  current_password: z.string().min(1),
+  new_password: z.string().min(6).max(72),
+  /** Optional. Keep this refresh session; revoke other devices. */
+  refresh_token: z.string().min(1).optional(),
+});
+
 export const tokenPairSchema = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
@@ -81,6 +88,7 @@ export type LoginRequest = z.infer<typeof loginRequestSchema>;
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 export type RefreshRequest = z.infer<typeof refreshRequestSchema>;
 export type LogoutRequest = z.infer<typeof logoutRequestSchema>;
+export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
 export type TokenPair = z.infer<typeof tokenPairSchema>;
 export type AuthPrincipal = z.infer<typeof authPrincipalSchema>;
 export type LoginResponse = z.infer<typeof loginResponseSchema>;

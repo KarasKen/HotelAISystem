@@ -30,6 +30,345 @@ export class OrganizationService implements OnModuleInit {
     }
   }
 
+  private readonly platformRoles = new Set<string>([
+    AccountRole.SYSTEM_ADMIN,
+    AccountRole.OPS_ADMIN,
+    AccountRole.SUB_OPS_ADMIN,
+  ]);
+
+  private readonly ownerLoginRoles = [
+    AccountRole.HOTEL_OWNER,
+    AccountRole.SYSTEM_ADMIN,
+    AccountRole.OPS_ADMIN,
+    AccountRole.SUB_OPS_ADMIN,
+  ];
+
+  async listPlatformAccounts(actor: AuthPrincipal) {
+    this.assertPlatformStaff(actor);
+    const where: {
+      role: { in: string[] };
+      createdByAdminId?: string;
+      status?: { not: string };
+    } = {
+      role: { in: [...this.platformRoles] },
+      status: { not: "deleted" },
+    };
+
+    if (actor.role === AccountRole.OPS_ADMIN) {
+      // Self + sub-ops created by this ops admin.
+      const rows = await this.prisma.account.findMany({
+        where: {
+          status: { not: "deleted" },
+          OR: [
+            { id: actor.account_id },
+            {
+              role: AccountRole.SUB_OPS_ADMIN,
+              createdByAdminId: actor.account_id,
+            },
+          ],
+        },
+        orderBy: [{ role: "asc" }, { createdAt: "desc" }],
+        take: 200,
+      });
+      return {
+        items: rows.map((row) => ({
+          ...this.accountDto(row),
+          login_name: row.loginName,
+          can_reset_password: this.canResetPlatformPassword(actor, row),
+          can_reset_login: this.canResetPlatformLogin(actor, row),
+          can_delete: this.canDeletePlatformAccount(actor, row),
+        })),
+      };
+    }
+    if (actor.role === AccountRole.SUB_OPS_ADMIN) {
+      where.role = { in: [AccountRole.SUB_OPS_ADMIN] };
+      where.createdByAdminId = actor.account_id;
+    }
+
+    const rows = await this.prisma.account.findMany({
+      where,
+      orderBy: [{ role: "asc" }, { createdAt: "desc" }],
+      take: 200,
+    });
+
+    return {
+      items: rows.map((row) => ({
+        ...this.accountDto(row),
+        login_name: row.loginName,
+        can_reset_password: this.canResetPlatformPassword(actor, row),
+        can_reset_login: this.canResetPlatformLogin(actor, row),
+        can_delete: this.canDeletePlatformAccount(actor, row),
+      })),
+    };
+  }
+
+  async listHotelAccounts(actor: AuthPrincipal) {
+    this.assertPlatformStaff(actor);
+    const hotelRoles = [
+      AccountRole.HOTEL_OWNER,
+      AccountRole.BRANCH_ADMIN,
+      AccountRole.STAFF,
+      AccountRole.AI,
+    ];
+    const rows = await this.prisma.account.findMany({
+      where: {
+        role: { in: hotelRoles },
+        status: { not: "deleted" },
+      },
+      orderBy: [{ hotelOwnerId: "asc" }, { role: "asc" }, { createdAt: "desc" }],
+      take: 500,
+      include: {
+        hotel: { select: { displayName: true, publicHotelId: true } },
+        branch: { select: { displayName: true } },
+        hotelOwner: { select: { displayName: true } },
+      },
+    });
+    return {
+      items: rows.map((row) => ({
+        ...this.accountDto(row),
+        login_name: row.loginName,
+        hotel_display_name: row.hotel?.displayName ?? null,
+        public_hotel_id: row.hotel?.publicHotelId ?? null,
+        branch_display_name: row.branch?.displayName ?? null,
+        owner_org_display_name: row.hotelOwner?.displayName ?? null,
+        can_reset_password: this.canPlatformManageHotelAccount(actor, row),
+        can_delete: this.canPlatformManageHotelAccount(actor, row),
+        cascade_delete:
+          row.role === AccountRole.BRANCH_ADMIN || row.role === AccountRole.HOTEL_OWNER,
+      })),
+    };
+  }
+
+  async createPlatformAccount(
+    actor: AuthPrincipal,
+    input: {
+      display_name: string;
+      login_name: string;
+      password: string;
+      role: string;
+    },
+  ) {
+    this.assertPlatformStaff(actor);
+    const role = input.role.trim();
+    if (actor.role === AccountRole.SYSTEM_ADMIN) {
+      if (role !== AccountRole.OPS_ADMIN && role !== AccountRole.SUB_OPS_ADMIN) {
+        throw new PersistenceError(
+          ErrorReasonCode.FORBIDDEN,
+          "系统管理员只能创建运营管理员或子运营管理员",
+        );
+      }
+    } else if (actor.role === AccountRole.OPS_ADMIN) {
+      if (role !== AccountRole.SUB_OPS_ADMIN) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "运营管理员只能创建子运营管理员");
+      }
+    } else {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "子运营管理员不能创建平台账号");
+    }
+
+    if (!actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "当前账号缺少组织归属，无法创建");
+    }
+    const displayName = input.display_name.trim();
+    const loginName = input.login_name.trim();
+    if (!displayName) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写姓名");
+    }
+    if (!loginName) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写登录账号");
+    }
+    if (!input.password || input.password.length < 6) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "初始密码至少 6 位");
+    }
+
+    const duplicate = await this.prisma.account.findFirst({
+      where: { loginName, role: { in: this.ownerLoginRoles } },
+    });
+    if (duplicate) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "登录名已被使用");
+    }
+
+    const passwordHash = await this.passwords.hash(input.password);
+    const account = await this.prisma.account.create({
+      data: {
+        hotelOwnerId: actor.hotel_owner_id,
+        hotelId: null,
+        branchId: null,
+        role,
+        displayName,
+        loginName,
+        passwordHash,
+        createdByAdminId: actor.account_id,
+        status: AccountStatus.ACTIVE,
+        capabilities: [],
+      },
+    });
+
+    await this.audit.append({
+      actor,
+      hotelOwnerId: account.hotelOwnerId,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: account.id,
+      afterSummary: {
+        purpose: "platform.account.create",
+        role: account.role,
+        login_name: loginName,
+        created_by_admin_id: account.createdByAdminId,
+      },
+    });
+
+    return {
+      ...this.accountDto(account),
+      login_name: account.loginName,
+    };
+  }
+
+  async resetPlatformAccountPassword(actor: AuthPrincipal, id: string, password: string) {
+    const account = await this.requirePlatformTarget(id);
+    if (!this.canResetPlatformPassword(actor, account)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权重置该账号密码");
+    }
+    if (!password || password.length < 6) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "新密码至少 6 位");
+    }
+    const passwordHash = await this.passwords.hash(password);
+    const updated = await this.prisma.account.update({
+      where: { id },
+      data: { passwordHash },
+    });
+    await this.auth.revokeAllSessions(id);
+    await this.audit.append({
+      actor,
+      hotelOwnerId: account.hotelOwnerId,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: id,
+      afterSummary: { purpose: "platform.account.reset_password", role: account.role },
+    });
+    return {
+      ...this.accountDto(updated),
+      login_name: updated.loginName,
+    };
+  }
+
+  async resetPlatformAccountLogin(actor: AuthPrincipal, id: string, loginNameRaw: string) {
+    const account = await this.requirePlatformTarget(id);
+    if (!this.canResetPlatformLogin(actor, account)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权重置该登录账号");
+    }
+    const loginName = loginNameRaw.trim();
+    if (!loginName) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写新的登录账号");
+    }
+    const duplicate = await this.prisma.account.findFirst({
+      where: {
+        loginName,
+        role: { in: this.ownerLoginRoles },
+        NOT: { id },
+      },
+    });
+    if (duplicate) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "登录名已被使用");
+    }
+    const updated = await this.prisma.account.update({
+      where: { id },
+      data: { loginName },
+    });
+    await this.auth.revokeAllSessions(id);
+    await this.audit.append({
+      actor,
+      hotelOwnerId: account.hotelOwnerId,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: id,
+      beforeSummary: { login_name: account.loginName },
+      afterSummary: { purpose: "platform.account.reset_login", login_name: loginName },
+    });
+    return {
+      ...this.accountDto(updated),
+      login_name: updated.loginName,
+    };
+  }
+
+  async deletePlatformAccount(actor: AuthPrincipal, id: string) {
+    const account = await this.requirePlatformTarget(id);
+    if (!this.canDeletePlatformAccount(actor, account)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权删除该账号");
+    }
+    if (account.id === actor.account_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "不能删除自己的账号");
+    }
+    const updated = await this.prisma.account.update({
+      where: { id },
+      data: {
+        status: "deleted",
+        loginName: `${account.loginName ?? "gone"}__deleted__${Date.now()}`,
+      },
+    });
+    await this.auth.revokeAllSessions(id);
+    await this.audit.append({
+      actor,
+      hotelOwnerId: account.hotelOwnerId,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: id,
+      beforeSummary: { status: account.status, login_name: account.loginName },
+      afterSummary: { purpose: "platform.account.delete", status: "deleted" },
+    });
+    return this.accountDto(updated);
+  }
+
+  private assertPlatformStaff(actor: AuthPrincipal) {
+    if (!this.policies.isPlatformAdmin(actor)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "仅平台工作人员可管理平台账号");
+    }
+  }
+
+  private async requirePlatformTarget(id: string) {
+    const account = await this.prisma.account.findUnique({ where: { id } });
+    if (!account || !this.platformRoles.has(account.role) || account.status === "deleted") {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "平台账号不存在");
+    }
+    return account;
+  }
+
+  private canResetPlatformPassword(
+    actor: AuthPrincipal,
+    target: { id: string; role: string; createdByAdminId: string | null },
+  ) {
+    if (actor.role === AccountRole.SYSTEM_ADMIN) {
+      return target.role === AccountRole.OPS_ADMIN || target.role === AccountRole.SUB_OPS_ADMIN;
+    }
+    if (actor.role === AccountRole.OPS_ADMIN) {
+      return (
+        target.role === AccountRole.SUB_OPS_ADMIN && target.createdByAdminId === actor.account_id
+      );
+    }
+    return false;
+  }
+
+  private canResetPlatformLogin(
+    actor: AuthPrincipal,
+    target: { id: string; role: string; createdByAdminId: string | null },
+  ) {
+    return actor.role === AccountRole.SYSTEM_ADMIN && target.role === AccountRole.OPS_ADMIN;
+  }
+
+  private canDeletePlatformAccount(
+    actor: AuthPrincipal,
+    target: { id: string; role: string; createdByAdminId: string | null },
+  ) {
+    if (actor.role === AccountRole.SYSTEM_ADMIN) {
+      return target.role === AccountRole.OPS_ADMIN || target.role === AccountRole.SUB_OPS_ADMIN;
+    }
+    if (actor.role === AccountRole.OPS_ADMIN) {
+      return (
+        target.role === AccountRole.SUB_OPS_ADMIN && target.createdByAdminId === actor.account_id
+      );
+    }
+    return false;
+  }
+
   async createHotelOwner(actor: AuthPrincipal, input: {
     display_name: string;
     login_name: string;
@@ -459,7 +798,7 @@ export class OrganizationService implements OnModuleInit {
       hotelId?: string | null;
       branchId?: string | null;
       createdByAdminId?: string | null;
-      role?: string;
+      role?: string | { in: string[] };
     } = {};
 
     if (this.policies.isPlatformAdmin(actor)) {
@@ -469,6 +808,16 @@ export class OrganizationService implements OnModuleInit {
       where.hotelOwnerId = actor.hotel_owner_id ?? undefined;
       if (query.hotel_id) where.hotelId = query.hotel_id;
       if (query.branch_id) where.branchId = query.branch_id;
+      where.role = query.role
+        ? query.role
+        : {
+            in: [
+              AccountRole.HOTEL_OWNER,
+              AccountRole.BRANCH_ADMIN,
+              AccountRole.STAFF,
+              AccountRole.AI,
+            ],
+          };
     } else if (actor.role === AccountRole.BRANCH_ADMIN) {
       // Dual filter: own branch AND created_by_admin_id = self
       where.branchId = actor.branch_id;
@@ -480,12 +829,16 @@ export class OrganizationService implements OnModuleInit {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cannot list accounts");
     }
 
-    if (query.role) where.role = query.role;
+    if (query.role && actor.role !== AccountRole.HOTEL_OWNER) where.role = query.role;
+    const whereWithStatus = {
+      ...where,
+      status: { not: "deleted" },
+    };
 
     const rows = await this.prisma.account.findMany({
-      where,
+      where: whereWithStatus,
       orderBy: { createdAt: "desc" },
-      take: 100,
+      take: 200,
       include: { branch: { select: { displayName: true } } },
     });
     return {
@@ -493,8 +846,291 @@ export class OrganizationService implements OnModuleInit {
         ...this.accountDto(row),
         branch_display_name: row.branch?.displayName ?? null,
         login_name: row.loginName,
+        can_reset_password: this.canManageHotelAccountCredentials(actor, row),
+        can_reset_credentials: this.canManageHotelAccountCredentials(actor, row),
+        can_delete: this.canDeleteHotelAccount(actor, row),
+        cascade_delete: row.role === AccountRole.BRANCH_ADMIN,
       })),
     };
+  }
+
+  async resetHotelAccountPassword(actor: AuthPrincipal, id: string, password: string) {
+    const account = await this.requireManagedHotelAccount(actor, id);
+    if (!this.canManageHotelAccountCredentials(actor, account)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权重置该账号密码");
+    }
+    if (!password || password.length < 6) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "新密码至少 6 位");
+    }
+    const passwordHash = await this.passwords.hash(password);
+    const updated = await this.prisma.account.update({
+      where: { id },
+      data: { passwordHash },
+    });
+    await this.auth.revokeAllSessions(id);
+    await this.audit.append({
+      actor,
+      hotelOwnerId: account.hotelOwnerId,
+      hotelId: account.hotelId,
+      branchId: account.branchId,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: id,
+      afterSummary: { purpose: "hotel.account.reset_password", role: account.role },
+    });
+    return { ...this.accountDto(updated), login_name: updated.loginName };
+  }
+
+  async resetHotelAccountCredentials(
+    actor: AuthPrincipal,
+    id: string,
+    input: { login_name: string; password: string },
+  ) {
+    const account = await this.requireManagedHotelAccount(actor, id);
+    if (!this.canManageHotelAccountCredentials(actor, account)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权重置该账号");
+    }
+    const loginName = input.login_name.trim();
+    if (!loginName) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写新的登录账号");
+    }
+    if (!input.password || input.password.length < 6) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "新密码至少 6 位");
+    }
+    if (!account.hotelId) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该账号没有酒店归属，无法重置登录名");
+    }
+    const duplicate = await this.prisma.account.findFirst({
+      where: {
+        hotelId: account.hotelId,
+        loginName,
+        NOT: { id },
+        status: { not: "deleted" },
+      },
+    });
+    if (duplicate) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该酒店内登录名已被使用");
+    }
+    const passwordHash = await this.passwords.hash(input.password);
+    const updated = await this.prisma.account.update({
+      where: { id },
+      data: { loginName, passwordHash },
+    });
+    await this.auth.revokeAllSessions(id);
+    await this.audit.append({
+      actor,
+      hotelOwnerId: account.hotelOwnerId,
+      hotelId: account.hotelId,
+      branchId: account.branchId,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: id,
+      beforeSummary: { login_name: account.loginName },
+      afterSummary: {
+        purpose: "hotel.account.reset_credentials",
+        login_name: loginName,
+        role: account.role,
+      },
+    });
+    return { ...this.accountDto(updated), login_name: updated.loginName };
+  }
+
+  async deleteHotelAccount(actor: AuthPrincipal, id: string, confirmCascade: boolean) {
+    const account = await this.requireManagedHotelAccount(actor, id);
+    if (!this.canDeleteHotelAccount(actor, account)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权删除该账号");
+    }
+    if (account.id === actor.account_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "不能删除自己的账号");
+    }
+
+    let dependents: Array<{ id: string; role: string; loginName: string | null }> = [];
+    if (account.role === AccountRole.HOTEL_OWNER && this.isTopOps(actor)) {
+      dependents = await this.prisma.account.findMany({
+        where: {
+          hotelOwnerId: account.hotelOwnerId,
+          id: { not: account.id },
+          role: {
+            in: [
+              AccountRole.HOTEL_OWNER,
+              AccountRole.BRANCH_ADMIN,
+              AccountRole.STAFF,
+              AccountRole.AI,
+            ],
+          },
+          status: { not: "deleted" },
+        },
+        select: { id: true, role: true, loginName: true },
+      });
+      if (dependents.length > 0 && !confirmCascade) {
+        throw new PersistenceError(
+          ErrorReasonCode.VALIDATION_FAILED,
+          `删除酒店老板将同时删除该酒店下 ${dependents.length} 个账号，请确认后重试`,
+          {
+            needs_cascade_confirm: true,
+            dependent_count: dependents.length,
+            dependent_ids: dependents.map((row) => row.id),
+          },
+        );
+      }
+    } else if (account.role === AccountRole.BRANCH_ADMIN) {
+      dependents = await this.prisma.account.findMany({
+        where: {
+          createdByAdminId: account.id,
+          status: { not: "deleted" },
+        },
+        select: { id: true, role: true, loginName: true },
+      });
+      if (dependents.length > 0 && !confirmCascade) {
+        throw new PersistenceError(
+          ErrorReasonCode.VALIDATION_FAILED,
+          `删除酒店经理将同时删除其下 ${dependents.length} 个账号，请确认后重试`,
+          {
+            needs_cascade_confirm: true,
+            dependent_count: dependents.length,
+            dependent_ids: dependents.map((row) => row.id),
+          },
+        );
+      }
+    }
+
+    const targets = [account, ...dependents.map((row) => ({ id: row.id, loginName: row.loginName }))];
+    for (const target of targets) {
+      const current = await this.prisma.account.findUnique({ where: { id: target.id } });
+      if (!current || current.status === "deleted") continue;
+      await this.prisma.account.update({
+        where: { id: target.id },
+        data: {
+          status: "deleted",
+          loginName: `${current.loginName ?? "gone"}__deleted__${Date.now()}`,
+        },
+      });
+      await this.auth.revokeAllSessions(target.id);
+    }
+
+    await this.audit.append({
+      actor,
+      hotelOwnerId: account.hotelOwnerId,
+      hotelId: account.hotelId,
+      branchId: account.branchId,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: id,
+      beforeSummary: {
+        status: account.status,
+        login_name: account.loginName,
+        role: account.role,
+      },
+      afterSummary: {
+        purpose: "hotel.account.delete",
+        status: "deleted",
+        cascaded_count: dependents.length,
+      },
+    });
+
+    return {
+      id: account.id,
+      status: "deleted",
+      cascaded_count: dependents.length,
+      cascaded_ids: dependents.map((row) => row.id),
+    };
+  }
+
+  private async requireManagedHotelAccount(actor: AuthPrincipal, id: string) {
+    const account = await this.prisma.account.findUnique({ where: { id } });
+    if (!account || account.status === "deleted") {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "账号不存在");
+    }
+    if (this.isTopOps(actor)) {
+      if (this.platformRoles.has(account.role)) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "不能按酒店账号接口操作平台账号");
+      }
+      if (
+        account.role !== AccountRole.HOTEL_OWNER &&
+        account.role !== AccountRole.BRANCH_ADMIN &&
+        account.role !== AccountRole.STAFF &&
+        account.role !== AccountRole.AI
+      ) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "不支持的账号类型");
+      }
+      return account;
+    }
+    if (actor.role === AccountRole.HOTEL_OWNER) {
+      if (actor.hotel_owner_id !== account.hotelOwnerId) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能管理本酒店账号");
+      }
+      if (account.role === AccountRole.HOTEL_OWNER || this.platformRoles.has(account.role)) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "不能操作该账号");
+      }
+      return account;
+    }
+    if (actor.role === AccountRole.BRANCH_ADMIN) {
+      const decision = this.policies.canManageAccount(actor, {
+        id: account.id,
+        hotel_owner_id: account.hotelOwnerId,
+        hotel_id: account.hotelId,
+        branch_id: account.branchId,
+        role: account.role,
+        created_by_admin_id: account.createdByAdminId,
+      });
+      if (!decision.allowed) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, decision.reason);
+      }
+      return account;
+    }
+    throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权管理该账号");
+  }
+
+  private isTopOps(actor: AuthPrincipal) {
+    return actor.role === AccountRole.SYSTEM_ADMIN || actor.role === AccountRole.OPS_ADMIN;
+  }
+
+  private canPlatformManageHotelAccount(
+    actor: AuthPrincipal,
+    target: { id: string; role: string },
+  ) {
+    if (target.id === actor.account_id) return false;
+    if (!this.isTopOps(actor)) return false;
+    return (
+      target.role === AccountRole.HOTEL_OWNER ||
+      target.role === AccountRole.BRANCH_ADMIN ||
+      target.role === AccountRole.STAFF ||
+      target.role === AccountRole.AI
+    );
+  }
+
+  private canManageHotelAccountCredentials(
+    actor: AuthPrincipal,
+    target: { id: string; role: string; hotelOwnerId: string; createdByAdminId: string | null; branchId: string | null; hotelId: string | null },
+  ) {
+    if (this.canPlatformManageHotelAccount(actor, target)) return true;
+    if (target.id === actor.account_id) return false;
+    if (actor.role === AccountRole.HOTEL_OWNER) {
+      return (
+        actor.hotel_owner_id === target.hotelOwnerId &&
+        (target.role === AccountRole.BRANCH_ADMIN ||
+          target.role === AccountRole.STAFF ||
+          target.role === AccountRole.AI)
+      );
+    }
+    if (actor.role === AccountRole.BRANCH_ADMIN) {
+      return (
+        (target.role === AccountRole.STAFF || target.role === AccountRole.AI) &&
+        target.createdByAdminId === actor.account_id &&
+        target.branchId === actor.branch_id
+      );
+    }
+    return false;
+  }
+
+  private canDeleteHotelAccount(
+    actor: AuthPrincipal,
+    target: { id: string; role: string; hotelOwnerId: string; createdByAdminId: string | null; branchId: string | null },
+  ) {
+    return this.canManageHotelAccountCredentials(actor, {
+      ...target,
+      hotelId: null,
+    });
   }
 
   async getAccount(actor: AuthPrincipal, id: string) {

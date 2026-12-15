@@ -6,6 +6,7 @@ import {
   type LoginRequest,
   type LoginResponse,
   parseContract,
+  changePasswordRequestSchema,
   loginRequestSchema,
   refreshRequestSchema,
   registerRequestSchema,
@@ -55,6 +56,78 @@ export class AuthService {
     private readonly passwords: PasswordService,
     private readonly tokens: TokenService,
   ) {}
+
+  private assertLocalQuickLogin(remoteAddress?: string): void {
+    if (this.env.NODE_ENV === "production") {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "快速登录仅用于本机测试");
+    }
+    const address = remoteAddress ?? "";
+    const local =
+      address === "127.0.0.1" ||
+      address === "::1" ||
+      address === "::ffff:127.0.0.1" ||
+      address.endsWith("127.0.0.1");
+    if (!local) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "快速登录仅用于本机测试");
+    }
+  }
+
+  async listQuickAccounts(ownerLogin: string, remoteAddress?: string) {
+    this.assertLocalQuickLogin(remoteAddress);
+    const loginName = ownerLogin.trim();
+    const owner = await this.prisma.account.findFirst({
+      where: { loginName, role: AccountRole.HOTEL_OWNER },
+    });
+    if (!owner) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "没有找到这个酒店账号");
+    }
+    const accounts = await this.prisma.account.findMany({
+      where: {
+        hotelOwnerId: owner.hotelOwnerId,
+        status: AccountStatus.ACTIVE,
+        loginName: { not: null },
+        passwordHash: { not: null },
+      },
+      orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+      select: {
+        id: true,
+        loginName: true,
+        displayName: true,
+        role: true,
+      },
+    });
+    const rank: Record<string, number> = {
+      hotel_owner: 0,
+      branch_admin: 1,
+      staff: 2,
+      ai: 3,
+    };
+    return {
+      owner_login: loginName,
+      accounts: accounts
+        .slice()
+        .sort((left, right) => (rank[left.role] ?? 9) - (rank[right.role] ?? 9))
+        .map((account) => ({
+          account_id: account.id,
+          login_name: account.loginName,
+          display_name: account.displayName,
+          role: account.role,
+        })),
+    };
+  }
+
+  async quickLogin(accountId: string | undefined, remoteAddress?: string): Promise<LoginResponse> {
+    this.assertLocalQuickLogin(remoteAddress);
+    if (!accountId?.trim()) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "缺少账号");
+    }
+    const account = await this.prisma.account.findUnique({ where: { id: accountId.trim() } });
+    if (!account || !account.loginName || !account.passwordHash) {
+      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "账号不存在");
+    }
+    this.assertAccountActive(account);
+    return this.issueLogin(account, this.purposeForRole(account.role));
+  }
 
   async login(raw: unknown): Promise<LoginResponse> {
     const input = parseContract(loginRequestSchema, raw, "Invalid login request");
@@ -284,6 +357,50 @@ export class AuthService {
       where: { accountId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+  }
+
+  async changePassword(accountId: string, raw: unknown): Promise<{ ok: true }> {
+    const input = parseContract(changePasswordRequestSchema, raw, "Invalid change password request");
+    const account = await this.prisma.account.findUnique({ where: { id: accountId } });
+    if (!account) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Account not found");
+    }
+    this.assertAccountActive(account);
+    if (!account.passwordHash || !account.loginName) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "当前账号没有登录密码，无法修改");
+    }
+    const matched = await this.passwords.verify(input.current_password, account.passwordHash);
+    if (!matched) {
+      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "当前密码不正确");
+    }
+    if (input.current_password === input.new_password) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "新密码不能与当前密码相同");
+    }
+    const passwordHash = await this.passwords.hash(input.new_password);
+    await this.prisma.account.update({
+      where: { id: accountId },
+      data: { passwordHash },
+    });
+
+    // Kick other devices; keep current refresh session if provided.
+    if (input.refresh_token) {
+      const keepHash = this.tokens.hashRefreshToken(input.refresh_token);
+      await this.prisma.authSession.updateMany({
+        where: {
+          accountId,
+          revokedAt: null,
+          NOT: { refreshTokenHash: keepHash },
+        },
+        data: { revokedAt: new Date() },
+      });
+    } else {
+      await this.prisma.authSession.updateMany({
+        where: { accountId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+
+    return { ok: true };
   }
 
   /** Bump session_version to invalidate all outstanding access tokens. */

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
@@ -8,6 +8,56 @@ import { OrganizationService } from "./organization.service";
 @UseGuards(AuthGuard)
 export class OrganizationController {
   constructor(private readonly org: OrganizationService) {}
+
+  @Get("platform-accounts")
+  listPlatformAccounts(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.org.listPlatformAccounts(principal);
+  }
+
+  @Get("hotel-accounts")
+  listHotelAccounts(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.org.listHotelAccounts(principal);
+  }
+
+  @Post("platform-accounts")
+  createPlatformAccount(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Body()
+    body: {
+      display_name: string;
+      login_name: string;
+      password: string;
+      role: string;
+    },
+  ) {
+    return this.org.createPlatformAccount(principal, body);
+  }
+
+  @Post("platform-accounts/:id/reset-password")
+  resetPlatformAccountPassword(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { password: string },
+  ) {
+    return this.org.resetPlatformAccountPassword(principal, id, body.password);
+  }
+
+  @Post("platform-accounts/:id/reset-login")
+  resetPlatformAccountLogin(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { login_name: string },
+  ) {
+    return this.org.resetPlatformAccountLogin(principal, id, body.login_name);
+  }
+
+  @Delete("platform-accounts/:id")
+  deletePlatformAccount(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+  ) {
+    return this.org.deletePlatformAccount(principal, id);
+  }
 
   @Post("hotel-owners")
   createHotelOwner(
@@ -102,5 +152,32 @@ export class OrganizationController {
     @Body() body: { reason?: string },
   ) {
     return this.org.disableAccount(principal, id, body?.reason);
+  }
+
+  @Post("accounts/:id/reset-password")
+  resetAccountPassword(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { password: string },
+  ) {
+    return this.org.resetHotelAccountPassword(principal, id, body.password);
+  }
+
+  @Post("accounts/:id/reset-credentials")
+  resetAccountCredentials(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { login_name: string; password: string },
+  ) {
+    return this.org.resetHotelAccountCredentials(principal, id, body);
+  }
+
+  @Post("accounts/:id/delete")
+  deleteAccount(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { confirm_cascade?: boolean },
+  ) {
+    return this.org.deleteHotelAccount(principal, id, body?.confirm_cascade === true);
   }
 }
