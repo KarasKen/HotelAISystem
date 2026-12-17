@@ -6,6 +6,7 @@ import {
   type OrgBranchCreateRole,
   type Session,
 } from "@hotel/client-core";
+import { AiAvatarField } from "./AiAvatarField";
 import { AiVoicePicker } from "./AiVoicePicker";
 import { PasswordPair } from "./PasswordPair";
 
@@ -143,6 +144,7 @@ export function BranchAccountCreate(props: {
             ) : null}
           </>
         ) : null}
+        {state.showAiOptions ? <AiAvatarField avatar={state.avatar} /> : null}
         {state.showAiOptions ? (
           <AiVoicePicker
             picker={state.voicePicker}

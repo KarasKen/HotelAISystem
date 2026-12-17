@@ -4,6 +4,7 @@ import {
   type OrgAiGender,
   type OrgManagedAccount,
 } from "@hotel/client-core";
+import { AiAvatarField } from "./AiAvatarField";
 import { AiVoicePicker } from "./AiVoicePicker";
 
 /** 编辑已有 AI 账号：名称 / 音色 / 年龄 / 性别 / 身高 / 性格 / 房间号 */
@@ -79,6 +80,7 @@ export function AiAccountEditor(props: {
           />
         </label>
       ) : null}
+      <AiAvatarField avatar={state.avatar} />
       <AiVoicePicker
         picker={state.voicePicker}
         value={state.voiceSpeaker}

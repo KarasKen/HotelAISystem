@@ -4,6 +4,7 @@ import { useDraftState } from "../../drafts";
 import type { Session } from "../../session";
 import { useAiVoicePicker } from "./useAiVoicePicker";
 import { usePasswordFields } from "./usePasswordFields";
+import { useAiAvatar } from "./useAiAvatar";
 import {
   ORG_BRANCH_AI_KIND_OPTIONS,
   ORG_BRANCH_CREATE_ROLE_OPTIONS,
@@ -52,6 +53,16 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
     ORG_EMPTY_AI_PROFILE,
   );
   const voicePicker = useAiVoicePicker(draftKey, voiceSpeaker, setVoiceSpeaker);
+  const applyAiProfile = useCallback(
+    (patch: Partial<OrgAiProfileForm>) => setAiProfile((prev) => ({ ...prev, ...patch })),
+    [setAiProfile],
+  );
+  const avatar = useAiAvatar({
+    draftKey,
+    kind: aiKind,
+    profile: aiProfile,
+    applyProfile: applyAiProfile,
+  });
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -126,6 +137,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
                 height_cm: Number(aiProfile.heightCm),
                 personality: aiProfile.personality.trim(),
                 ...(aiKind === "room" ? { room_number: aiProfile.roomNumber.trim() } : {}),
+                ...(avatar.submitAvatarId ? { avatar_id: avatar.submitAvatarId } : {}),
               }
             : {}),
         },
@@ -134,6 +146,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
       setLoginName("");
       passwordFields.clear();
       setAiProfile(ORG_EMPTY_AI_PROFILE);
+      avatar.reset();
       setVoiceSpeaker(ORG_DEFAULT_AI_VOICE_SPEAKER_ID);
       setAiKind("room");
       setMessage(orgBranchCreateSuccessText(role, aiKind));
@@ -158,6 +171,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
     voiceSpeaker,
     aiKind,
     aiProfile,
+    avatar,
   ]);
 
   const description = isOwnerBranch
@@ -183,6 +197,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
     voiceSpeaker,
     setVoiceSpeaker,
     voicePicker,
+    avatar,
     genderOptions: ORG_AI_GENDER_OPTIONS,
     aiProfile,
     /** 客房 AI 才需要房间号 */

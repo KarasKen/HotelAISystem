@@ -83,9 +83,11 @@ export function useLoginForm(opts: {
     setError(null);
     try {
       if (mode === "account") {
-        const body: { login_name: string; password: string; hotel_id?: string } = {
+        // client=hotel：酒店侧各端只认酒店账号，系统管理员 / 运营账号从这里登不进来
+        const body: { login_name: string; password: string; hotel_id?: string; client: "hotel" } = {
           login_name: fields.loginName.trim(),
           password: fields.password,
+          client: "hotel",
         };
         if (fields.hotelPublicId.trim()) body.hotel_id = fields.hotelPublicId.trim();
         const res = await api<LoginResponse>("/v1/auth/login", {

@@ -493,6 +493,35 @@ export class LlmSettingsService implements OnModuleInit {
     return null;
   }
 
+  /**
+   * 生图（系统端 · 图片/数字人形象）所需的方舟凭据：接入点 + Key + 地址。
+   * 没配接入点或没有 Key 时返回 null，由调用方给出「请管理员先配置」的提示。
+   */
+  async resolveVolcanoImageCredentials(): Promise<{
+    endpoint: string;
+    apiKey: string;
+    baseUrl: string;
+  } | null> {
+    const endpoint = await this.resolveVolcanoEndpoint("system_image");
+    if (!endpoint) return null;
+    const row = await this.prisma.llmProviderSetting.findUnique({
+      where: { provider: "volcano" },
+    });
+    if (!row) return null;
+    let apiKey = "";
+    if (row.apiKeyCiphertext) {
+      try {
+        apiKey = decryptSecret(row.apiKeyCiphertext);
+      } catch {
+        this.logger.warn("failed to decrypt volcano api key");
+      }
+    }
+    if (!apiKey) apiKey = process.env.VOLCANO_API_KEY ?? "";
+    if (!apiKey) return null;
+    const baseUrl = (process.env.VOLCANO_BASE_URL || row.baseUrl).replace(/\/$/, "");
+    return { endpoint, apiKey, baseUrl };
+  }
+
   /** Build runtime provider from DB (+ env bootstrap fallback). */
   async resolveRuntimeProvider(): Promise<LlmProvider> {
     // 对客对话高频；缓存过短会导致几乎每轮都查库重建 provider

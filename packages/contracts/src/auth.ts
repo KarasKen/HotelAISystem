@@ -29,6 +29,12 @@ export const loginRequestSchema = z.object({
   password: z.string().min(1),
   /** System-assigned public hotel ID. Required for branch admin, staff, and AI login. */
   hotel_id: z.string().trim().min(1).max(128).optional(),
+  /**
+   * 登录入口。platform = 平台工作台（只允许系统管理员 / 运营 / 子运营）；
+   * hotel = 酒店侧各端（只允许酒店老板、分店经理、前台、服务员、AI），默认值。
+   * 两边的账号互相不能从对方入口登录。
+   */
+  client: z.enum(["hotel", "platform"]).optional(),
 });
 
 export const registerRequestSchema = z.object({

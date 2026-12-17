@@ -187,6 +187,8 @@ export type OrgManagedAi = {
   height_cm: number | null;
   personality: string | null;
   room_number: string | null;
+  /** 已生成的人设形象 id；没有则为空 */
+  avatar_id?: string | null;
 };
 
 /** 把后端 AI 数据转成可编辑表单（缺失项留空，保存时会被校验提示补全） */

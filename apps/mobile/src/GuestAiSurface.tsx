@@ -1,5 +1,5 @@
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { useGuestAi, type Session } from "@hotel/client-core";
+import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useAiAvatarImages, useGuestAi, type Session } from "@hotel/client-core";
 
 /** 对客 AI 单页（移动端）：逻辑全在 client-core 的 useGuestAi，这里只负责布局与渲染 */
 export function GuestAiSurface(props: {
@@ -9,6 +9,8 @@ export function GuestAiSurface(props: {
   aiKind?: string;
   /** 客房 AI：是否已开放住次 */
   stayOpen?: boolean | null;
+  /** AI 的人设形象 id（没生成过则为空，界面用姓氏首字占位） */
+  avatarId?: string | null;
 }) {
   const ai = useGuestAi({
     session: props.session,
@@ -16,13 +18,18 @@ export function GuestAiSurface(props: {
     stayOpen: props.stayOpen,
   });
   const notice = ai.currentNotice;
+  const art = useAiAvatarImages(props.avatarId);
 
   return (
     <View style={styles.shell}>
       <View style={styles.head}>
         <View style={styles.identity}>
-          <View style={[styles.avatar, ai.stayClosed ? styles.avatarClosed : null]}>
-            <Text style={styles.avatarText}>{ai.avatarLetter}</Text>
+          <View style={[styles.avatar, art.iconUrl ? styles.avatarImg : null, ai.stayClosed ? styles.avatarClosed : null]}>
+            {art.iconUrl ? (
+              <Image source={{ uri: art.iconUrl }} style={styles.avatarPic} resizeMode="cover" />
+            ) : (
+              <Text style={styles.avatarText}>{ai.avatarLetter}</Text>
+            )}
           </View>
           <View>
             <Text style={styles.title}>{ai.title}</Text>
@@ -39,21 +46,38 @@ export function GuestAiSurface(props: {
           {ai.turns.map((turn) => (
             <View key={turn.id} style={[styles.row, turn.role === "guest" ? styles.rowMine : null]}>
               {turn.role === "ai" ? (
-                <View style={[styles.avatar, styles.avatarMini]}>
-                  <Text style={styles.avatarText}>{ai.avatarLetter}</Text>
+                <View style={[styles.avatar, styles.avatarMini, art.iconUrl ? styles.avatarImg : null]}>
+                  {art.iconUrl ? (
+                    <Image source={{ uri: art.iconUrl }} style={styles.avatarPic} resizeMode="cover" />
+                  ) : (
+                    <Text style={styles.avatarText}>{ai.avatarLetter}</Text>
+                  )}
                 </View>
               ) : null}
               <View style={[styles.bubble, turn.role === "guest" ? styles.bubbleMine : styles.bubbleAi]}>
                 <Text>{turn.body}</Text>
+                {/* 气泡尾巴：AI 的朝右（对着立绘），客人的朝左 */}
+                <View style={[styles.tail, turn.role === "guest" ? styles.tailMine : styles.tailAi]} />
               </View>
             </View>
           ))}
           {ai.error ? <Text style={styles.error}>{ai.error}</Text> : null}
         </ScrollView>
-        <View style={styles.figure}>
-          <Text style={styles.figureLetter}>{ai.avatarLetter}</Text>
-          <Text style={styles.figureLabel}>{ai.figureLabel}</Text>
-        </View>
+        {art.portraitUrl ? (
+          <View style={styles.portrait}>
+            <Image
+              source={{ uri: art.portraitUrl }}
+              style={[styles.portraitPic, ai.stayClosed ? styles.portraitClosed : null]}
+              resizeMode="contain"
+            />
+            {ai.stayClosed ? <Text style={styles.portraitLabel}>{ai.figureLabel}</Text> : null}
+          </View>
+        ) : (
+          <View style={styles.figure}>
+            <Text style={styles.figureLetter}>{ai.avatarLetter}</Text>
+            <Text style={styles.figureLabel}>{ai.figureLabel}</Text>
+          </View>
+        )}
       </View>
 
       {notice ? (
@@ -140,6 +164,8 @@ const styles = StyleSheet.create({
   },
   avatarClosed: { backgroundColor: "#9aa3ad", opacity: 0.75 },
   avatarMini: { width: 28, height: 28 },
+  avatarImg: { backgroundColor: "#c9d6e2", overflow: "hidden" },
+  avatarPic: { width: "100%", height: "100%" },
   avatarText: { color: "white", fontWeight: "700" },
   title: { color: "white", fontWeight: "700", fontSize: 16 },
   sub: { color: "#c8c8c8", fontSize: 12 },
@@ -154,12 +180,23 @@ const styles = StyleSheet.create({
     borderColor: "#d8dee6",
   },
   closedBannerText: { color: "#5c6b7a", fontSize: 13, lineHeight: 18 },
-  stage: { flex: 1, flexDirection: "row" },
+  stage: { flex: 1, flexDirection: "row", paddingTop: 12 },
   messages: { flex: 1 },
   messagesBody: { padding: 12, gap: 10 },
-  row: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 10 },
-  rowMine: { justifyContent: "flex-end" },
+  // AI 的话靠右（贴着右侧立绘），客人的话靠左
+  row: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 10, justifyContent: "flex-end" },
+  rowMine: { justifyContent: "flex-start" },
   bubble: { maxWidth: "78%", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
+  tail: {
+    position: "absolute",
+    top: 12,
+    width: 0,
+    height: 0,
+    borderWidth: 7,
+    borderColor: "transparent",
+  },
+  tailAi: { right: -12, borderLeftColor: "white" },
+  tailMine: { left: -12, borderRightColor: "#c9e7b8" },
   bubbleAi: { backgroundColor: "white" },
   bubbleMine: { backgroundColor: "#c9e7b8" },
   figure: {
@@ -170,6 +207,21 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
+  },
+  // 立绘：透明底胸像，贴底、偏右
+  portrait: { width: "38%", justifyContent: "flex-end", alignItems: "center", paddingRight: 4, overflow: "hidden" },
+  portraitPic: { width: "100%", aspectRatio: 3 / 4, maxHeight: "100%" },
+  portraitClosed: { opacity: 0.6 },
+  portraitLabel: {
+    position: "absolute",
+    bottom: 10,
+    backgroundColor: "rgba(31,59,87,0.75)",
+    color: "white",
+    fontSize: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    borderRadius: 999,
+    overflow: "hidden",
   },
   figureLetter: { fontSize: 28, fontWeight: "700", color: "#1f3b57" },
   figureLabel: { fontSize: 12, color: "#5c6b7a" },

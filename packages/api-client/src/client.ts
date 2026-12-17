@@ -201,7 +201,13 @@ export class HotelApiClient {
     }
   }
 
-  login(body: { purpose?: string; login_name: string; password: string; hotel_id?: string }) {
+  login(body: {
+    purpose?: string;
+    login_name: string;
+    password: string;
+    hotel_id?: string;
+    client?: "hotel" | "platform";
+  }) {
     return this.request("POST", "/v1/auth/login", { body, auth: "none" });
   }
 

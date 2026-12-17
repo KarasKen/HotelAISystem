@@ -334,6 +334,7 @@ export class OrchestrationService {
           branchId: string;
           hotelId: string;
           serviceOpen: boolean;
+          avatarId: string | null;
         }
       | null = null;
     if (contact?.aiInstanceId) {
@@ -348,6 +349,7 @@ export class OrchestrationService {
           branchId: true,
           hotelId: true,
           serviceOpen: true,
+          avatarId: true,
         },
       });
     }
@@ -374,6 +376,7 @@ export class OrchestrationService {
           branchId: true,
           hotelId: true,
           serviceOpen: true,
+          avatarId: true,
         },
       });
     }
@@ -389,6 +392,7 @@ export class OrchestrationService {
       branch_id: instance.branchId,
       hotel_id: instance.hotelId,
       stay_open: stayOpen,
+      avatar_id: instance.avatarId,
     };
   }
 

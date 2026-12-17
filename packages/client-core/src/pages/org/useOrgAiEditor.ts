@@ -12,6 +12,7 @@ import {
   type OrgManagedAccount,
 } from "./orgRules";
 import { useAiVoicePicker } from "./useAiVoicePicker";
+import { useAiAvatar } from "./useAiAvatar";
 
 export type UseOrgAiEditorOptions = {
   /** 保存成功（外层负责刷新列表、收起编辑器、提示文案） */
@@ -50,6 +51,18 @@ export function useOrgAiEditor(account: OrgManagedAccount, options: UseOrgAiEdit
     [setProfile],
   );
 
+  const applyProfile = useCallback(
+    (patch: Partial<OrgAiProfileForm>) => setProfile((prev) => ({ ...prev, ...patch })),
+    [setProfile],
+  );
+  const avatar = useAiAvatar({
+    draftKey,
+    kind,
+    profile,
+    applyProfile,
+    initialAvatarId: ai?.avatar_id ?? null,
+  });
+
   const save = useCallback(async () => {
     setError(null);
     if (!displayName.trim()) {
@@ -73,6 +86,8 @@ export function useOrgAiEditor(account: OrgManagedAccount, options: UseOrgAiEdit
           height_cm: Number(profile.heightCm),
           personality: profile.personality.trim(),
           ...(kind === "room" ? { room_number: profile.roomNumber.trim() } : {}),
+          // undefined = 没动形象，不改；"" = 清除；id = 换成新形象
+          ...(avatar.submitAvatarId !== undefined ? { avatar_id: avatar.submitAvatarId } : {}),
         },
       });
       clearDrafts(draftKey);
@@ -82,7 +97,7 @@ export function useOrgAiEditor(account: OrgManagedAccount, options: UseOrgAiEdit
     } finally {
       setBusy(false);
     }
-  }, [api, account.id, displayName, voiceSpeaker, profile, kind, draftKey, onSaved]);
+  }, [api, account.id, displayName, voiceSpeaker, profile, kind, draftKey, onSaved, avatar.submitAvatarId]);
 
   /** 取消：丢弃草稿 */
   const cancel = useCallback(() => {
@@ -100,6 +115,7 @@ export function useOrgAiEditor(account: OrgManagedAccount, options: UseOrgAiEdit
     voiceSpeaker,
     setVoiceSpeaker,
     voicePicker,
+    avatar,
     genderOptions: ORG_AI_GENDER_OPTIONS,
     profile,
     setProfileField,

@@ -6,6 +6,7 @@ type AiMeResponse = {
   kind?: string;
   room_id?: string | null;
   stay_open?: boolean;
+  avatar_id?: string | null;
 } | null;
 
 type ProfileSnapshot = {
@@ -13,6 +14,7 @@ type ProfileSnapshot = {
   aiKind: string;
   roomId: string | undefined;
   stayOpen: boolean;
+  avatarId: string | null;
 };
 
 export type AiProfile = {
@@ -22,6 +24,8 @@ export type AiProfile = {
   aiKind: string | null;
   /** 客房 AI 是否已开放住次；前台/播报恒为 true；loading 时为 null */
   stayOpen: boolean | null;
+  /** 人设形象 id；没生成过形象为 null */
+  avatarId: string | null;
   /** 已合并画像里 room_id 的 session（传给 GuestAiSurface） */
   session: Session;
 };
@@ -59,12 +63,14 @@ export function useAiProfile(session: Session): AiProfile {
             aiKind: kind,
             roomId: profile.room_id || keepRoom,
             stayOpen,
+            avatarId: profile.avatar_id ?? null,
           };
           return prev &&
             prev.accountId === next.accountId &&
             prev.aiKind === next.aiKind &&
             prev.roomId === next.roomId &&
-            prev.stayOpen === next.stayOpen
+            prev.stayOpen === next.stayOpen &&
+            prev.avatarId === next.avatarId
             ? prev
             : next;
         });
@@ -96,7 +102,13 @@ export function useAiProfile(session: Session): AiProfile {
   );
 
   if (!current) {
-    return { status: "loading", aiKind: null, stayOpen: null, session: merged };
+    return { status: "loading", aiKind: null, stayOpen: null, avatarId: null, session: merged };
   }
-  return { status: "ready", aiKind: current.aiKind, stayOpen: current.stayOpen, session: merged };
+  return {
+    status: "ready",
+    aiKind: current.aiKind,
+    stayOpen: current.stayOpen,
+    avatarId: current.avatarId,
+    session: merged,
+  };
 }

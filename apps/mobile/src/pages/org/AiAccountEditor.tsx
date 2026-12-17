@@ -1,5 +1,6 @@
 import { Pressable, Text, TextInput, View } from "react-native";
 import { useOrgAiEditor, type OrgManagedAccount } from "@hotel/client-core";
+import { AiAvatarField } from "./AiAvatarField";
 import { AiVoicePicker } from "./AiVoicePicker";
 import { Field } from "./Field";
 import { orgStyles as styles } from "./orgStyles";
@@ -71,6 +72,7 @@ export function AiAccountEditor(props: {
           />
         </Field>
       ) : null}
+      <AiAvatarField avatar={state.avatar} />
       <AiVoicePicker
         picker={state.voicePicker}
         value={state.voiceSpeaker}

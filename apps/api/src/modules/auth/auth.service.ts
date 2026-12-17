@@ -33,6 +33,17 @@ const HOTEL_ID_LOGIN_ROLES = new Set<string>([
   AccountRole.AI,
 ]);
 
+/** 平台侧账号：只能从平台工作台（client=platform）登录，酒店侧各端一律不放行 */
+const PLATFORM_LOGIN_ROLES = [
+  AccountRole.SYSTEM_ADMIN,
+  AccountRole.OPS_ADMIN,
+  AccountRole.SUB_OPS_ADMIN,
+] as const;
+
+function isPlatformRole(role: string): boolean {
+  return (PLATFORM_LOGIN_ROLES as readonly string[]).includes(role);
+}
+
 const OWNER_LOGIN_ROLES = [
   AccountRole.HOTEL_OWNER,
   AccountRole.SYSTEM_ADMIN,
@@ -144,13 +155,23 @@ export class AuthService {
     if (!account || !account.loginName || !account.passwordHash) {
       throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "账号不存在");
     }
+    // 本机快速登录只给酒店侧账号用，平台账号任何情况下都不开这个口子
+    if (isPlatformRole(account.role)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "平台账号不支持快速登录");
+    }
     this.assertAccountActive(account);
     return this.issueLogin(account, this.purposeForRole(account.role));
   }
 
   async login(raw: unknown): Promise<LoginResponse> {
     const input = parseContract(loginRequestSchema, raw, "Invalid login request");
-    const account = await this.findAccountForLogin(input);
+    // 入口隔离：不声明 client 的一律按酒店侧处理（默认安全），平台账号不会被酒店侧各端登录
+    const client = input.client ?? "hotel";
+    const account = await this.findAccountForLogin(input, client);
+    if (isPlatformRole(account.role) !== (client === "platform")) {
+      // 双保险：即使上面的查找被改坏，也不让账号从错误的入口登录
+      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Invalid credentials");
+    }
     this.assertAccountActive(account);
     const purpose = input.purpose ?? this.purposeForRole(account.role);
     if (input.purpose) this.assertPurposeMatchesRole(input.purpose, account.role);
@@ -489,8 +510,19 @@ export class AuthService {
     };
   }
 
-  private async findAccountForLogin(input: LoginRequest): Promise<Account> {
+  private async findAccountForLogin(
+    input: LoginRequest,
+    client: "hotel" | "platform",
+  ): Promise<Account> {
     const loginName = input.login_name.trim();
+
+    // 平台工作台：只在平台账号里找（忽略 hotel_id），酒店账号不可能从这里登录
+    if (client === "platform") {
+      const platform = await this.matchPlatformLogin(loginName, input.password);
+      if (platform) return platform;
+      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Invalid credentials");
+    }
+
     const publicHotelId = input.hotel_id ? normalizePublicHotelId(input.hotel_id) : "";
 
     if (publicHotelId) {
@@ -529,11 +561,24 @@ export class AuthService {
     throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Invalid credentials");
   }
 
+  private async matchPlatformLogin(loginName: string, password: string): Promise<Account | null> {
+    const candidates = await this.prisma.account.findMany({
+      where: { loginName, role: { in: [...PLATFORM_LOGIN_ROLES] } },
+    });
+    for (const account of candidates) {
+      if (!account.passwordHash) continue;
+      const ok = await this.passwords.verify(password, account.passwordHash);
+      if (ok) return account;
+    }
+    return null;
+  }
+
+  /** 酒店侧「无酒店 ID」登录：只匹配酒店老板（不含平台账号，也不含需要酒店 ID 的下级角色） */
   private async matchOwnerLogin(loginName: string, password: string): Promise<Account | null> {
     const candidates = await this.prisma.account.findMany({
       where: {
         loginName,
-        role: { notIn: [...HOTEL_ID_LOGIN_ROLES] },
+        role: { notIn: [...HOTEL_ID_LOGIN_ROLES, ...PLATFORM_LOGIN_ROLES] },
       },
     });
     for (const account of candidates) {

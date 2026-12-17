@@ -22,6 +22,7 @@ export function AiSurfaceRouter(props: { session: Session; onLogout: () => void 
       onLogout={props.onLogout}
       {...(profile.aiKind ? { aiKind: profile.aiKind } : {})}
       stayOpen={profile.stayOpen}
+      avatarId={profile.avatarId}
     />
   );
 }

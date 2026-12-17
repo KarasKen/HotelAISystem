@@ -3,6 +3,7 @@ import type { AuthPrincipal } from "@hotel/contracts";
 import { AccountRole, AccountStatus, AiKind, ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { AiVoiceCatalogService } from "../voice/ai-voice-catalog.service";
+import { AiAvatarService } from "../ai-avatar/ai-avatar.service";
 import { AccessPolicyService } from "../access-control/access-policy.service";
 import { AuditActions, AuditService } from "../audit/audit.service";
 import { AuthService } from "../auth/auth.service";
@@ -21,6 +22,7 @@ export class OrganizationService implements OnModuleInit {
     private readonly auth: AuthService,
     private readonly passwords: PasswordService,
     private readonly voiceCatalog: AiVoiceCatalogService,
+    private readonly avatars: AiAvatarService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -629,6 +631,8 @@ export class OrganizationService implements OnModuleInit {
     personality?: string | null;
     /** 仅客房 AI：房间号（必填） */
     room_number?: string | null;
+    /** 仅 AI 账号：已生成的形象（ai_avatars.id），可空 */
+    avatar_id?: string | null;
   }) {
     if (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Staff cannot create accounts");
@@ -750,6 +754,8 @@ export class OrganizationService implements OnModuleInit {
         await this.assertRoomAvailableForAi(hotel.id, input.branch_id ?? "", aiRoomNumber, null);
       }
     }
+    const aiAvatarId = input.role === AccountRole.AI ? input.avatar_id?.trim() || null : null;
+    if (aiAvatarId) await this.avatars.assertBindable(hotel.id, aiAvatarId);
 
     // 老板在分店模式下建下级：尽量挂到该店经理名下，便于经理通讯录可见
     let createdByAdminId: string | null =
@@ -848,6 +854,7 @@ export class OrganizationService implements OnModuleInit {
               profileGender: aiProfile?.gender ?? null,
               profileHeightCm: aiProfile?.heightCm ?? null,
               profilePersonality: aiProfile?.personality ?? null,
+              avatarId: aiAvatarId,
               roomId,
               status: AccountStatus.ACTIVE,
             },
@@ -997,6 +1004,7 @@ export class OrganizationService implements OnModuleInit {
                 gender: instance.profileGender,
                 height_cm: instance.profileHeightCm,
                 personality: instance.profilePersonality,
+                avatar_id: instance.avatarId,
                 room_number: instance.room?.roomNumber ?? null,
               }
             : null,
@@ -1047,6 +1055,8 @@ export class OrganizationService implements OnModuleInit {
       height_cm?: number | string | null;
       personality?: string | null;
       room_number?: string | null;
+      /** 不传 = 不改；传 null / 空串 = 清除形象；传 id = 换成新形象 */
+      avatar_id?: string | null;
     },
   ) {
     const account = await this.requireManagedHotelAccount(actor, accountId);
@@ -1081,6 +1091,13 @@ export class OrganizationService implements OnModuleInit {
     const voiceSpeaker =
       input.voice_speaker === undefined ? instance.voiceSpeaker : input.voice_speaker?.trim() || null;
     await this.voiceCatalog.assertSelectable(voiceSpeaker, instance.voiceSpeaker);
+
+    // 形象：undefined 不改；空 = 清除；有值 = 换新（须属于本酒店）
+    const nextAvatarId =
+      input.avatar_id === undefined ? instance.avatarId : input.avatar_id?.trim() || null;
+    if (nextAvatarId && nextAvatarId !== instance.avatarId) {
+      await this.avatars.assertBindable(hotelId, nextAvatarId);
+    }
 
     // 房间：只有客房 AI 有房间号
     let nextRoomNumber: string | null = null;
@@ -1162,6 +1179,7 @@ export class OrganizationService implements OnModuleInit {
           profileGender: profile.gender,
           profileHeightCm: profile.heightCm,
           profilePersonality: profile.personality,
+          avatarId: nextAvatarId,
           roomId,
         },
       });
@@ -1173,6 +1191,10 @@ export class OrganizationService implements OnModuleInit {
         });
       }
     });
+    // 换了 / 清了形象：旧的没人用就删掉
+    if (instance.avatarId && instance.avatarId !== nextAvatarId) {
+      await this.avatars.deleteIfUnused(instance.avatarId);
+    }
 
     await this.audit.append({
       actor,

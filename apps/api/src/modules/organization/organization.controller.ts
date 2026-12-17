@@ -131,6 +131,8 @@ export class OrganizationController {
       personality?: string | null;
       /** 客房 AI 必填：房间号 */
       room_number?: string | null;
+      /** 已生成的形象 id（可空） */
+      avatar_id?: string | null;
     },
   ) {
     return this.org.createAccount(principal, body);
@@ -187,6 +189,7 @@ export class OrganizationController {
       height_cm?: number | string | null;
       personality?: string | null;
       room_number?: string | null;
+      avatar_id?: string | null;
     },
   ) {
     return this.org.updateAiAccount(principal, id, body ?? {});

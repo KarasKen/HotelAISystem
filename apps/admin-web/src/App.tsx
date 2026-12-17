@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { HotelAccountsPage } from "./features/accounts/HotelAccountsPage";
 import { PlatformAccountsPage } from "./features/accounts/PlatformAccountsPage";
+import { AvatarRulesPanel } from "./features/llm/AvatarRulesPanel";
 import { LlmProvidersPage } from "./features/llm/LlmProvidersPage";
 import { ChangePasswordPage } from "./features/security/ChangePasswordPage";
 import { api, setAccessToken, setAuthLostHandler } from "./lib/client";
@@ -148,6 +149,7 @@ export function App() {
         {page === "hotels" ? <HotelAccountsPage /> : null}
         {page === "accounts" ? <PlatformAccountsPage session={session} /> : null}
         {page === "llm" && canLlm ? <LlmProvidersPage /> : null}
+        {page === "llm" && canLlm ? <AvatarRulesPanel /> : null}
         {page === "profile" ? <ChangePasswordPage session={session} /> : null}
       </main>
     </div>
@@ -207,6 +209,8 @@ function LoginScreen(props: { onEnter: (session: PlatformSession) => void }) {
         body: {
           login_name: loginName.trim(),
           password,
+          // 平台工作台入口：服务端只在平台账号里认，酒店账号从这里登不进来
+          client: "platform",
         },
       });
       if (!isPlatformRole(res.account.role)) {

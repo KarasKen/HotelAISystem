@@ -1,6 +1,7 @@
 export * from "./orgRules";
 export * from "./aiVoices";
 export * from "./useAiVoicePicker";
+export * from "./useAiAvatar";
 export * from "./useOrgAiEditor";
 export * from "./useOrgFeedback";
 export * from "./useOrgPage";

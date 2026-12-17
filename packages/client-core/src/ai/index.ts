@@ -1,4 +1,5 @@
 export { useAiProfile, type AiProfile } from "./useAiProfile";
+export { useAiAvatarImages } from "./useAiAvatarImages";
 export { useGuestAi, type GuestAiView, type UseGuestAiOptions } from "./useGuestAi";
 export { useBroadcastAi, type BroadcastAiView, type BroadcastRow } from "./useBroadcastAi";
 export {

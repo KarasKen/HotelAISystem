@@ -206,6 +206,8 @@ model AIInstance {
   profileHeightCm     Int?     @map("profile_height_cm")
   /** 人设：性格描述 */
   profilePersonality  String?  @map("profile_personality")
+  /** 人设形象（ai_avatars.id）；没生成过则为空 */
+  avatarId            String?  @map("avatar_id")
   /**
    * 客房 AI 是否已「开放」服务（不依赖是否绑房）。
    * false=灰显、不连大模型；退房后回到 false，并归档任务/聊天。
@@ -220,12 +222,14 @@ model AIInstance {
   branch HotelBranch @relation(fields: [branchId], references: [id], onDelete: Restrict)
   createdByAdmin Account @relation("AICreatedByAdmin", fields: [createdByAdminId], references: [id], onDelete: Restrict)
   room   Room? @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  avatar AiAvatar? @relation(fields: [avatarId], references: [id], onDelete: SetNull)
 
   contacts Contact[]
   tasks    Task[] @relation("TaskSourceAI")
   bindingHistory AiBindingHistory[]
 
   @@index([hotelId, branchId])
+  @@index([avatarId])
   @@index([branchId, createdByAdminId])
   @@index([branchId, kind])
   @@index([roomId])
@@ -772,6 +776,42 @@ model LlmProviderSetting {
 
   @@index([isDefault, enabled])
   @@map("llm_provider_settings")
+}
+
+/// 平台级系统配置（键值，value 为 JSON）。目前用于 AI 形象生成总规矩（key = avatar_generation_rules）。
+/// 没有这一行时使用代码里的出厂默认；系统/运营管理员可在后台修改或恢复默认。
+model SystemSetting {
+  key                String   @id
+  value              Json
+  updatedByAccountId String?  @map("updated_by_account_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+/// AI 账号的人设形象（素材图，二次元正面全身）。生成后先是「未绑定」，
+/// 保存 AI 账号时才绑到 ai_instances.avatar_id；未绑定的超过一天会被清掉。
+model AiAvatar {
+  id                 String   @id @default(cuid())
+  hotelId            String   @map("hotel_id")
+  createdByAccountId String   @map("created_by_account_id")
+  mime               String
+  /// 胸像立绘（去掉白底的透明 PNG）
+  data               Bytes
+  /// 从胸像裁出的方形头像（256×256 透明 PNG）
+  iconData           Bytes?   @map("icon_data")
+  width              Int?
+  height             Int?
+  /// 生成时用的角色设定文字（不含总规矩），方便复查
+  description        String   @default("")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  instances AIInstance[]
+
+  @@index([hotelId])
+  @@index([createdAt])
+  @@map("ai_avatars")
 }
 
 /// 对客 AI 可选音色目录。种子来自 ai-voice-catalog.data.ts（启动时同步）；

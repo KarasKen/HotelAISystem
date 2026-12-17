@@ -1,4 +1,4 @@
-import { useGuestAi, type Session } from "@hotel/client-core";
+import { useAiAvatarImages, useGuestAi, type Session } from "@hotel/client-core";
 
 /** 对客 AI 单页（网页）：逻辑全在 client-core 的 useGuestAi，这里只负责布局与渲染 */
 export function GuestAiSurface(props: {
@@ -8,6 +8,8 @@ export function GuestAiSurface(props: {
   aiKind?: string;
   /** 客房 AI：是否已开放住次；未开放时不连大模型 */
   stayOpen?: boolean | null;
+  /** AI 的人设形象 id（没生成过则为空，界面用姓氏首字占位） */
+  avatarId?: string | null;
 }) {
   const ai = useGuestAi({
     session: props.session,
@@ -15,12 +17,15 @@ export function GuestAiSurface(props: {
     stayOpen: props.stayOpen,
   });
   const notice = ai.currentNotice;
+  const art = useAiAvatarImages(props.avatarId);
 
   return (
     <div className={`guest-ai-shell${ai.stayClosed ? " stay-closed" : ""}`} data-channel="web">
       <header className="guest-ai-head">
         <div className="guest-ai-identity">
-          <span className={`guest-ai-avatar${ai.stayClosed ? " closed" : ""}`}>{ai.avatarLetter}</span>
+          <span className={`guest-ai-avatar${ai.stayClosed ? " closed" : ""}${art.iconUrl ? " has-img" : ""}`}>
+            {art.iconUrl ? <img src={art.iconUrl} alt="" /> : ai.avatarLetter}
+          </span>
           <div>
             <strong>{ai.title}</strong>
             <div className="muted">{ai.subtitle}</div>
@@ -46,7 +51,11 @@ export function GuestAiSurface(props: {
         <div className="guest-ai-messages">
           {ai.turns.map((turn) => (
             <div key={turn.id} className={`guest-ai-row ${turn.role === "guest" ? "mine" : ""}`}>
-              {turn.role === "ai" ? <span className="guest-ai-avatar mini">{ai.avatarLetter}</span> : null}
+              {turn.role === "ai" ? (
+                <span className={`guest-ai-avatar mini${art.iconUrl ? " has-img" : ""}`}>
+                  {art.iconUrl ? <img src={art.iconUrl} alt="" /> : ai.avatarLetter}
+                </span>
+              ) : null}
               <div className={`guest-ai-bubble ${turn.role}`}>{turn.body}</div>
             </div>
           ))}
@@ -56,10 +65,17 @@ export function GuestAiSurface(props: {
           className={`guest-ai-figure ${ai.speaking ? "speaking" : ""} ${ai.voiceInputOn ? "listening" : ""}`}
           aria-hidden="true"
         >
-          <div className="guest-ai-figure-card">
-            <span>{ai.avatarLetter}</span>
-            <em>{ai.figureLabel}</em>
-          </div>
+          {art.portraitUrl ? (
+            <div className="guest-ai-portrait">
+              <img src={art.portraitUrl} alt="" draggable={false} />
+              {ai.stayClosed ? <em>{ai.figureLabel}</em> : null}
+            </div>
+          ) : (
+            <div className="guest-ai-figure-card">
+              <span>{ai.avatarLetter}</span>
+              <em>{ai.figureLabel}</em>
+            </div>
+          )}
         </aside>
       </div>
 
