@@ -800,6 +800,7 @@ export class OrganizationService implements OnModuleInit {
           departmentId: input.department_id ?? null,
           status: AccountStatus.ACTIVE,
           capabilities: [],
+          avatarId: aiAvatarId,
         },
       });
     });
@@ -990,6 +991,7 @@ export class OrganizationService implements OnModuleInit {
           ...this.accountDto(row),
           branch_display_name: row.branch?.displayName ?? null,
           login_name: row.loginName,
+          avatar_id: row.avatarId ?? instance?.avatarId ?? null,
           can_reset_password: canManage,
           can_reset_credentials: canManage,
           can_edit_ai: row.role === AccountRole.AI && Boolean(instance) && canManage,
@@ -1183,8 +1185,12 @@ export class OrganizationService implements OnModuleInit {
           roomId,
         },
       });
+      // 账号上的头像与 AI 实例的形象保持一致（聊天 / 通讯录读账号上的）
+      await tx.account.update({
+        where: { id: account.id },
+        data: { avatarId: nextAvatarId, ...(displayName !== account.displayName ? { displayName } : {}) },
+      });
       if (displayName !== account.displayName) {
-        await tx.account.update({ where: { id: account.id }, data: { displayName } });
         await tx.contact.updateMany({
           where: { accountId: account.id },
           data: { displayName },

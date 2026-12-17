@@ -173,7 +173,7 @@ export class ChatConversationsService {
       },
       orderBy: { createdAt: "desc" },
       take: Math.min(limit, 100),
-      include: { sender: { select: { displayName: true, role: true } } },
+      include: { sender: { select: { displayName: true, role: true, avatarId: true } } },
     });
     return rows.map((m) => ({
       message_id: m.id,
@@ -181,6 +181,7 @@ export class ChatConversationsService {
       sender_type: m.senderType,
       sender_account_id: m.senderAccountId,
       sender_display_name: m.sender?.displayName ?? m.senderType,
+      sender_avatar_id: m.sender?.avatarId ?? null,
       sender_role: m.sender?.role ?? m.senderType,
       body: m.body,
       action: m.action,

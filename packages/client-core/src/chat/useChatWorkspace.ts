@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "../client";
+import { useAvatarIcons, useMyAvatar } from "../avatars";
 import { avatarText, roleLabel } from "../labels";
 import type { Session } from "../session";
 import type { ChatContactMode, ChatTab, ChatTask } from "./types";
@@ -51,6 +52,7 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
   });
 
   const onOpened = useCallback(() => setTab("messages"), []);
+  const myAvatar = useMyAvatar(session);
 
   const convo = useChatConversation({
     session,
@@ -60,9 +62,19 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
     busy,
     setBusy,
     onOpened,
+    myAvatarId: myAvatar.avatarId,
   });
 
   const tasks = useChatTasks({ session, region, setError });
+
+  // 界面上出现的所有头像 id 合并成一次批量请求；没有 / 未加载的返回 null，界面回落到文字头像
+  const avatarUrlOf = useAvatarIcons([
+    myAvatar.avatarId,
+    ...inbox.people.map((person) => person.avatar_id),
+    ...inbox.sessionRows.map((row) => row.avatarId),
+    ...convo.messages.map((message) => message.avatarId),
+    ...tasks.pagedTasks.map((row) => row.aiAvatarId),
+  ]);
 
   const conversationId = convo.chat?.conversation_id ?? null;
 
@@ -149,6 +161,10 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
     setError,
     busy,
     meText: avatarText(session.displayName),
+    /** 我自己的头像图 */
+    meAvatarUrl: avatarUrlOf(myAvatar.avatarId),
+    /** 头像 id → 头像图地址（没有则 null，用文字头像） */
+    avatarUrlOf,
     roleText: roleLabel(session.role),
     isOwner: session.role === "hotel_owner",
     chatOpen,

@@ -1,5 +1,6 @@
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useChatWorkspace, type ChatTab, type Session } from "@hotel/client-core";
+import { Avatar } from "./Avatar";
 import { ChatPane } from "./chat/ChatPane";
 import { TaskBoard } from "./chat/TaskBoard";
 import { avatarColorStyle, styles } from "./chat/styles";
@@ -21,7 +22,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
     <View style={styles.shell}>
       <View style={styles.header}>
         <Pressable style={styles.me} accessibilityLabel="切换区域" onPress={ws.toggleRegionMenu}>
-          <Text style={styles.meText}>{ws.meText}</Text>
+          <Avatar url={ws.meAvatarUrl} text={ws.meText} style={styles.meAvatar} />
         </Pressable>
         <View style={styles.headerText}>
           <Text style={styles.channel}>App</Text>
@@ -67,9 +68,12 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
             {ws.sessions.map((row) => (
               <View key={row.key} style={[styles.row, row.pinned ? styles.pinned : null]}>
                 <Pressable style={styles.rowMainPress} onPress={() => void ws.openSession(row.session)}>
-                  <View style={[styles.avatar, avatarColorStyle(row.roleClass), row.closed ? styles.avatarClosed : null]}>
-                    <Text style={styles.avatarText}>{row.avatarText}</Text>
-                  </View>
+                  <Avatar
+                    url={ws.avatarUrlOf(row.avatarId)}
+                    text={row.avatarText}
+                    style={[styles.avatar, avatarColorStyle(row.roleClass)]}
+                    gray={row.closed}
+                  />
                   <View style={styles.rowMain}>
                     <Text style={styles.name}>
                       {row.pinned ? "置顶 · " : ""}
@@ -126,9 +130,12 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
                 <Text style={styles.muted}>{group.title}</Text>
                 {group.items.map((row) => (
                   <Pressable key={row.key} style={styles.row} onPress={() => void ws.openPerson(row.person)}>
-                    <View style={[styles.avatar, avatarColorStyle(row.roleClass), row.closed ? styles.avatarClosed : null]}>
-                      <Text style={styles.avatarText}>{row.avatarText}</Text>
-                    </View>
+                    <Avatar
+                      url={ws.avatarUrlOf(row.avatarId)}
+                      text={row.avatarText}
+                      style={[styles.avatar, avatarColorStyle(row.roleClass)]}
+                      gray={row.closed}
+                    />
                     <View style={styles.rowMain}>
                       <Text style={[styles.name, row.closed ? styles.nameClosed : null]}>{row.name}</Text>
                       <Text style={styles.muted}>{row.subtitle}</Text>

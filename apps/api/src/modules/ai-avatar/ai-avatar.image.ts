@@ -165,3 +165,11 @@ export async function processAvatarImage(source: Buffer): Promise<ProcessedAvata
 
   return { portrait, icon, width, height };
 }
+/** 真人上传的头像：自动旋正（EXIF）、居中裁成正方形、缩到 256×256 的 PNG。非图片会抛错 */
+export async function makeUploadedIcon(source: Buffer): Promise<Buffer> {
+  return sharp(source, { failOn: "error", limitInputPixels: 40_000_000 })
+    .rotate()
+    .resize(256, 256, { fit: "cover", position: "centre" })
+    .png()
+    .toBuffer();
+}

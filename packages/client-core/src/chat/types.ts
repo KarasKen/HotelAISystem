@@ -8,6 +8,8 @@ export type ChatPerson = {
   ai_kind?: string | null;
   stay_open?: boolean | null;
   display_name: string;
+  /** 头像 id；没有则用文字头像 */
+  avatar_id?: string | null;
   role: string;
   branch_id: string | null;
   branch_name: string | null;
@@ -19,6 +21,7 @@ export type ChatInboxSession = {
   kind: "direct" | "group" | "ai";
   conversation_id: string | null;
   title: string;
+  avatar_id?: string | null;
   subtitle: string;
   role: string;
   unread_count: number;
@@ -47,6 +50,7 @@ export type ChatThreadMessage = {
   message_id: string;
   sender_account_id: string | null;
   sender_display_name?: string;
+  sender_avatar_id?: string | null;
   body: string;
   action: string;
   created_at: string;
@@ -62,6 +66,7 @@ export type ChatTask = {
   branch_id?: string | null;
   branch_name?: string | null;
   source_ai_name?: string | null;
+  source_ai_avatar_id?: string | null;
   room_number?: string | null;
   summary?: string | null;
   created_at?: string | null;
@@ -75,6 +80,7 @@ export type ChatOpenConversation = {
   kind: string;
   can_send: boolean;
   peer_account_id?: string | null;
+  peer_avatar_id?: string | null;
   peer_ai_instance_id?: string | null;
   ai_kind?: string | null;
   stay_open?: boolean | null;
@@ -111,8 +117,10 @@ export type ChatSessionRowView = {
   isGroup: boolean;
   isAi: boolean;
   avatarText: string;
+  /** 头像图 id；没有则显示文字头像 */
+  avatarId: string | null;
   roleClass: string;
-  /** 客房 AI 未开放住次 → 头像灰显 */
+  /** 统一灰显（客房 AI 未开放住次）：文字头像和图片头像都置灰 */
   closed: boolean;
   /** 显示用置顶（用户置顶或服务端置顶） */
   pinned: boolean;
@@ -129,6 +137,7 @@ export type ChatPersonRowView = {
   person: ChatPerson;
   name: string;
   avatarText: string;
+  avatarId: string | null;
   roleClass: string;
   closed: boolean;
   subtitle: string;
@@ -143,6 +152,7 @@ export type ChatMessageView = {
   mine: boolean;
   senderName: string;
   avatarText: string;
+  avatarId: string | null;
   body: string;
   isTaskCard: boolean;
 };
@@ -185,6 +195,7 @@ export type ChatTaskRowView = {
   /** 来源 AI 名（可空） */
   aiName: string;
   aiAvatar: string;
+  aiAvatarId: string | null;
   aiTitle: string;
   roomNumber: string;
   roomBadge: string;

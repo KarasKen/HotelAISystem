@@ -1,5 +1,6 @@
 import { Pressable, Text, TextInput, View } from "react-native";
 import type { ChatWorkspace } from "@hotel/client-core";
+import { Avatar } from "../Avatar";
 import { styles } from "./styles";
 
 export function ChatPane({ ws }: { ws: ChatWorkspace }) {
@@ -51,12 +52,16 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
         </View>
       ))}
       {ws.messages.map((message) => (
-        <View
-          key={message.id}
-          style={[styles.bubble, message.isTaskCard ? styles.bubbleTask : null, message.mine ? styles.mine : null]}
-        >
-          {!message.mine ? <Text style={styles.muted}>{message.senderName}</Text> : null}
-          <Text>{message.body}</Text>
+        <View key={message.id} style={[styles.msgRow, message.mine ? styles.msgRowMine : null]}>
+          <Avatar
+            url={ws.avatarUrlOf(message.avatarId)}
+            text={message.avatarText}
+            style={[styles.msgAvatar, { backgroundColor: message.mine ? "#3d6b8c" : "#5c6b7a" }]}
+          />
+          <View style={[styles.bubble, message.isTaskCard ? styles.bubbleTask : null, message.mine ? styles.mine : null]}>
+            {!message.mine ? <Text style={styles.muted}>{message.senderName}</Text> : null}
+            <Text>{message.body}</Text>
+          </View>
         </View>
       ))}
       {ws.messages.length === 0 ? <Text style={styles.muted}>还没有消息。可以在这里沟通任务。</Text> : null}

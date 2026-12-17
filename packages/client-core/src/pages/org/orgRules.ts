@@ -174,6 +174,8 @@ export type OrgManagedAccount = {
   can_edit_ai?: boolean;
   can_delete?: boolean;
   cascade_delete?: boolean;
+  /** 头像 id（真人上传 / AI 形象）；没有则为空 */
+  avatar_id?: string | null;
   /** 仅 AI 账号：人设 / 房间号 / 音色 */
   ai?: OrgManagedAi | null;
 };
@@ -371,6 +373,7 @@ export type AccountRowView = {
   title: string;
   subtitle: string;
   avatar: string;
+  avatarId: string | null;
   canResetPassword: boolean;
   canResetCredentials: boolean;
   canEditAi: boolean;
@@ -392,6 +395,7 @@ export function toAccountRowView(item: OrgManagedAccount): AccountRowView {
     title: `${item.display_name} · ${roleLabel(item.role)}`,
     subtitle: `${item.login_name ?? "—"} · ${item.status}`,
     avatar: avatarText(item.display_name, "账"),
+    avatarId: item.avatar_id ?? item.ai?.avatar_id ?? null,
     canResetPassword,
     canResetCredentials,
     canEditAi,

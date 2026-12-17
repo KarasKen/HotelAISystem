@@ -131,6 +131,23 @@ export const orgStyles = StyleSheet.create({
   voiceItemSelected: { backgroundColor: "#e6eef7" },
   voiceName: { color: "#1c2430", fontSize: 14, fontWeight: "600" },
   voiceNotice: { color: "#b4541a", fontSize: 13 },
+  voiceCurrent: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: "#b9d3ea",
+    borderRadius: 10,
+    backgroundColor: "#eef5fb",
+  },
+  voicePage: {
+    borderWidth: 1,
+    borderColor: "#e4e9f0",
+    borderRadius: 10,
+    backgroundColor: "#fafbfd",
+  },
+  voicePager: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 12 },
   editorCard: {
     borderWidth: 1,
     borderColor: "#d5dbe3",

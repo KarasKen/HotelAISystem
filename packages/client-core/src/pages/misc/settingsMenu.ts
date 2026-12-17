@@ -26,7 +26,7 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
   const isOwner = role === "hotel_owner";
   const isOwnerOrBranch = isOwner || role === "branch_admin";
   const items: SettingsMenuItem[] = [
-    { id: "personal", title: "个人设置", subtitle: "修改自己的登录密码" },
+    { id: "personal", title: "个人设置", subtitle: "头像 · 修改登录密码" },
     { id: "home", title: "工作台概览", subtitle: null },
   ];
   if (isOwnerOrBranch) {

@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { useOrgAccountList, type Session } from "@hotel/client-core";
+import { Avatar } from "../../Avatar";
 import { AiAccountEditor } from "./AiAccountEditor";
 
 /** 酒店内账号列表：搜索 / 分店分组 / 分页 / 重置与删除 */
@@ -48,7 +49,7 @@ export function HotelManagedAccountList(props: {
                   <Fragment key={row.id}>
                   <div className="account-row">
                     <div className="account-main">
-                      <span className="account-avatar">{row.avatar}</span>
+                      <Avatar className="account-avatar" url={state.avatarUrlOf(row.avatarId)} text={row.avatar} />
                       <div>
                         <strong>{row.title}</strong>
                         <p className="muted">{row.subtitle}</p>

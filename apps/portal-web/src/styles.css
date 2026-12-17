@@ -129,6 +129,21 @@ button { cursor: pointer; }
 .password-input input { flex: 1; }
 .password-input .linkish { white-space: nowrap; }
 .voice-notice { color: #b4541a; font-size: 13px; margin: 0; }
+.voice-current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid #b9d3ea;
+  border-radius: 10px;
+  background: #eef5fb;
+}
+.voice-current-info { display: grid; gap: 2px; min-width: 0; }
+.voice-current-actions { display: flex; gap: 8px; align-items: center; }
+.voice-panel { display: grid; gap: 8px; margin-top: 6px; }
+.voice-pager { display: flex; align-items: center; justify-content: center; gap: 12px; }
 .avatar-preview-row { display: flex; gap: 14px; align-items: flex-end; flex-wrap: wrap; }
 .avatar-preview {
   display: block;
@@ -291,13 +306,6 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   font-weight: 700;
 }
 .guest-ai-avatar.mini { width: 28px; height: 28px; font-size: 12px; flex: none; }
-.guest-ai-avatar.has-img { background: #c9d6e2; overflow: hidden; }
-.guest-ai-avatar.has-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.guest-ai-avatar.closed {
-  background: #9aa3ad;
-  filter: grayscale(1);
-  opacity: 0.75;
-}
 .guest-ai-closed-banner {
   margin: 0 12px 12px;
   padding: 12px 14px;
@@ -306,10 +314,6 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   border: 1px solid #d8dee6;
   color: #5c6b7a;
   line-height: 1.45;
-}
-.guest-ai-shell.stay-closed .guest-ai-figure-card {
-  filter: grayscale(1);
-  opacity: 0.65;
 }
 .guest-ai-stage {
   display: grid;
@@ -381,7 +385,6 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   font-size: 12px;
   white-space: nowrap;
 }
-.guest-ai-shell.stay-closed .guest-ai-portrait img { filter: grayscale(1); opacity: 0.65; }
 .guest-ai-figure.listening .guest-ai-portrait img,
 .guest-ai-figure.speaking .guest-ai-portrait img {
   filter: drop-shadow(0 0 10px rgba(61, 126, 166, 0.65));
@@ -702,12 +705,13 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 .wx-avatar.ai { background: #6b5ea8; }
 .wx-avatar.group { background: #3f7f8c; }
 .wx-avatar.person { background: #5c6b7a; }
-.wx-avatar.closed {
-  background: #b0b6bf !important;
-  color: #eef0f3;
-  filter: grayscale(1);
-  opacity: 0.72;
-}
+/* 统一头像（Avatar 组件）：有图显示图，没图显示文字；灰显只此一套，图片和文字头像一样置灰 */
+.avatar { overflow: hidden; }
+.avatar.has-img { background: #d6dde5 !important; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-gray { filter: grayscale(1); opacity: 0.72; }
+.avatar-gray:not(.has-img) { background: #b0b6bf !important; color: #eef0f3; }
+.wx-me-avatar { width: 100%; height: 100%; border-radius: inherit; display: grid; place-items: center; }
 .wx-contact.closed strong { color: #8a929c; }
 .wx-contact.closed em { color: #a0a7b0; }
 .wx-badge {
@@ -988,6 +992,19 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   justify-content: center;
   font-weight: 700;
   flex-shrink: 0;
+}
+/* 个人设置里的头像编辑 */
+.avatar-edit { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.avatar-large {
+  width: 72px;
+  height: 72px;
+  border-radius: 12px;
+  background: #5c6b7a;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 28px;
+  font-weight: 700;
 }
 .action-strip {
   display: flex;

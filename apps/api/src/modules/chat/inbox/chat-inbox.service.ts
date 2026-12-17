@@ -36,6 +36,8 @@ type Person = {
   /** 客房 AI：是否已开放住次（未开放时头像灰显、不可连模型） */
   stay_open: boolean | null;
   display_name: string;
+  /** 头像（ai_avatars.id）；没有则为 null，界面回落到文字头像 */
+  avatar_id: string | null;
   role: string;
   branch_id: string | null;
   branch_name: string | null;
@@ -198,6 +200,7 @@ export class ChatInboxService {
     return {
       conversation_id: conversation.id,
       title: peer.display_name,
+      peer_avatar_id: peer.avatar_id,
       role: peer.role,
       kind: isAi ? "ai" : "direct",
       can_send: me?.canSend ?? false,
@@ -232,6 +235,7 @@ export class ChatInboxService {
     let aiInstanceId: string | null = null;
     let aiKind: string | null = null;
     let stayOpen: boolean | null = null;
+    let peerAvatarId: string | null = peer?.avatarId ?? null;
     if (conv.peerKey?.startsWith("ai:")) {
       aiInstanceId = conv.peerKey.split(":")[1] ?? null;
       kind = "ai";
@@ -252,6 +256,7 @@ export class ChatInboxService {
         if (matched) {
           aiInstanceId = matched.id;
           aiKind = matched.kind;
+          peerAvatarId = peerAvatarId ?? matched.avatarId ?? null;
           kind = "ai";
           role = AccountRole.AI;
           stayOpen = (matched.kind || "room") === "room" ? matched.serviceOpen : true;
@@ -261,6 +266,7 @@ export class ChatInboxService {
         const ai = await this.prisma.aIInstance.findUnique({ where: { id: aiInstanceId } });
         if (ai) {
           title = ai.displayName;
+          peerAvatarId = peerAvatarId ?? ai.avatarId ?? null;
           role = AccountRole.AI;
           kind = "ai";
           aiKind = ai.kind;
@@ -283,6 +289,7 @@ export class ChatInboxService {
       can_send:
         me?.canSend ?? (frontDeskCanSendAi || actor.role === AccountRole.HOTEL_OWNER),
       peer_account_id: peer?.id ?? null,
+      peer_avatar_id: peerAvatarId,
       peer_ai_instance_id: aiInstanceId,
       ai_kind: aiKind,
       stay_open: stayOpen,
@@ -381,6 +388,7 @@ export class ChatInboxService {
         kind: "ai",
         conversation_id: existing?.id ?? null,
         title: person.display_name,
+        avatar_id: person.avatar_id,
         subtitle: person.branch_name ?? "AI",
         role: AccountRole.AI,
         unread_count: me?.unreadCount ?? 0,
@@ -446,6 +454,7 @@ export class ChatInboxService {
         kind,
         conversation_id: conv.id,
         title,
+        avatar_id: isGroup ? null : (peerPerson?.avatar_id ?? peerMember?.account.avatarId ?? null),
         subtitle: isGroup ? "人员沟通" : (peerPerson?.branch_name ?? ""),
         role,
         unread_count: me?.unreadCount ?? 0,
@@ -528,6 +537,7 @@ export class ChatInboxService {
             ? stayOpenFor(aiKind, matched?.serviceOpen)
             : null,
         display_name: account.displayName,
+        avatar_id: account.avatarId ?? matched?.avatarId ?? null,
         role: account.role,
         branch_id: account.branchId,
         branch_name: account.branch?.displayName ?? null,
@@ -547,6 +557,7 @@ export class ChatInboxService {
         ai_kind: instance.kind,
         stay_open: stayOpenFor(instance.kind, instance.serviceOpen),
         display_name: instance.displayName,
+        avatar_id: instance.avatarId ?? null,
         role: AccountRole.AI,
         branch_id: instance.branchId,
         branch_name: instance.branch?.displayName ?? null,
@@ -929,6 +940,7 @@ export class ChatInboxService {
     return {
       conversation_id: conversation.id,
       title: peer.display_name,
+      peer_avatar_id: peer.avatar_id,
       role: peer.role,
       kind: "ai",
       can_send: me?.canSend ?? true,

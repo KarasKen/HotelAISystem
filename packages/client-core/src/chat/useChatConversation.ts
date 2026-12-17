@@ -27,11 +27,13 @@ export type UseChatConversationParams = {
   setBusy: (busy: boolean) => void;
   /** 打开会话后（切到「消息」页） */
   onOpened: () => void;
+  /** 我自己的头像 id（我发的消息显示我的头像） */
+  myAvatarId?: string | null;
 };
 
 /** 当前会话：消息、发送、开房/退房指令 */
 export function useChatConversation(params: UseChatConversationParams) {
-  const { session, people, fetchInbox, setError, busy, setBusy, onOpened } = params;
+  const { session, people, fetchInbox, setError, busy, setBusy, onOpened, myAvatarId } = params;
   const api = useApi();
   const { ui } = usePlatform();
   const [chat, setChat] = useState<ChatOpenConversation | null>(null);
@@ -318,11 +320,12 @@ export function useChatConversation(params: UseChatConversationParams) {
           mine,
           senderName: mine ? "" : senderName,
           avatarText: avatarText(mine ? session.displayName : (message.sender_display_name ?? "聊")),
+          avatarId: mine ? (myAvatarId ?? null) : (message.sender_avatar_id ?? null),
           body: message.body,
           isTaskCard: message.action === "task_card",
         };
       }),
-    [messages, session.accountId, session.displayName],
+    [messages, session.accountId, session.displayName, myAvatarId],
   );
 
   return {

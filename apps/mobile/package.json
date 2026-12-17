@@ -17,6 +17,7 @@
     "@hotel/client-core": "workspace:*",
     "@hotel/contracts": "workspace:*",
     "expo": "~54.0.20",
+    "expo-image-picker": "~17.0.11",
     "expo-status-bar": "~3.0.8",
     "react": "19.1.0",
     "react-dom": "19.1.0",

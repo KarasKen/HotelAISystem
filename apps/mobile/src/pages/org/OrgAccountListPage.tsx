@@ -1,5 +1,6 @@
 import { Pressable, Text, TextInput, View } from "react-native";
 import { useOrgAccountList, type Session } from "@hotel/client-core";
+import { Avatar } from "../../Avatar";
 import { AiAccountEditor } from "./AiAccountEditor";
 import { orgStyles as styles } from "./orgStyles";
 
@@ -41,9 +42,7 @@ export function OrgAccountListPage(props: {
             : group.rows.map((row) => (
                 <View key={row.id} style={styles.accountRow}>
                   <View style={styles.accountMain}>
-                    <View style={styles.accountAvatar}>
-                      <Text style={styles.accountAvatarText}>{row.avatar}</Text>
-                    </View>
+                    <Avatar url={state.avatarUrlOf(row.avatarId)} text={row.avatar} style={styles.accountAvatar} />
                     <View style={styles.accountMeta}>
                       <Text style={styles.settingsItemTitle}>{row.title}</Text>
                       <Text style={styles.muted}>{row.subtitle}</Text>

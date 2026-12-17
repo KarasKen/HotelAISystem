@@ -1,10 +1,11 @@
 import type { ChatRecycleChatView, ChatTaskRowView } from "@hotel/client-core";
+import { Avatar } from "../Avatar";
 
-export function TaskIdentity({ row }: { row: ChatTaskRowView }) {
+export function TaskIdentity({ row, avatarUrl }: { row: ChatTaskRowView; avatarUrl?: string | null }) {
   return (
     <>
       <span className="wx-task-identity" title={row.aiTitle} aria-label={row.aiName ? `来源 ${row.aiName}` : "未记录来源 AI"}>
-        <span className="wx-task-avatar">{row.aiAvatar}</span>
+        <Avatar className="wx-task-avatar" url={avatarUrl ?? null} text={row.aiAvatar} />
         <em className="wx-task-username">{row.aiName || "—"}</em>
       </span>
       <span className={`wx-task-room-badge${row.roomMissing ? " missing" : ""}`} title={row.roomTitle}>
@@ -18,13 +19,14 @@ export function TaskIdentity({ row }: { row: ChatTaskRowView }) {
 /** 一条任务：看板里带优先级与动作，归档视图里只读 */
 export function TaskRow(props: {
   row: ChatTaskRowView;
+  avatarUrl?: string | null;
   showPriority?: boolean;
   onAct?: (action: "accept" | "complete") => void;
 }) {
   const { row } = props;
   return (
     <article className="wx-task-row">
-      <TaskIdentity row={row} />
+      <TaskIdentity row={row} avatarUrl={props.avatarUrl ?? null} />
       <div className="wx-task-main">
         <div className="wx-task-title">
           <strong>{row.serviceName}</strong>

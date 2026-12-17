@@ -9,3 +9,4 @@ export * from "./chat";
 export * from "./pages/org";
 export * from "./pages/misc";
 export * from "./auth";
+export * from "./avatars";

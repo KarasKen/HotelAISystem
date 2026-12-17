@@ -1,4 +1,5 @@
 import { personalSettingsSummary, type Session } from "@hotel/client-core";
+import { AvatarPanel } from "./AvatarPanel";
 import { ChangePasswordPanel } from "./ChangePasswordPanel";
 
 export function PersonalSettingsPanel(props: { session: Session; onBack?: () => void }) {
@@ -14,6 +15,7 @@ export function PersonalSettingsPanel(props: { session: Session; onBack?: () => 
         <h2>{summary.title}</h2>
         <p className="muted">{summary.subtitle}</p>
       </section>
+      <AvatarPanel session={props.session} />
       <ChangePasswordPanel session={props.session} />
     </>
   );

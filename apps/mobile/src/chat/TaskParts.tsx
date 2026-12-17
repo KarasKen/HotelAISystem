@@ -1,10 +1,12 @@
 import { Pressable, Text, View } from "react-native";
 import type { ChatRecycleChatView, ChatTaskRowView } from "@hotel/client-core";
+import { Avatar } from "../Avatar";
 import { styles } from "./styles";
 
 /** 一条任务：看板里带优先级与动作，归档视图里只读 */
 export function TaskRow(props: {
   row: ChatTaskRowView;
+  avatarUrl?: string | null;
   showPriority?: boolean;
   onAct?: (action: "accept" | "complete") => void;
 }) {
@@ -13,9 +15,7 @@ export function TaskRow(props: {
   return (
     <View style={styles.taskRow}>
       <View style={styles.taskIdentity}>
-        <View style={[styles.avatar, styles.ai, styles.taskAvatar]}>
-          <Text style={styles.avatarText}>{row.aiAvatar}</Text>
-        </View>
+        <Avatar url={props.avatarUrl ?? null} text={row.aiAvatar} style={[styles.avatar, styles.ai, styles.taskAvatar]} />
         <Text style={styles.taskUsername} numberOfLines={1}>
           {row.aiName || "—"}
         </Text>

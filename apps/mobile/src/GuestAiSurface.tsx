@@ -1,4 +1,5 @@
 import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Avatar, avatarGrayStyle } from "./Avatar";
 import { useAiAvatarImages, useGuestAi, type Session } from "@hotel/client-core";
 
 /** 对客 AI 单页（移动端）：逻辑全在 client-core 的 useGuestAi，这里只负责布局与渲染 */
@@ -24,13 +25,7 @@ export function GuestAiSurface(props: {
     <View style={styles.shell}>
       <View style={styles.head}>
         <View style={styles.identity}>
-          <View style={[styles.avatar, art.iconUrl ? styles.avatarImg : null, ai.stayClosed ? styles.avatarClosed : null]}>
-            {art.iconUrl ? (
-              <Image source={{ uri: art.iconUrl }} style={styles.avatarPic} resizeMode="cover" />
-            ) : (
-              <Text style={styles.avatarText}>{ai.avatarLetter}</Text>
-            )}
-          </View>
+          <Avatar url={art.iconUrl} text={ai.avatarLetter} style={styles.avatar} gray={ai.stayClosed} />
           <View>
             <Text style={styles.title}>{ai.title}</Text>
             <Text style={styles.sub}>{ai.subtitle}</Text>
@@ -46,13 +41,12 @@ export function GuestAiSurface(props: {
           {ai.turns.map((turn) => (
             <View key={turn.id} style={[styles.row, turn.role === "guest" ? styles.rowMine : null]}>
               {turn.role === "ai" ? (
-                <View style={[styles.avatar, styles.avatarMini, art.iconUrl ? styles.avatarImg : null]}>
-                  {art.iconUrl ? (
-                    <Image source={{ uri: art.iconUrl }} style={styles.avatarPic} resizeMode="cover" />
-                  ) : (
-                    <Text style={styles.avatarText}>{ai.avatarLetter}</Text>
-                  )}
-                </View>
+                <Avatar
+                  url={art.iconUrl}
+                  text={ai.avatarLetter}
+                  style={[styles.avatar, styles.avatarMini]}
+                  gray={ai.stayClosed}
+                />
               ) : null}
               <View style={[styles.bubble, turn.role === "guest" ? styles.bubbleMine : styles.bubbleAi]}>
                 <Text>{turn.body}</Text>
@@ -67,7 +61,7 @@ export function GuestAiSurface(props: {
           <View style={styles.portrait}>
             <Image
               source={{ uri: art.portraitUrl }}
-              style={[styles.portraitPic, ai.stayClosed ? styles.portraitClosed : null]}
+              style={[styles.portraitPic, ai.stayClosed ? avatarGrayStyle : null]}
               resizeMode="contain"
             />
             {ai.stayClosed ? <Text style={styles.portraitLabel}>{ai.figureLabel}</Text> : null}
@@ -162,11 +156,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  avatarClosed: { backgroundColor: "#9aa3ad", opacity: 0.75 },
   avatarMini: { width: 28, height: 28 },
-  avatarImg: { backgroundColor: "#c9d6e2", overflow: "hidden" },
-  avatarPic: { width: "100%", height: "100%" },
-  avatarText: { color: "white", fontWeight: "700" },
   title: { color: "white", fontWeight: "700", fontSize: 16 },
   sub: { color: "#c8c8c8", fontSize: 12 },
   logout: { color: "#9ad0a8" },
@@ -211,7 +201,6 @@ const styles = StyleSheet.create({
   // 立绘：透明底胸像，贴底、偏右
   portrait: { width: "38%", justifyContent: "flex-end", alignItems: "center", paddingRight: 4, overflow: "hidden" },
   portraitPic: { width: "100%", aspectRatio: 3 / 4, maxHeight: "100%" },
-  portraitClosed: { opacity: 0.6 },
   portraitLabel: {
     position: "absolute",
     bottom: 10,

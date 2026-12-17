@@ -1,5 +1,6 @@
 import type { Session } from "@hotel/client-core";
 import { useChatWorkspace, type ChatTab } from "@hotel/client-core";
+import { Avatar } from "./Avatar";
 import { ChatPane } from "./chat/ChatPane";
 import { TaskBoard } from "./chat/TaskBoard";
 import { SettingsMenu } from "./pages/misc/SettingsMenu";
@@ -49,7 +50,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
             aria-expanded={ws.regionOpen}
             onClick={ws.toggleRegionMenu}
           >
-            {ws.meText}
+            <Avatar className="wx-me-avatar" url={ws.meAvatarUrl} text={ws.meText} />
           </button>
           <span className="wx-region-label">{ws.regionLabel}</span>
           {regionMenu}
@@ -108,12 +109,13 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
             {ws.sessions.map((row) => (
               <li key={row.key}>
                 <button type="button" className={row.pinned ? "pinned" : ""} onClick={() => void ws.openSession(row.session)}>
-                  <span
-                    className={`wx-avatar ${row.roleClass}${row.closed ? " closed" : ""}`}
+                  <Avatar
+                    className={`wx-avatar ${row.roleClass}`}
+                    url={ws.avatarUrlOf(row.avatarId)}
+                    text={row.avatarText}
+                    gray={row.closed}
                     title={row.closed ? "未开放住次" : undefined}
-                  >
-                    {row.avatarText}
-                  </span>
+                  />
                   <span className="wx-row-main">
                     <span className="wx-row-top">
                       <strong>{row.title}</strong>
@@ -174,12 +176,13 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                     className={`wx-contact${row.closed ? " closed" : ""}`}
                     onClick={() => void ws.openPerson(row.person)}
                   >
-                    <span
-                      className={`wx-avatar ${row.roleClass}${row.closed ? " closed" : ""}`}
+                    <Avatar
+                      className={`wx-avatar ${row.roleClass}`}
+                      url={ws.avatarUrlOf(row.avatarId)}
+                      text={row.avatarText}
+                      gray={row.closed}
                       title={row.closed ? "未开放住次" : undefined}
-                    >
-                      {row.avatarText}
-                    </span>
+                    />
                     <span>
                       <strong>{row.name}</strong>
                       <em>{row.subtitle}</em>

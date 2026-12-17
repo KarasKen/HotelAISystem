@@ -28,7 +28,7 @@ export function TaskBoard({ ws }: { ws: ChatWorkspace }) {
       ) : null}
       <div className="wx-task-list">
         {ws.pagedTasks.map((row) => (
-          <TaskRow key={row.id} row={row} showPriority onAct={(action) => void ws.actOnTask(row.task, action)} />
+          <TaskRow key={row.id} row={row} avatarUrl={ws.avatarUrlOf(row.aiAvatarId)} showPriority onAct={(action) => void ws.actOnTask(row.task, action)} />
         ))}
       </div>
       {ws.visibleTaskCount === 0 ? <p className="muted">当前没有可见任务。</p> : null}

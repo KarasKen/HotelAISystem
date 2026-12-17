@@ -1,3 +1,4 @@
+import { Avatar } from "./Avatar";
 import { useAiAvatarImages, useGuestAi, type Session } from "@hotel/client-core";
 
 /** 对客 AI 单页（网页）：逻辑全在 client-core 的 useGuestAi，这里只负责布局与渲染 */
@@ -23,9 +24,7 @@ export function GuestAiSurface(props: {
     <div className={`guest-ai-shell${ai.stayClosed ? " stay-closed" : ""}`} data-channel="web">
       <header className="guest-ai-head">
         <div className="guest-ai-identity">
-          <span className={`guest-ai-avatar${ai.stayClosed ? " closed" : ""}${art.iconUrl ? " has-img" : ""}`}>
-            {art.iconUrl ? <img src={art.iconUrl} alt="" /> : ai.avatarLetter}
-          </span>
+          <Avatar className="guest-ai-avatar" url={art.iconUrl} text={ai.avatarLetter} gray={ai.stayClosed} />
           <div>
             <strong>{ai.title}</strong>
             <div className="muted">{ai.subtitle}</div>
@@ -52,9 +51,12 @@ export function GuestAiSurface(props: {
           {ai.turns.map((turn) => (
             <div key={turn.id} className={`guest-ai-row ${turn.role === "guest" ? "mine" : ""}`}>
               {turn.role === "ai" ? (
-                <span className={`guest-ai-avatar mini${art.iconUrl ? " has-img" : ""}`}>
-                  {art.iconUrl ? <img src={art.iconUrl} alt="" /> : ai.avatarLetter}
-                </span>
+                <Avatar
+                  className="guest-ai-avatar mini"
+                  url={art.iconUrl}
+                  text={ai.avatarLetter}
+                  gray={ai.stayClosed}
+                />
               ) : null}
               <div className={`guest-ai-bubble ${turn.role}`}>{turn.body}</div>
             </div>
@@ -67,11 +69,16 @@ export function GuestAiSurface(props: {
         >
           {art.portraitUrl ? (
             <div className="guest-ai-portrait">
-              <img src={art.portraitUrl} alt="" draggable={false} />
+              <img
+                src={art.portraitUrl}
+                alt=""
+                draggable={false}
+                className={ai.stayClosed ? "avatar-gray" : undefined}
+              />
               {ai.stayClosed ? <em>{ai.figureLabel}</em> : null}
             </div>
           ) : (
-            <div className="guest-ai-figure-card">
+            <div className={`guest-ai-figure-card${ai.stayClosed ? " avatar-gray" : ""}`}>
               <span>{ai.avatarLetter}</span>
               <em>{ai.figureLabel}</em>
             </div>

@@ -43,6 +43,7 @@ export class TaskQueryService {
         sourceAi: {
           select: {
             displayName: true,
+            avatarId: true,
             contacts: {
               where: { accountId: { not: null } },
               take: 1,
@@ -75,6 +76,7 @@ export class TaskQueryService {
         sourceAi: {
           select: {
             displayName: true,
+            avatarId: true,
             contacts: {
               where: { accountId: { not: null } },
               take: 1,
@@ -403,6 +405,7 @@ export class TaskQueryService {
       room?: { roomNumber: string; displayName: string } | null;
       sourceAi?: {
         displayName: string;
+        avatarId?: string | null;
         contacts?: Array<{
           account: { displayName: string } | null;
         }>;
@@ -433,6 +436,7 @@ export class TaskQueryService {
       ...base,
       branch_name: task.branch?.displayName ?? null,
       source_ai_name: sourceAiName,
+      source_ai_avatar_id: task.sourceAi?.avatarId ?? null,
       room_number: roomNumber,
       summary,
     };

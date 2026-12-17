@@ -79,6 +79,7 @@ export class ArchiveService {
         sourceAi: {
           select: {
             displayName: true,
+            avatarId: true,
             contacts: {
               where: { accountId: { not: null } },
               take: 1,
@@ -182,6 +183,7 @@ export class ArchiveService {
         sourceAi: {
           select: {
             displayName: true,
+            avatarId: true,
             contacts: {
               where: { accountId: { not: null } },
               take: 1,
@@ -305,6 +307,7 @@ export class ArchiveService {
     branch?: { displayName: string } | null;
     sourceAi?: {
       displayName: string;
+      avatarId?: string | null;
       contacts?: Array<{
         account: { displayName: string } | null;
       }>;
@@ -340,6 +343,7 @@ export class ArchiveService {
       room_number: task.room?.roomNumber ?? task.room?.displayName ?? null,
       stay_id: task.stayId,
       source_ai_name: sourceAiName,
+      source_ai_avatar_id: task.sourceAi?.avatarId ?? null,
       summary,
       archive_status: task.archiveStatus,
       recycled_at: task.recycledAt?.toISOString() ?? null,

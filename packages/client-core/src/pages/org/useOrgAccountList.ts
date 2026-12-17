@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAvatarIcons } from "../../avatars";
 import { errorMessage, useApi, usePlatform } from "../../client";
 import { useDraftState } from "../../drafts";
 import type { Session } from "../../session";
@@ -105,6 +106,9 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
     [pageItems, collapsedMap],
   );
 
+  /** 当前页账号头像（没有头像则界面显示文字头像） */
+  const avatarUrlOf = useAvatarIcons(pageItems.map((item) => item.avatar_id ?? item.ai?.avatar_id));
+
   // 编辑 AI：同一时间只展开一个编辑器
   // 编辑状态也进草稿：切页回来，编辑器还开着、改了一半的内容也在
   const [editingId, setEditingId] = useDraftState<string | null>(
@@ -203,6 +207,7 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
     query,
     setQuery,
     groups,
+    avatarUrlOf,
     totalCount: filtered.length,
     hasResults: filtered.length > 0,
     toggleGroup,

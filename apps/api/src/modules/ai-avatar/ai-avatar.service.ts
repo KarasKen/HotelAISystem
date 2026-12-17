@@ -7,7 +7,7 @@ import { AuditActions, AuditService } from "../audit/audit.service";
 import { LlmSettingsService } from "../llm/llm-settings.service";
 import { AvatarRulesService } from "../system-settings/avatar-rules.service";
 import { PrismaService } from "../../prisma/prisma.service";
-import { processAvatarImage } from "./ai-avatar.image";
+import { makeUploadedIcon, processAvatarImage } from "./ai-avatar.image";
 import {
   buildCharacterDescription,
   completeProfile,
@@ -186,6 +186,7 @@ export class AiAvatarService {
         where: {
           createdAt: { lt: new Date(Date.now() - ORPHAN_TTL_MS) },
           instances: { none: {} },
+          accounts: { none: {} },
         },
       });
     } catch (error) {
@@ -332,7 +333,102 @@ export class AiAvatarService {
   async deleteIfUnused(avatarId: string | null | undefined) {
     if (!avatarId) return;
     await this.prisma.aiAvatar.deleteMany({
-      where: { id: avatarId, instances: { none: {} } },
+      where: { id: avatarId, instances: { none: {} }, accounts: { none: {} } },
     });
+  }
+
+  /**
+   * 批量取头像小图（聊天 / 通讯录列表用）。只返回本酒店的；取不到的 id 直接略过，前端回落到文字头像。
+   * 旧版没有头像小图的形象会顺手升级。
+   */
+  async batchIcons(actor: AuthPrincipal, rawIds: string[]) {
+    const ids = [...new Set((Array.isArray(rawIds) ? rawIds : []).filter((x) => typeof x === "string" && x))].slice(
+      0,
+      80,
+    );
+    if (ids.length === 0) return { items: [] as Array<{ avatar_id: string; data_url: string }> };
+    const rows = await this.prisma.aiAvatar.findMany({
+      where: { id: { in: ids }, ...(actor.hotel_id ? { hotelId: actor.hotel_id } : {}) },
+    });
+    const items: Array<{ avatar_id: string; data_url: string }> = [];
+    for (const original of rows) {
+      const row = original.iconData ? original : ((await this.upgradeLegacy(original.id)) ?? original);
+      if (!row.iconData) continue;
+      items.push({
+        avatar_id: row.id,
+        data_url: `data:image/png;base64,${Buffer.from(row.iconData as Uint8Array).toString("base64")}`,
+      });
+    }
+    return { items };
+  }
+
+  private assertCanHaveOwnAvatar(actor: AuthPrincipal) {
+    if (actor.role === AccountRole.AI) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "AI 账号的形象请在组织管理里生成");
+    }
+    if (!actor.hotel_id) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "当前账号不属于某家酒店，暂不支持设置头像");
+    }
+  }
+
+  /** 我当前的头像（没有则 avatar_id 为 null） */
+  async getMyAvatar(actor: AuthPrincipal) {
+    const account = await this.prisma.account.findUnique({
+      where: { id: actor.account_id },
+      select: { avatarId: true },
+    });
+    if (!account?.avatarId) return { avatar_id: null as string | null, data_url: null as string | null };
+    const icon = await this.batchIcons(actor, [account.avatarId]);
+    const hit = icon.items[0];
+    return { avatar_id: account.avatarId, data_url: hit?.data_url ?? null };
+  }
+
+  /** 真人账号上传自己的头像：裁成 256 方形 PNG，替换旧头像 */
+  async uploadMyAvatar(actor: AuthPrincipal, dataUrl: string) {
+    this.assertCanHaveOwnAvatar(actor);
+    const match = /^data:image\/(png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl.trim());
+    if (!match) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请选择 PNG / JPG / WebP 图片");
+    }
+    const source = Buffer.from((match[2] as string).replace(/\s+/g, ""), "base64");
+    if (source.length === 0 || source.length > 1_500_000) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "图片太大了，请换一张小一点的（1.5MB 以内）");
+    }
+    let icon: Buffer;
+    try {
+      icon = await makeUploadedIcon(source);
+    } catch {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "这张图片无法识别，请换一张");
+    }
+    const previous = await this.prisma.account.findUnique({
+      where: { id: actor.account_id },
+      select: { avatarId: true },
+    });
+    const row = await this.prisma.aiAvatar.create({
+      data: {
+        hotelId: actor.hotel_id as string,
+        createdByAccountId: actor.account_id,
+        mime: "image/png",
+        data: new Uint8Array(icon),
+        iconData: new Uint8Array(icon),
+        width: 256,
+        height: 256,
+        description: "upload",
+      },
+    });
+    await this.prisma.account.update({ where: { id: actor.account_id }, data: { avatarId: row.id } });
+    await this.deleteIfUnused(previous?.avatarId);
+    return { avatar_id: row.id, data_url: `data:image/png;base64,${icon.toString("base64")}` };
+  }
+
+  async clearMyAvatar(actor: AuthPrincipal) {
+    this.assertCanHaveOwnAvatar(actor);
+    const previous = await this.prisma.account.findUnique({
+      where: { id: actor.account_id },
+      select: { avatarId: true },
+    });
+    await this.prisma.account.update({ where: { id: actor.account_id }, data: { avatarId: null } });
+    await this.deleteIfUnused(previous?.avatarId);
+    return { avatar_id: null as string | null, data_url: null as string | null };
   }
 }

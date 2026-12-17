@@ -16,7 +16,40 @@ export class AiAvatarController {
   }
 
   @Get(":id")
-  get(@CurrentPrincipal() principal: AuthPrincipal, @Param("id") id: string) {
-    return this.avatars.getDataUrl(principal, id);
+  get(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Query("variant") variant?: string,
+  ) {
+    return this.avatars.getDataUrl(principal, id, variant === "icon" ? "icon" : "portrait");
+  }
+}
+
+/** 所有账号通用的头像接口：批量取头像、真人账号的自助上传 */
+@Controller("v1")
+@UseGuards(AuthGuard)
+export class AccountAvatarController {
+  constructor(private readonly avatars: AiAvatarService) {}
+
+  /** 批量取头像小图（聊天 / 通讯录列表用），同酒店范围内 */
+  @Post("avatars/icons")
+  icons(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: { avatar_ids?: string[] }) {
+    return this.avatars.batchIcons(principal, body?.avatar_ids ?? []);
+  }
+
+  @Get("account/avatar")
+  mine(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.avatars.getMyAvatar(principal);
+  }
+
+  /** 上传自己的头像（前端先压到 512 以内；服务端裁成 256 方形） */
+  @Post("account/avatar")
+  upload(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: { data_url?: string }) {
+    return this.avatars.uploadMyAvatar(principal, body?.data_url ?? "");
+  }
+
+  @Post("account/avatar/clear")
+  clear(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.avatars.clearMyAvatar(principal);
   }
 }

@@ -149,6 +149,8 @@ model Account {
   status           String   @default("active")
   sessionVersion   Int      @default(0) @map("session_version")
   capabilities     String[] @default([])
+  /// 头像（ai_avatars.id）。真人账号上传的头像、AI 账号生成的形象，统一放这里
+  avatarId         String?  @map("avatar_id")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
@@ -158,6 +160,7 @@ model Account {
   department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   createdByAdmin Account? @relation("AccountCreatedBy", fields: [createdByAdminId], references: [id], onDelete: Restrict)
   createdAccounts Account[] @relation("AccountCreatedBy")
+  avatar     AiAvatar?   @relation(fields: [avatarId], references: [id], onDelete: SetNull)
 
   aiInstancesCreated AIInstance[] @relation("AICreatedByAdmin")
   contactsAsAccount  Contact[]    @relation("ContactAccount")
@@ -179,6 +182,7 @@ model Account {
   @@index([hotelOwnerId, hotelId, branchId])
   @@index([branchId, createdByAdminId])
   @@index([role, status])
+  @@index([avatarId])
   @@map("accounts")
 }
 
@@ -790,8 +794,8 @@ model SystemSetting {
   @@map("system_settings")
 }
 
-/// AI 账号的人设形象（素材图，二次元正面全身）。生成后先是「未绑定」，
-/// 保存 AI 账号时才绑到 ai_instances.avatar_id；未绑定的超过一天会被清掉。
+/// 头像 / 形象图。AI 账号：生成的二次元胸像立绘 + 头像；真人账号：自己上传的头像（data 与 icon_data 同为方形小图）。
+/// 生成后先是「未绑定」，保存账号时才绑到 accounts.avatar_id / ai_instances.avatar_id；未绑定的超过一天会被清掉。
 model AiAvatar {
   id                 String   @id @default(cuid())
   hotelId            String   @map("hotel_id")
@@ -808,6 +812,7 @@ model AiAvatar {
   createdAt          DateTime @default(now()) @map("created_at")
 
   instances AIInstance[]
+  accounts  Account[]
 
   @@index([hotelId])
   @@index([createdAt])

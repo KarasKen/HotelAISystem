@@ -1,4 +1,5 @@
 import type { ChatWorkspace } from "@hotel/client-core";
+import { Avatar } from "../Avatar";
 
 export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   const header = ws.chatHeader;
@@ -59,7 +60,11 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
       <div className="wx-messages">
         {ws.messages.map((message) => (
           <div key={message.id} className={`wx-bubble-row ${message.mine ? "mine" : ""}`}>
-            <span className={`wx-avatar ${message.mine ? "owner" : "person"}`}>{message.avatarText}</span>
+            <Avatar
+              className={`wx-avatar ${message.mine ? "owner" : "person"}`}
+              url={ws.avatarUrlOf(message.avatarId)}
+              text={message.avatarText}
+            />
             <div className={`wx-bubble ${message.isTaskCard ? "task" : ""}`}>
               {!message.mine ? <em>{message.senderName}</em> : null}
               <span>{message.body}</span>

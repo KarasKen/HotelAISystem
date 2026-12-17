@@ -27,6 +27,9 @@ export const ORG_AI_VOICE_GENDER_FILTERS: ReadonlyArray<{ id: "all" | OrgAiVoice
 const CATALOG_REFRESH_MS = 30_000;
 const DEFAULT_PREVIEW_LANGUAGE = "zh";
 
+/** 列表每页条数 */
+export const ORG_AI_VOICE_PAGE_SIZE = 8;
+
 const EMPTY_VOICES: ReadonlyArray<OrgAiVoice> = [];
 const EMPTY_LANGUAGES: OrgAiVoiceCatalog["languages"] = [];
 
@@ -54,6 +57,9 @@ export function useAiVoicePicker(
     `${draftKey}:voice-language`,
     DEFAULT_PREVIEW_LANGUAGE,
   );
+  /** 选择面板是否展开：默认收起，只在外面显示「当前音色」 */
+  const [open, setOpenRaw] = useDraftState(`${draftKey}:voice-open`, false);
+  const [page, setPage] = useDraftState(`${draftKey}:voice-page`, 0);
   const [catalog, setCatalog] = useState<OrgAiVoiceCatalog | null>(cachedCatalog);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
@@ -87,23 +93,58 @@ export function useAiVoicePicker(
 
   const allVoices: ReadonlyArray<OrgAiVoice> = catalog?.voices ?? EMPTY_VOICES;
   const languages = catalog?.languages ?? EMPTY_LANGUAGES;
-  const voices = useMemo(
-    () => filterAiVoices(allVoices, filter, selectedId),
-    [allVoices, filter, selectedId],
+  // 已选音色在外面常驻显示，列表里按筛选结果正常翻页，不再强塞选中项
+  const voices = useMemo(() => filterAiVoices(allVoices, filter), [allVoices, filter]);
+  const pageCount = Math.max(1, Math.ceil(voices.length / ORG_AI_VOICE_PAGE_SIZE));
+  const safePage = Math.min(Math.max(0, page), pageCount - 1);
+  const pageVoices = useMemo(
+    () => voices.slice(safePage * ORG_AI_VOICE_PAGE_SIZE, (safePage + 1) * ORG_AI_VOICE_PAGE_SIZE),
+    [voices, safePage],
+  );
+  const selectedVoice = useMemo(
+    () => allVoices.find((item) => item.id === selectedId) ?? null,
+    [allVoices, selectedId],
   );
   const scenes = useMemo(() => orgAiVoiceScenes(allVoices), [allVoices]);
 
+  // 改筛选条件后回到第一页
   const setQuery = useCallback(
-    (query: string) => setFilter((prev) => ({ ...prev, query })),
-    [setFilter],
+    (query: string) => {
+      setFilter((prev) => ({ ...prev, query }));
+      setPage(0);
+    },
+    [setFilter, setPage],
   );
   const setGender = useCallback(
-    (gender: OrgAiVoiceFilter["gender"]) => setFilter((prev) => ({ ...prev, gender })),
-    [setFilter],
+    (gender: OrgAiVoiceFilter["gender"]) => {
+      setFilter((prev) => ({ ...prev, gender }));
+      setPage(0);
+    },
+    [setFilter, setPage],
   );
   const setScene = useCallback(
-    (scene: string) => setFilter((prev) => ({ ...prev, scene })),
-    [setFilter],
+    (scene: string) => {
+      setFilter((prev) => ({ ...prev, scene }));
+      setPage(0);
+    },
+    [setFilter, setPage],
+  );
+
+  /** 展开 / 收起选择面板。展开时清掉筛选，并翻到当前音色所在的那一页，一眼能看到正在用的是哪个 */
+  const setOpen = useCallback(
+    (next: boolean) => {
+      setOpenRaw(next);
+      if (!next) return;
+      setFilter(ORG_EMPTY_AI_VOICE_FILTER);
+      const index = (catalogRef.current?.voices ?? []).findIndex((item) => item.id === selectedRef.current);
+      setPage(index >= 0 ? Math.floor(index / ORG_AI_VOICE_PAGE_SIZE) : 0);
+    },
+    [setOpenRaw, setFilter, setPage],
+  );
+
+  const goPage = useCallback(
+    (next: number) => setPage(Math.min(Math.max(0, next), pageCount - 1)),
+    [setPage, pageCount],
   );
 
   /** 试听（同时验证音色）。失效音色：立即从本地列表移除，并把已选中的改选到可用音色。 */
@@ -163,6 +204,19 @@ export function useAiVoicePicker(
     setGender,
     setScene,
     voices,
+    /** 当前页要显示的音色 */
+    pageVoices,
+    page: safePage,
+    pageCount,
+    pageText: `第 ${safePage + 1} / ${pageCount} 页`,
+    hasPrevPage: safePage > 0,
+    hasNextPage: safePage < pageCount - 1,
+    goPage,
+    /** 选择面板展开状态 */
+    open,
+    setOpen,
+    /** 当前选中的音色详情（目录里没有则为 null） */
+    selectedVoice,
     allVoices,
     loaded,
     loadError,

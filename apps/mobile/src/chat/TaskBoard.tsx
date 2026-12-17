@@ -25,7 +25,7 @@ export function TaskBoard({ ws }: { ws: ChatWorkspace }) {
       {ws.taskFilterHint ? <Text style={styles.muted}>{ws.taskFilterHint}</Text> : null}
       {ws.taskFilter === "recycle" ? ws.recycleChats.map((row) => <RecycleChatRow key={row.id} row={row} />) : null}
       {ws.pagedTasks.map((row) => (
-        <TaskRow key={row.id} row={row} showPriority onAct={(action) => void ws.actOnTask(row.task, action)} />
+        <TaskRow key={row.id} row={row} avatarUrl={ws.avatarUrlOf(row.aiAvatarId)} showPriority onAct={(action) => void ws.actOnTask(row.task, action)} />
       ))}
       {ws.visibleTaskCount === 0 ? <Text style={styles.muted}>当前没有可见任务。</Text> : null}
       {ws.visibleTaskCount > 0 ? (
