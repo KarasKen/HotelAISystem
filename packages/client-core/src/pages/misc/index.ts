@@ -8,3 +8,4 @@ export * from "./audit";
 export * from "./tasks";
 export * from "./chatList";
 export * from "./settingsMenu";
+export * from "./servicePolicy";

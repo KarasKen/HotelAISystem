@@ -1160,3 +1160,40 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   background: #2f6fed;
   transition: width 80ms linear;
 }
+
+/* 服务类目与规矩：标签方式 */
+.policy-section { margin-top: 18px; display: grid; gap: 8px; }
+.policy-section h3 { margin: 0; }
+.policy-tags { display: flex; flex-wrap: wrap; gap: 8px; }
+.policy-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 16px;
+  font-size: 14px;
+  background: #e6f1ea;
+  color: #2f6b45;
+  max-width: 100%;
+}
+.policy-tag.forbidden { background: #f8e5e5; color: #9b2c2c; }
+.policy-tag.rule { background: #eef1f6; color: #33415c; border-radius: 10px; }
+.policy-tag.block { display: flex; width: 100%; }
+.policy-tag.block > span { flex: 1; }
+/* 继承自总部：虚线边框 + 锁标，只读 */
+.policy-tag.inherited { border: 1px dashed currentColor; padding-right: 12px; }
+.policy-tag em { font-style: normal; font-size: 11px; opacity: 0.8; }
+.policy-tag button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+}
+.policy-tag button:hover { background: rgba(0, 0, 0, 0.1); }
+.policy-add { display: flex; gap: 8px; }
+.policy-add input { flex: 1; min-width: 0; }

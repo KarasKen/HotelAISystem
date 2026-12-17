@@ -10,6 +10,7 @@ export type SettingsView =
   | "home"
   | "org"
   | "rooms"
+  | "policy"
   | "finance"
   | "recycle"
   | "completed";
@@ -41,6 +42,7 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
             : "账号列表 · 生成下级",
     });
     items.push({ id: "rooms", title: "房间与设备", subtitle: null });
+    items.push({ id: "policy", title: "服务类目与规矩", subtitle: "AI 接单前先看：服务类目 · 禁止类目 · 酒店规矩" });
   }
   if (isOwner) items.push({ id: "finance", title: "积分与余额", subtitle: null });
   items.push({ id: "recycle", title: "回收站", subtitle: "退房归档 · 只读 · 满月清除" });
@@ -58,6 +60,7 @@ export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> 
   home: "工作台概览",
   org: "组织与账号",
   rooms: "房间与设备",
+  policy: "服务类目与规矩",
   finance: "积分与余额",
   recycle: "回收站",
   completed: "已完成内容库",

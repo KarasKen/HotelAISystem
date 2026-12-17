@@ -9,6 +9,8 @@ import { LlmService } from "../llm/llm.service";
 export type IntentRecognizeResult = IntentRecognitionResult & {
   route: GuestRoute;
   staff_summary?: string;
+  /** 对照本分店服务设置的结论（模型没给时为 undefined） */
+  coverage?: "listed" | "unlisted" | "forbidden" | "na";
   timing: { source: "llm_or_fallback"; ms: number; first_reply_ms?: number };
 };
 
@@ -25,16 +27,24 @@ export class IntentPipeline {
     hotel_id: string;
     text: string;
     prior_slots?: Record<string, unknown>;
+    /** 本分店服务类目 / 禁止类目 / 酒店规矩（作为系统消息交给模型） */
+    policy_context?: string;
     onReplyDelta?: (text: string) => void;
   }): Promise<IntentRecognizeResult> {
     const started = Date.now();
     let firstReplyMs: number | undefined;
-    const raw = await this.llm.completeIntent([{ role: "user", content: input.text }], {
+    const raw = await this.llm.completeIntent(
+      [
+        ...(input.policy_context ? [{ role: "system" as const, content: input.policy_context }] : []),
+        { role: "user" as const, content: input.text },
+      ],
+      {
       onReplyDelta: (text) => {
         if (firstReplyMs === undefined) firstReplyMs = Date.now() - started;
         input.onReplyDelta?.(text);
       },
-    });
+      },
+    );
 
     const route = raw.route;
     const slots = {
@@ -64,6 +74,7 @@ export class IntentPipeline {
       ...parsed,
       route,
       ...(raw.staff_summary ? { staff_summary: raw.staff_summary } : {}),
+      ...(raw.coverage ? { coverage: raw.coverage } : {}),
       timing: {
         source: "llm_or_fallback",
         ms,

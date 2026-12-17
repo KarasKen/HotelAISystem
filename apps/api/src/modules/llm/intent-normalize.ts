@@ -51,6 +51,15 @@ export function normalizeIntentPayload(raw: unknown): LlmIntentResult | null {
     next.staff_summary = src.reply_text.trim().slice(0, 80);
   }
 
+  if (
+    src.coverage === "listed" ||
+    src.coverage === "unlisted" ||
+    src.coverage === "forbidden" ||
+    src.coverage === "na"
+  ) {
+    next.coverage = src.coverage;
+  }
+
   const parsed = llmIntentResultSchema.safeParse(next);
   return parsed.success ? parsed.data : null;
 }

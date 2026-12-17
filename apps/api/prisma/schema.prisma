@@ -842,3 +842,25 @@ model AiVoice {
   @@index([status, sortOrder])
   @@map("ai_voices")
 }
+
+/// 分店的服务类目 / 禁止类目 / 酒店规矩（经理、老板维护）。branch_id 为空 = 全酒店通用。
+/// AI 回答客人、生成任务前先对照这里：在「service」里 → 下任务；在「forbidden」里 → 礼貌回绝；
+/// 两边都不在 → 礼貌告知并转达，生成一条说明情况的任务。
+model ServicePolicy {
+  id                 String   @id @default(cuid())
+  hotelOwnerId       String   @map("hotel_owner_id")
+  hotelId            String   @map("hotel_id")
+  branchId           String?  @map("branch_id")
+  /// service | forbidden | rule
+  kind               String
+  /// 类目名 / 规矩正文（规矩没有标题时直接放正文）
+  title              String
+  /// 补充说明（可空）
+  note               String   @default("")
+  createdByAccountId String   @map("created_by_account_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@index([hotelId, branchId, kind])
+  @@map("service_policies")
+}

@@ -9,13 +9,15 @@ import {
 
 /** reply_text 放最前，流式时尽早出可展示文案 */
 const INTENT_SYSTEM = `你是酒店客房 AI。只输出一个 JSON 对象，不要 markdown。
-字段顺序：reply_text, staff_summary, route, confidence, risk_flags, slots。
+字段顺序：reply_text, staff_summary, route, coverage, confidence, risk_flags, slots。
 route 只能是三选一：
 - chitchat：闲聊/问候/玩笑，不通知任何人，你直接自然回复。
 - room_service：客人需要客房侧履约（送水、清扫、送餐、报修、换用品等），系统会通知经理并生成任务。
-- relay：客人有问题/诉求要转达给酒店工作人员（问政策、投诉、找人、非标准服务等），系统会把原话发给经理，由经理聊天回复后你再转述。
+- relay：客人有问题/诉求要转达给酒店工作人员（问政策、投诉、找人、本店没提供过的服务等），系统会把原话发给经理，由经理聊天回复后你再转述。
+coverage 只能是：listed（属于本分店可提供的服务类目）/ unlisted（本店没登记过的服务）/ forbidden（明令禁止或违反酒店规矩）/ na（与服务无关）。系统消息里会给出「本分店服务设置」，必须先对照再判断。
+客人提出任何要你办的事，都不能当闲聊：凡是你回答“已安排/马上送/已通知”，route 必须是 room_service 或 relay。
 紧急/安全/医疗放入 risk_flags，route 用 relay。
-reply_text=对客自然短句；staff_summary=给经理看的一句话摘要。禁止输出固定菜单式话术。`;
+reply_text=对客自然短句、语气礼貌；staff_summary=给经理看的一句话摘要。禁止输出固定菜单式话术。`;
 
 function extractPartialReplyText(buffer: string): string | null {
   const key = buffer.indexOf('"reply_text"');
@@ -149,7 +151,7 @@ export class OpenAiCompatProvider implements LlmProvider {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
         },
-        body: JSON.stringify(this.buildBody(messages, 220, true, mode)),
+        body: JSON.stringify(this.buildBody(messages, 280, true, mode)),
         signal: controller.signal,
       });
 

@@ -2,11 +2,18 @@ import { Injectable, Logger } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AccountRole, AiKind } from "@hotel/domain";
 import { PrismaService } from "../../prisma/prisma.service";
+import { ServicePolicyService, type BranchPolicy } from "../service-policy/service-policy.service";
 import { GuestStayChatService } from "./guest-stay-chat.service";
 import { IntentPipeline } from "./intent.pipeline";
 import { SafetyService } from "./safety/safety.service";
 import { StaffBridgeService } from "./staff-bridge.service";
 import { TaskDraftService } from "./task-draft/task-draft.service";
+
+/** 回复里是否在承诺“已安排 / 已通知 / 马上送”这类已经办事的话 */
+export function claimsArrangement(reply: string | undefined): boolean {
+  if (!reply) return false;
+  return /(已经?|这就|马上|立刻|立即|稍后就|帮您|为您).{0,6}(安排|通知|送|处理|联系|派|转告|转达)/.test(reply);
+}
 
 export type TurnResult = Awaited<ReturnType<OrchestrationService["handleTurn"]>>;
 
@@ -21,6 +28,7 @@ export class OrchestrationService {
     private readonly staffBridge: StaffBridgeService,
     private readonly guestStayChat: GuestStayChatService,
     private readonly prisma: PrismaService,
+    private readonly policies: ServicePolicyService,
   ) {}
 
   /**
@@ -137,13 +145,46 @@ export class OrchestrationService {
       };
     }
 
+    // 先对照本分店的服务类目 / 禁止类目 / 酒店规矩（对客 AI 才需要；前台与播报 AI 不下单）
+    const policy: BranchPolicy = await this.policies
+      .load(input.hotel_id, input.branch_id)
+      .catch((error: unknown) => {
+        this.logger.warn(`load service policy failed: ${error instanceof Error ? error.message : "unknown"}`);
+        return { services: [], forbidden: [], rules: [] };
+      });
+    const hardForbidden =
+      aiProfile?.kind === AiKind.FRONT_DESK || aiProfile?.kind === AiKind.BROADCAST
+        ? null
+        : this.policies.matchForbidden(policy, input.text);
+    if (hardForbidden) {
+      // 客人直接点名了禁止类目：不再走模型，礼貌回绝，不生成任务
+      const deny = this.policies.forbiddenReply(hardForbidden);
+      input.onReplyDelta?.(deny);
+      const persistedDeny = await this.persistGuestTurn(actor, input, deny, roomId);
+      return {
+        stage: "chitchat" as const,
+        safety: { hit: false },
+        intent: { reply_text: deny, coverage: "forbidden" as const },
+        route: "chitchat",
+        draft: null,
+        knowledge: null,
+        notify: null,
+        stay_id: persistedDeny?.stay_id ?? stayCtx?.stay_id ?? null,
+        conversation_id: persistedDeny?.conversation_id ?? input.conversation_id ?? null,
+        timing: { total_ms: Date.now() - totalStarted, intent_source: "policy_forbidden" },
+      };
+    }
+
     const intent = await this.intent.recognize({
       hotel_id: input.hotel_id,
       text: input.text,
       prior_slots: input.prior_slots,
+      ...(aiProfile?.kind === AiKind.FRONT_DESK || aiProfile?.kind === AiKind.BROADCAST
+        ? {}
+        : { policy_context: this.policies.buildPromptContext(policy) }),
       onReplyDelta: input.onReplyDelta,
     });
-    const { timing: intentTiming, route: rawRoute, staff_summary, ...intentBody } = intent;
+    const { timing: intentTiming, route: rawRoute, staff_summary, coverage, ...intentBody } = intent;
     // 前台 AI：接待介绍酒店，不下达客房任务
     let route = rawRoute;
     if (aiProfile?.kind === AiKind.FRONT_DESK && (rawRoute === "room_service" || rawRoute === "relay")) {
@@ -175,6 +216,28 @@ export class OrchestrationService {
           first_reply_ms: intentTiming.first_reply_ms,
         },
       };
+    }
+
+    // 对照本分店服务设置的结论（前台 / 播报 AI 不参与）
+    let relayTask = false;
+    if (aiProfile?.kind !== AiKind.FRONT_DESK) {
+      if (coverage === "forbidden") {
+        // 明令禁止：礼貌回绝，不通知、不下任务
+        route = "chitchat";
+        if (!intentBody.reply_text || claimsArrangement(intentBody.reply_text)) {
+          intentBody.reply_text = "对不起呀，这项服务本酒店暂时不方便提供。还有别的需要，您随时告诉我。";
+          input.onReplyDelta?.(intentBody.reply_text);
+        }
+      } else if (coverage === "unlisted") {
+        // 本店没登记过：礼貌告知 + 转达给经理，并生成一条把事情说明白的任务
+        route = "relay";
+        relayTask = true;
+      } else if (route === "chitchat" && claimsArrangement(intentBody.reply_text)) {
+        // 模型嘴上说“已安排”却判成闲聊：绝不能只说不办，升级成转达并生成任务
+        this.logger.warn(`chitchat reply claims arrangement, upgrade to relay: ${input.text.slice(0, 40)}`);
+        route = "relay";
+        relayTask = true;
+      }
     }
 
     const roomLabel = await this.roomLabel(roomId);
@@ -265,13 +328,42 @@ export class OrchestrationService {
       };
     }
 
+    // 本店没登记的服务：先生成一条任务，把客人要什么、为什么需要确认说明白
+    let relayDraft: Awaited<ReturnType<TaskDraftService["confirm"]>> | null = null;
+    if (relayTask) {
+      const what = staff_summary ?? input.text;
+      try {
+        const draft = await this.drafts.createDraft({
+          hotel_id: input.hotel_id,
+          branch_id: input.branch_id,
+          service_code: "guest_service",
+          slots: {
+            guest_text: input.text,
+            summary: `本店未登记该服务，请确认能否提供并回复客人：${what}`,
+            unlisted_service: true,
+            ...(roomLabel ? { room_label: roomLabel } : {}),
+          },
+          conversation_id: input.conversation_id,
+          message_id: input.message_id,
+          room_id: roomId,
+          stay_id: stayCtx?.stay_id ?? null,
+        });
+        relayDraft = await this.drafts.confirm(actor, draft.id);
+      } catch (error) {
+        this.logger.warn(
+          `relay task create failed: ${error instanceof Error ? error.message : "unknown"}`,
+        );
+      }
+    }
+
     let notify = null as Awaited<ReturnType<StaffBridgeService["notifyManager"]>> | null;
     try {
       notify = await this.staffBridge.notifyManager(actor, {
         branch_id: input.branch_id,
         kind: "relay",
         guest_text: input.text,
-        summary: staff_summary ?? input.text,
+        summary: relayTask ? `本店未登记该服务：${staff_summary ?? input.text}` : (staff_summary ?? input.text),
+        task_id: relayDraft?.task_id ?? null,
         room_label: roomLabel,
       });
     } catch (error) {
@@ -291,9 +383,10 @@ export class OrchestrationService {
     return {
       stage: "relay" as const,
       safety: { hit: false },
-      intent: intentBody,
+      intent: coverage ? { ...intentBody, coverage } : intentBody,
       route,
-      draft: null,
+      draft: relayDraft?.draft ?? null,
+      task_id: relayDraft?.task_id ?? null,
       knowledge: null,
       notify,
       stay_id: persisted?.stay_id ?? stayCtx?.stay_id ?? null,

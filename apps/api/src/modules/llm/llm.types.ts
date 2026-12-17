@@ -20,6 +20,8 @@ export const llmIntentResultSchema = z.object({
   reply_text: z.string().optional(),
   /** 给经理看的一句话摘要 */
   staff_summary: z.string().optional(),
+  /** 对照本分店服务设置的结论：listed 在服务类目内 / unlisted 没登记 / forbidden 明令禁止 / na 与服务无关 */
+  coverage: z.enum(["listed", "unlisted", "forbidden", "na"]).optional(),
 });
 
 export type LlmIntentResult = z.infer<typeof llmIntentResultSchema>;
