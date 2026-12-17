@@ -198,6 +198,14 @@ model AIInstance {
   skillVersionId      String?  @map("skill_version_id")
   /** 对客 TTS 音色（豆包 seed-tts-2.0 uranus 系列 speaker id） */
   voiceSpeaker        String?  @map("voice_speaker")
+  /** 人设：年龄（岁） */
+  profileAge          Int?     @map("profile_age")
+  /** 人设：性别 female | male | other */
+  profileGender       String?  @map("profile_gender")
+  /** 人设：身高（厘米） */
+  profileHeightCm     Int?     @map("profile_height_cm")
+  /** 人设：性格描述 */
+  profilePersonality  String?  @map("profile_personality")
   /**
    * 客房 AI 是否已「开放」服务（不依赖是否绑房）。
    * false=灰显、不连大模型；退房后回到 false，并归档任务/聊天。
@@ -764,4 +772,28 @@ model LlmProviderSetting {
 
   @@index([isDefault, enabled])
   @@map("llm_provider_settings")
+}
+
+/// 对客 AI 可选音色目录。种子来自 ai-voice-catalog.data.ts（启动时同步）；
+/// status 由试听 / 定时复检自动维护：失效 -> disabled（前端列表不再出现），恢复 -> active。
+model AiVoice {
+  /// 火山 speaker id，如 zh_female_vv_uranus_bigtts
+  id            String    @id
+  label         String
+  scene         String
+  gender        String
+  lang          String
+  sortOrder     Int       @default(0) @map("sort_order")
+  /// active | disabled
+  status        String    @default("active")
+  lastCheckedAt DateTime? @map("last_checked_at")
+  lastOkAt      DateTime? @map("last_ok_at")
+  /// 下线原因（不含密钥）
+  lastError     String?   @map("last_error")
+  disabledAt    DateTime? @map("disabled_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, sortOrder])
+  @@map("ai_voices")
 }

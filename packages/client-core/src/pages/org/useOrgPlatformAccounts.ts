@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../../client";
+import { useDraftState } from "../../drafts";
 import { roleLabel } from "../../labels";
 import type { Session } from "../../session";
 import {
@@ -32,9 +33,11 @@ export function useOrgPlatformAccounts(session: Session) {
   const { run, setError, setMessage } = feedback;
 
   const [items, setItems] = useState<OrgPlatformAccountRow[]>([]);
-  const [displayName, setDisplayName] = useState("");
-  const [loginName, setLoginName] = useState("");
-  const [password, setPassword] = useState("");
+  // 新建平台账号的表单：切页再回来保留未提交内容
+  const draftKey = `org-platform-create:${session.accountId}`;
+  const [displayName, setDisplayName] = useDraftState(`${draftKey}:name`, "");
+  const [loginName, setLoginName] = useDraftState(`${draftKey}:login`, "");
+  const [password, setPassword] = useDraftState(`${draftKey}:password`, "");
 
   const createRole = orgPlatformCreateRole(session);
   const canCreate = orgCanCreatePlatformAccount(session);

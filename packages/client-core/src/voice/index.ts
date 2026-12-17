@@ -10,3 +10,4 @@ export {
   speakTextStream,
   type PreparedAsrSession,
 } from "./engine";
+export { canPlayPreview, playPreviewMp3, stopPreview } from "./previewPlayer";

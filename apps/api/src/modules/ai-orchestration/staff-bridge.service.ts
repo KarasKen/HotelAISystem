@@ -235,13 +235,16 @@ export class StaffBridgeService {
       branch_id: input.branch_id,
       ai_account_id: actor.account_id,
     });
-    const room = input.room_label ? `（${input.room_label}）` : "";
+    // 有房间号才带，没有就不提
+    const roomNumber = input.room_label?.trim() || "";
+    const room = roomNumber ? `（房间 ${roomNumber}）` : "";
     const head =
       input.kind === "room_service"
         ? `【客房服务】客人提出服务需求${room}`
         : `【客人转达】请协助回复客人${room}`;
     const lines = [
       head,
+      roomNumber ? `房间号：${roomNumber}` : null,
       input.summary ? `摘要：${input.summary}` : null,
       `客人原话：${input.guest_text}`,
       input.task_id ? `任务编号：${input.task_id}` : null,

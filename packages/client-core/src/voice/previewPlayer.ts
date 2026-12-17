@@ -1,0 +1,55 @@
+/**
+ * 音色试听播放（只放一小段 mp3，同一时刻只有一路）。
+ * 与对客语音引擎的流式播放无关；没有 Audio 的环境（原生 RN）返回「不支持」，由上层提示。
+ */
+
+let currentAudio: HTMLAudioElement | null = null;
+let currentUrl: string | null = null;
+
+export function canPlayPreview(): boolean {
+  return (
+    typeof Audio !== "undefined" &&
+    typeof Blob !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function" &&
+    typeof atob === "function"
+  );
+}
+
+export function stopPreview(): void {
+  if (currentAudio) {
+    try {
+      currentAudio.pause();
+    } catch {
+      /* ignore */
+    }
+    currentAudio = null;
+  }
+  if (currentUrl) {
+    URL.revokeObjectURL(currentUrl);
+    currentUrl = null;
+  }
+}
+
+/** 播放一段 base64 mp3，播完（或被下一次试听打断）后返回 */
+export async function playPreviewMp3(base64: string): Promise<void> {
+  if (!canPlayPreview()) throw new Error("当前设备暂不支持试听播放");
+  stopPreview();
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+  const audio = new Audio(url);
+  currentAudio = audio;
+  currentUrl = url;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      audio.addEventListener("ended", () => resolve(), { once: true });
+      audio.addEventListener("pause", () => resolve(), { once: true });
+      audio.addEventListener("error", () => reject(new Error("试听音频播放失败")), { once: true });
+      audio.play().catch(reject);
+    });
+  } finally {
+    if (currentAudio === audio) stopPreview();
+  }
+}

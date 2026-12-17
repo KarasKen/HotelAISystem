@@ -1,5 +1,6 @@
 import { Pressable, Text, TextInput } from "react-native";
 import { useOrgHotelSetup, type Session } from "@hotel/client-core";
+import { Field } from "./Field";
 import { orgStyles as styles } from "./orgStyles";
 
 /** 老板「酒店账号设置」+ 生成酒店经理（无外层卡片，由调用方包） */
@@ -9,18 +10,12 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
     <>
       <Text style={styles.sectionTitle}>{state.title}</Text>
       <Text style={styles.muted}>{state.description}</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="老板姓名"
-        value={state.ownerName}
-        onChangeText={state.setOwnerName}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="酒店名称"
-        value={state.hotelTitle}
-        onChangeText={state.setHotelTitle}
-      />
+      <Field label="老板姓名">
+        <TextInput style={styles.input} value={state.ownerName} onChangeText={state.setOwnerName} />
+      </Field>
+      <Field label="酒店名称">
+        <TextInput style={styles.input} value={state.hotelTitle} onChangeText={state.setHotelTitle} />
+      </Field>
       <Text style={styles.muted}>酒店 ID（只能查看，不能修改）</Text>
       <Text style={styles.hotelId}>{state.hotelIdText}</Text>
       {state.hasHotelId ? (
@@ -32,32 +27,32 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
         <Text style={styles.buttonText}>保存账号设置</Text>
       </Pressable>
       <Text style={styles.muted}>{state.managerIntro}</Text>
-      <TextInput
-        style={styles.input}
-        placeholder="分店酒店名称"
-        value={state.branchHotelName}
-        onChangeText={state.setBranchHotelName}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="酒店经理姓名"
-        value={state.managerName}
-        onChangeText={state.setManagerName}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="登录账号"
-        value={state.managerLogin}
-        onChangeText={state.setManagerLogin}
-        autoCapitalize="none"
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="初始密码"
-        value={state.managerPassword}
-        onChangeText={state.setManagerPassword}
-        secureTextEntry
-      />
+      <Field label="分店酒店名称">
+        <TextInput
+          style={styles.input}
+          value={state.branchHotelName}
+          onChangeText={state.setBranchHotelName}
+        />
+      </Field>
+      <Field label="酒店经理姓名">
+        <TextInput style={styles.input} value={state.managerName} onChangeText={state.setManagerName} />
+      </Field>
+      <Field label="登录账号">
+        <TextInput
+          style={styles.input}
+          value={state.managerLogin}
+          onChangeText={state.setManagerLogin}
+          autoCapitalize="none"
+        />
+      </Field>
+      <Field label="初始密码（至少 6 位）">
+        <TextInput
+          style={styles.input}
+          value={state.managerPassword}
+          onChangeText={state.setManagerPassword}
+          secureTextEntry
+        />
+      </Field>
       <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.createManager()}>
         <Text style={styles.buttonText}>生成酒店经理账号</Text>
       </Pressable>

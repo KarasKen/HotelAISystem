@@ -209,7 +209,7 @@ export function taskRowView(task: ChatTask, canAct: boolean): ChatTaskRowView {
 export function recycleChatView(row: ChatRecycleChat): ChatRecycleChatView {
   return {
     id: row.id,
-    roomText: row.room_id ? `房 ${row.room_id}` : "",
+    roomText: row.room_number?.trim() ? `房 ${row.room_number.trim()}` : "",
     timeLabel: row.recycled_at ? formatDateTime(row.recycled_at) : "",
     branchName: row.branch_name ?? "",
     previewText: row.preview.map((item) => item.body).join(" / ") || "（无预览）",

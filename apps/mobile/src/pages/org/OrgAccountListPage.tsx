@@ -1,5 +1,6 @@
 import { Pressable, Text, TextInput, View } from "react-native";
 import { useOrgAccountList, type Session } from "@hotel/client-core";
+import { AiAccountEditor } from "./AiAccountEditor";
 import { orgStyles as styles } from "./orgStyles";
 
 /** 酒店内账号列表：搜索 / 分店分组 / 分页 / 重置与删除 */
@@ -46,12 +47,22 @@ export function OrgAccountListPage(props: {
                     <View style={styles.accountMeta}>
                       <Text style={styles.settingsItemTitle}>{row.title}</Text>
                       <Text style={styles.muted}>{row.subtitle}</Text>
+                      {row.aiSummary ? <Text style={styles.muted}>{row.aiSummary}</Text> : null}
                     </View>
                   </View>
                   {row.noActions ? (
                     <Text style={styles.muted}>当前账号</Text>
                   ) : (
                     <View style={styles.actionStrip}>
+                      {row.canEditAi ? (
+                        <Pressable
+                          style={styles.actionChip}
+                          disabled={state.busy}
+                          onPress={() => state.startEdit(row.account)}
+                        >
+                          <Text style={styles.actionChipText}>编辑</Text>
+                        </Pressable>
+                      ) : null}
                       {row.canResetPassword ? (
                         <Pressable
                           style={styles.actionChip}
@@ -81,6 +92,13 @@ export function OrgAccountListPage(props: {
                       ) : null}
                     </View>
                   )}
+                  {state.editingId === row.id && row.canEditAi ? (
+                    <AiAccountEditor
+                      account={row.account}
+                      onSaved={state.onEditSaved}
+                      onClose={state.closeEdit}
+                    />
+                  ) : null}
                 </View>
               ))}
         </View>

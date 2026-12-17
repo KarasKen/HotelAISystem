@@ -42,12 +42,14 @@ const POLL_MS = 4000;
 
 function buildAnnouncement(task: BroadcastTask): string {
   const service = serviceLabel(task.service_code);
-  const room = task.room_number ? `房间 ${task.room_number}` : task.room_id ? "客房" : "本店";
+  // 有房间号才报房间号，没有就不提
+  const roomNumber = task.room_number?.trim();
+  const room = roomNumber ? `房间 ${roomNumber}，` : "";
   const ai = task.source_ai_name ? `，来自 ${task.source_ai_name}` : "";
   const summary = task.summary?.trim();
   return summary
-    ? `新任务提醒。${room}，${service}${ai}。${summary}。请相关同事尽快处理。`
-    : `新任务提醒。${room}，${service}${ai}。请相关同事尽快处理。`;
+    ? `新任务提醒。${room}${service}${ai}。${summary}。请相关同事尽快处理。`
+    : `新任务提醒。${room}${service}${ai}。请相关同事尽快处理。`;
 }
 
 function toRow(task: BroadcastTask): BroadcastRow {

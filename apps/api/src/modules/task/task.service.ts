@@ -33,9 +33,19 @@ export class TaskService implements OnModuleInit {
   onModuleInit() {
     this.drafts.registerTaskCreator(async ({ actor, draft }) => {
       const provenance = await this.resolveAiProvenance(actor, draft.hotel_id, draft.branch_id);
+      // 房间：优先用草稿里的；没有就用该 AI 自己绑定的房间（客房 AI 必有）
+      const roomId = draft.room_id ?? provenance.roomId ?? null;
+      const room = roomId
+        ? await this.prisma.room.findUnique({
+            where: { id: roomId },
+            select: { roomNumber: true },
+          })
+        : null;
       const slots = {
         ...(draft.slots ?? {}),
         ...(provenance.displayName ? { source_ai_display: provenance.displayName } : {}),
+        // 房间号以数据库为准，覆盖大模型可能随口填的 room_label
+        ...(room?.roomNumber ? { room_label: room.roomNumber } : {}),
       };
       const created = await this.create(actor, {
         hotel_id: draft.hotel_id,
@@ -45,7 +55,7 @@ export class TaskService implements OnModuleInit {
         channel: TaskChannel.WEB,
         idempotency_key: draft.idempotency_key,
         conversation_id: draft.conversation_id,
-        room_id: draft.room_id ?? null,
+        room_id: roomId,
         stay_id: draft.stay_id ?? null,
         initial_status: TaskStatus.PENDING_ACCEPT,
         source_ai_instance_id: provenance.aiInstanceId,
@@ -64,9 +74,10 @@ export class TaskService implements OnModuleInit {
     aiInstanceId: string | null;
     createdByAdminId: string | null;
     displayName: string | null;
+    roomId: string | null;
   }> {
     if (actor.role !== AccountRole.AI) {
-      return { aiInstanceId: null, createdByAdminId: null, displayName: null };
+      return { aiInstanceId: null, createdByAdminId: null, displayName: null, roomId: null };
     }
     const account = await this.prisma.account.findUnique({
       where: { id: actor.account_id },
@@ -98,17 +109,20 @@ export class TaskService implements OnModuleInit {
       aiInstanceId = instance?.id ?? null;
     }
     let createdByAdminId = account?.createdByAdminId ?? null;
-    if (!createdByAdminId && aiInstanceId) {
+    let roomId: string | null = null;
+    if (aiInstanceId) {
       const instance = await this.prisma.aIInstance.findUnique({
         where: { id: aiInstanceId },
-        select: { createdByAdminId: true },
+        select: { createdByAdminId: true, roomId: true },
       });
-      createdByAdminId = instance?.createdByAdminId ?? null;
+      createdByAdminId = createdByAdminId ?? instance?.createdByAdminId ?? null;
+      roomId = instance?.roomId ?? null;
     }
     return {
       aiInstanceId,
       createdByAdminId,
       displayName: account?.displayName?.trim() || null,
+      roomId,
     };
   }
 

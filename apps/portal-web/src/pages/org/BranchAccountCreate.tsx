@@ -1,10 +1,12 @@
 import type { FormEvent } from "react";
 import {
   useOrgBranchCreate,
+  type OrgAiGender,
   type OrgBranchAiKind,
   type OrgBranchCreateRole,
   type Session,
 } from "@hotel/client-core";
+import { AiVoicePicker } from "./AiVoicePicker";
 
 /** 在分店内生成服务员 / 前台 / AI 账号 */
 export function BranchAccountCreate(props: {
@@ -88,19 +90,71 @@ export function BranchAccountCreate(props: {
           />
         </label>
         {state.showAiOptions ? (
-          <label>
-            对客音色
-            <select
-              value={state.voiceSpeaker}
-              onChange={(e) => state.setVoiceSpeaker(e.target.value)}
-            >
-              {state.voiceSpeakers.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <>
+            <label>
+              年龄（岁）
+              <input
+                type="number"
+                min={1}
+                max={120}
+                value={state.aiProfile.age}
+                onChange={(e) => state.setAiProfileField("age", e.target.value)}
+              />
+            </label>
+            <label>
+              性别
+              <select
+                value={state.aiProfile.gender}
+                onChange={(e) =>
+                  state.setAiProfileField("gender", e.target.value as OrgAiGender | "")
+                }
+              >
+                <option value="">请选择性别</option>
+                {state.genderOptions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              身高（厘米）
+              <input
+                type="number"
+                min={50}
+                max={250}
+                value={state.aiProfile.heightCm}
+                onChange={(e) => state.setAiProfileField("heightCm", e.target.value)}
+              />
+            </label>
+            <label>
+              性格
+              <input
+                value={state.aiProfile.personality}
+                maxLength={200}
+                placeholder="例如：温柔耐心、爱笑、做事细致"
+                onChange={(e) => state.setAiProfileField("personality", e.target.value)}
+              />
+            </label>
+            {state.showRoomNumber ? (
+              <label>
+                房间号
+                <input
+                  value={state.aiProfile.roomNumber}
+                  maxLength={32}
+                  placeholder="例如：1208"
+                  onChange={(e) => state.setAiProfileField("roomNumber", e.target.value)}
+                />
+              </label>
+            ) : null}
+          </>
+        ) : null}
+        {state.showAiOptions ? (
+          <AiVoicePicker
+            picker={state.voicePicker}
+            value={state.voiceSpeaker}
+            onChange={state.setVoiceSpeaker}
+          />
         ) : null}
         <button type="submit" className="primary" disabled={state.busy}>
           生成账号

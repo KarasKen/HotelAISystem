@@ -1,5 +1,6 @@
 import { Pressable, Text, TextInput, View } from "react-native";
 import { useOrgPlatformAccounts, type Session } from "@hotel/client-core";
+import { Field } from "./Field";
 import { orgStyles as styles } from "./orgStyles";
 
 /** 平台账号（运营 / 子运营）管理 */
@@ -14,26 +15,29 @@ export function PlatformAccountsPanel(props: { session: Session }) {
       {state.canCreate ? (
         <>
           <Text style={styles.sectionTitle}>{state.createTitle}</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="姓名"
-            value={state.displayName}
-            onChangeText={state.setDisplayName}
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="登录账号"
-            value={state.loginName}
-            onChangeText={state.setLoginName}
-            autoCapitalize="none"
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="初始密码"
-            value={state.password}
-            onChangeText={state.setPassword}
-            secureTextEntry
-          />
+          <Field label="姓名">
+            <TextInput
+              style={styles.input}
+              value={state.displayName}
+              onChangeText={state.setDisplayName}
+            />
+          </Field>
+          <Field label="登录账号">
+            <TextInput
+              style={styles.input}
+              value={state.loginName}
+              onChangeText={state.setLoginName}
+              autoCapitalize="none"
+            />
+          </Field>
+          <Field label="初始密码（至少 6 位）">
+            <TextInput
+              style={styles.input}
+              value={state.password}
+              onChangeText={state.setPassword}
+              secureTextEntry
+            />
+          </Field>
           <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.submit()}>
             <Text style={styles.buttonText}>创建</Text>
           </Pressable>

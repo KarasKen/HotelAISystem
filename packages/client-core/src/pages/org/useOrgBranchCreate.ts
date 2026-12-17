@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi } from "../../client";
+import { useDraftState } from "../../drafts";
 import type { Session } from "../../session";
+import { useAiVoicePicker } from "./useAiVoicePicker";
 import {
-  ORG_AI_VOICE_SPEAKERS,
   ORG_BRANCH_AI_KIND_OPTIONS,
   ORG_BRANCH_CREATE_ROLE_OPTIONS,
+  ORG_AI_GENDER_OPTIONS,
   ORG_DEFAULT_AI_VOICE_SPEAKER_ID,
+  ORG_EMPTY_AI_PROFILE,
+  orgAiProfileError,
   orgBranchCreateSuccessText,
+  type OrgAiProfileForm,
   type OrgBranchAiKind,
   type OrgBranchCreateRole,
   type OrgBranchOption,
@@ -25,14 +30,27 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
   const api = useApi();
   const onChanged = options.onChanged;
 
-  const [role, setRole] = useState<OrgBranchCreateRole>("staff");
-  const [aiKind, setAiKind] = useState<OrgBranchAiKind>("room");
-  const [displayName, setDisplayName] = useState("");
-  const [loginName, setLoginName] = useState("");
-  const [password, setPassword] = useState("");
+  // 表单草稿：切到别的页面再回来，已填内容还在（只存内存，退出登录清空）
+  const draftKey = `org-branch-create:${session.accountId}`;
+  const [role, setRole] = useDraftState<OrgBranchCreateRole>(`${draftKey}:role`, "staff");
+  const [aiKind, setAiKind] = useDraftState<OrgBranchAiKind>(`${draftKey}:ai-kind`, "room");
+  const [displayName, setDisplayName] = useDraftState(`${draftKey}:name`, "");
+  const [loginName, setLoginName] = useDraftState(`${draftKey}:login`, "");
+  const [password, setPassword] = useDraftState(`${draftKey}:password`, "");
   const [branches, setBranches] = useState<OrgBranchOption[]>([]);
-  const [branchId, setBranchId] = useState(options.branchIdOverride ?? session.branchId ?? "");
-  const [voiceSpeaker, setVoiceSpeaker] = useState(ORG_DEFAULT_AI_VOICE_SPEAKER_ID);
+  const [branchId, setBranchId] = useDraftState(
+    `${draftKey}:branch`,
+    options.branchIdOverride ?? session.branchId ?? "",
+  );
+  const [voiceSpeaker, setVoiceSpeaker] = useDraftState(
+    `${draftKey}:voice`,
+    ORG_DEFAULT_AI_VOICE_SPEAKER_ID,
+  );
+  const [aiProfile, setAiProfile] = useDraftState<OrgAiProfileForm>(
+    `${draftKey}:profile`,
+    ORG_EMPTY_AI_PROFILE,
+  );
+  const voicePicker = useAiVoicePicker(draftKey, voiceSpeaker, setVoiceSpeaker);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,6 +93,13 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
       setError("请先选择分店");
       return;
     }
+    if (role === "ai") {
+      const profileError = orgAiProfileError(aiProfile, aiKind);
+      if (profileError) {
+        setError(profileError);
+        return;
+      }
+    }
     setBusy(true);
     try {
       await api("/v1/organization/accounts", {
@@ -86,12 +111,23 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
           role,
           hotel_id: session.hotelId,
           branch_id: targetBranch,
-          ...(role === "ai" ? { voice_speaker: voiceSpeaker, ai_kind: aiKind } : {}),
+          ...(role === "ai"
+            ? {
+                voice_speaker: voiceSpeaker,
+                ai_kind: aiKind,
+                age: Number(aiProfile.age),
+                gender: aiProfile.gender,
+                height_cm: Number(aiProfile.heightCm),
+                personality: aiProfile.personality.trim(),
+                ...(aiKind === "room" ? { room_number: aiProfile.roomNumber.trim() } : {}),
+              }
+            : {}),
         },
       });
       setDisplayName("");
       setLoginName("");
       setPassword("");
+      setAiProfile(ORG_EMPTY_AI_PROFILE);
       setVoiceSpeaker(ORG_DEFAULT_AI_VOICE_SPEAKER_ID);
       setAiKind("room");
       setMessage(orgBranchCreateSuccessText(role, aiKind));
@@ -115,6 +151,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
     role,
     voiceSpeaker,
     aiKind,
+    aiProfile,
   ]);
 
   const description = isOwnerBranch
@@ -137,9 +174,15 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
     aiKindOptions: ORG_BRANCH_AI_KIND_OPTIONS,
     aiKind,
     setAiKind,
-    voiceSpeakers: ORG_AI_VOICE_SPEAKERS,
     voiceSpeaker,
     setVoiceSpeaker,
+    voicePicker,
+    genderOptions: ORG_AI_GENDER_OPTIONS,
+    aiProfile,
+    /** 客房 AI 才需要房间号 */
+    showRoomNumber: role === "ai" && aiKind === "room",
+    setAiProfileField: <K extends keyof OrgAiProfileForm>(key: K, value: OrgAiProfileForm[K]) =>
+      setAiProfile((prev) => ({ ...prev, [key]: value })),
     displayName,
     setDisplayName,
     loginName,

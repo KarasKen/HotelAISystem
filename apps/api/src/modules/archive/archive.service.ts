@@ -51,7 +51,14 @@ export class ArchiveService {
       },
       include: {
         messages: { orderBy: { createdAt: "desc" }, take: 3 },
-        stay: { select: { id: true, roomId: true, checkOutAt: true } },
+        stay: {
+          select: {
+            id: true,
+            roomId: true,
+            checkOutAt: true,
+            room: { select: { roomNumber: true } },
+          },
+        },
         branch: { select: { displayName: true } },
       },
       orderBy: [{ recycledAt: "desc" }, { updatedAt: "desc" }],
@@ -96,6 +103,7 @@ export class ArchiveService {
         branch_name: row.branch.displayName,
         stay_id: row.stayId,
         room_id: row.stay?.roomId ?? null,
+        room_number: row.stay?.room?.roomNumber ?? null,
         recycled_at: row.recycledAt?.toISOString() ?? null,
         last_message_at: row.lastMessageAt?.toISOString() ?? null,
         preview: row.messages.map((message) => ({

@@ -125,13 +125,20 @@ export class SlaService implements OnModuleInit, OnModuleDestroy {
       return;
     }
     if (job.data.kind === "remind") {
+      const room = task.roomId
+        ? await this.prisma.room.findUnique({
+            where: { id: task.roomId },
+            select: { roomNumber: true },
+          })
+        : null;
+      const roomText = room?.roomNumber ? `（房间 ${room.roomNumber}）` : "";
       await this.notifications.enqueue({
         hotel_owner_id: task.hotelOwnerId,
         hotel_id: task.hotelId,
         branch_id: task.branchId,
         recipient_account_id: task.assigneeId ?? task.sourceAiCreatedByAdminId ?? "",
         title: "任务即将超时",
-        body: `任务 ${task.id} 即将超时`,
+        body: `任务 ${task.id}${roomText} 即将超时`,
         task_id: task.id,
         dedupe_key: `sla_remind:${task.id}:${task.version}`,
       });

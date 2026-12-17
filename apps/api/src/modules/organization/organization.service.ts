@@ -2,6 +2,7 @@ import { Injectable, type OnModuleInit } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AccountRole, AccountStatus, AiKind, ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
+import { AiVoiceCatalogService } from "../voice/ai-voice-catalog.service";
 import { AccessPolicyService } from "../access-control/access-policy.service";
 import { AuditActions, AuditService } from "../audit/audit.service";
 import { AuthService } from "../auth/auth.service";
@@ -9,6 +10,7 @@ import { normalizePublicHotelId } from "../auth/auth.service";
 import { PasswordService } from "../auth/password.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ensurePublicHotelId, generatePublicHotelId, isPublicHotelIdConflict } from "./public-hotel-id";
+import { parseAiProfile, parseRoomNumber, type ParsedAiProfile } from "./ai-profile";
 
 @Injectable()
 export class OrganizationService implements OnModuleInit {
@@ -18,6 +20,7 @@ export class OrganizationService implements OnModuleInit {
     private readonly audit: AuditService,
     private readonly auth: AuthService,
     private readonly passwords: PasswordService,
+    private readonly voiceCatalog: AiVoiceCatalogService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -619,6 +622,13 @@ export class OrganizationService implements OnModuleInit {
     voice_speaker?: string | null;
     /** 仅 AI 账号：room | front_desk | broadcast */
     ai_kind?: string | null;
+    /** 仅 AI 账号：人设（必填） */
+    age?: number | string | null;
+    gender?: string | null;
+    height_cm?: number | string | null;
+    personality?: string | null;
+    /** 仅客房 AI：房间号（必填） */
+    room_number?: string | null;
   }) {
     if (actor.role === AccountRole.STAFF || actor.role === AccountRole.FRONT_DESK) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Staff cannot create accounts");
@@ -730,6 +740,17 @@ export class OrganizationService implements OnModuleInit {
       resolvedAiKind = kind;
     }
 
+    // AI 人设（所有 AI 必填）与客房 AI 房间号
+    let aiProfile: ParsedAiProfile | null = null;
+    let aiRoomNumber: string | null = null;
+    if (input.role === AccountRole.AI) {
+      aiProfile = parseAiProfile(input);
+      if (resolvedAiKind === AiKind.ROOM) {
+        aiRoomNumber = parseRoomNumber(input.room_number);
+        await this.assertRoomAvailableForAi(hotel.id, input.branch_id ?? "", aiRoomNumber, null);
+      }
+    }
+
     // 老板在分店模式下建下级：尽量挂到该店经理名下，便于经理通讯录可见
     let createdByAdminId: string | null =
       actor.role === AccountRole.BRANCH_ADMIN ? actor.account_id : null;
@@ -787,21 +808,64 @@ export class OrganizationService implements OnModuleInit {
       let aiInstanceId: string | null = null;
       if (account.role === AccountRole.AI) {
         const speaker = input.voice_speaker?.trim() || null;
+        await this.voiceCatalog.assertSelectable(speaker);
         const kind = resolvedAiKind ?? AiKind.ROOM;
-        const ai = await this.prisma.aIInstance.create({
-          data: {
-            hotelOwnerId: account.hotelOwnerId,
-            hotelId: account.hotelId,
-            branchId: account.branchId,
-            displayName: account.displayName,
-            role: AccountRole.AI,
-            kind,
-            // 前台/播报默认开放；客房 AI 需显式「下达开放」
-            serviceOpen: kind === AiKind.ROOM ? false : true,
-            createdByAdminId: createdByAdminId ?? actor.account_id,
-            voiceSpeaker: speaker,
-            status: AccountStatus.ACTIVE,
-          },
+        const hotelId = account.hotelId;
+        const branchId = account.branchId;
+        const ai = await this.prisma.$transaction(async (tx) => {
+          // 客房 AI：按房间号找房，没有就在本分店建房，并绑定
+          let roomId: string | null = null;
+          if (kind === AiKind.ROOM && aiRoomNumber) {
+            const room =
+              (await tx.room.findUnique({
+                where: { hotelId_roomNumber: { hotelId, roomNumber: aiRoomNumber } },
+              })) ??
+              (await tx.room.create({
+                data: {
+                  hotelOwnerId: account.hotelOwnerId,
+                  hotelId,
+                  branchId,
+                  roomNumber: aiRoomNumber,
+                  displayName: aiRoomNumber,
+                  status: AccountStatus.ACTIVE,
+                },
+              }));
+            roomId = room.id;
+          }
+          const created = await tx.aIInstance.create({
+            data: {
+              hotelOwnerId: account.hotelOwnerId,
+              hotelId,
+              branchId,
+              displayName: account.displayName,
+              role: AccountRole.AI,
+              kind,
+              // 前台/播报默认开放；客房 AI 需显式「下达开放」
+              serviceOpen: kind === AiKind.ROOM ? false : true,
+              createdByAdminId: createdByAdminId ?? actor.account_id,
+              voiceSpeaker: speaker,
+              profileAge: aiProfile?.age ?? null,
+              profileGender: aiProfile?.gender ?? null,
+              profileHeightCm: aiProfile?.heightCm ?? null,
+              profilePersonality: aiProfile?.personality ?? null,
+              roomId,
+              status: AccountStatus.ACTIVE,
+            },
+          });
+          if (roomId) {
+            await tx.aiBindingHistory.create({
+              data: {
+                hotelOwnerId: account.hotelOwnerId,
+                hotelId,
+                branchId,
+                aiInstanceId: created.id,
+                roomId,
+                action: "bind",
+                boundAt: new Date(),
+              },
+            });
+          }
+          return created;
         });
         aiInstanceId = ai.id;
       }
@@ -895,17 +959,238 @@ export class OrganizationService implements OnModuleInit {
       take: 200,
       include: { branch: { select: { displayName: true } } },
     });
+
+    // AI 账号：带上人设 / 房间号 / 类型，供编辑
+    const aiAccountIds = rows.filter((row) => row.role === AccountRole.AI).map((row) => row.id);
+    const aiContacts = aiAccountIds.length
+      ? await this.prisma.contact.findMany({
+          where: { accountId: { in: aiAccountIds }, aiInstanceId: { not: null } },
+          select: {
+            accountId: true,
+            aiInstance: { include: { room: { select: { roomNumber: true } } } },
+          },
+        })
+      : [];
+    const aiByAccount = new Map(
+      aiContacts.map((contact) => [contact.accountId as string, contact.aiInstance]),
+    );
+
     return {
-      items: rows.map((row) => ({
-        ...this.accountDto(row),
-        branch_display_name: row.branch?.displayName ?? null,
-        login_name: row.loginName,
-        can_reset_password: this.canManageHotelAccountCredentials(actor, row),
-        can_reset_credentials: this.canManageHotelAccountCredentials(actor, row),
-        can_delete: this.canDeleteHotelAccount(actor, row),
-        cascade_delete: row.role === AccountRole.BRANCH_ADMIN,
-      })),
+      items: rows.map((row) => {
+        const instance = aiByAccount.get(row.id) ?? null;
+        const canManage = this.canManageHotelAccountCredentials(actor, row);
+        return {
+          ...this.accountDto(row),
+          branch_display_name: row.branch?.displayName ?? null,
+          login_name: row.loginName,
+          can_reset_password: canManage,
+          can_reset_credentials: canManage,
+          can_edit_ai: row.role === AccountRole.AI && Boolean(instance) && canManage,
+          can_delete: this.canDeleteHotelAccount(actor, row),
+          cascade_delete: row.role === AccountRole.BRANCH_ADMIN,
+          ai: instance
+            ? {
+                ai_instance_id: instance.id,
+                kind: instance.kind,
+                voice_speaker: instance.voiceSpeaker,
+                age: instance.profileAge,
+                gender: instance.profileGender,
+                height_cm: instance.profileHeightCm,
+                personality: instance.profilePersonality,
+                room_number: instance.room?.roomNumber ?? null,
+              }
+            : null,
+        };
+      }),
     };
+  }
+
+  /** 房间号可用：已存在则须属于该分店，且没有别的在用 AI（excludeAiId 为当前正在编辑的 AI） */
+  private async assertRoomAvailableForAi(
+    hotelId: string,
+    branchId: string,
+    roomNumber: string,
+    excludeAiId: string | null,
+  ) {
+    const existingRoom = await this.prisma.room.findUnique({
+      where: { hotelId_roomNumber: { hotelId, roomNumber } },
+    });
+    if (!existingRoom) return;
+    if (existingRoom.branchId !== branchId) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, `房间号 ${roomNumber} 属于其他分店`);
+    }
+    const occupied = await this.prisma.aIInstance.findFirst({
+      where: {
+        roomId: existingRoom.id,
+        status: AccountStatus.ACTIVE,
+        ...(excludeAiId ? { id: { not: excludeAiId } } : {}),
+      },
+      select: { id: true },
+    });
+    if (occupied) {
+      throw new PersistenceError(
+        ErrorReasonCode.CONFLICT,
+        `房间 ${roomNumber} 已有客房 AI，请换一个房间号`,
+      );
+    }
+  }
+
+  /** 编辑 AI 账号：名称 / 音色 / 人设 / 房间号（客房 AI）。类型不可改。 */
+  async updateAiAccount(
+    actor: AuthPrincipal,
+    accountId: string,
+    input: {
+      display_name?: string | null;
+      voice_speaker?: string | null;
+      age?: number | string | null;
+      gender?: string | null;
+      height_cm?: number | string | null;
+      personality?: string | null;
+      room_number?: string | null;
+    },
+  ) {
+    const account = await this.requireManagedHotelAccount(actor, accountId);
+    if (account.role !== AccountRole.AI) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "只能编辑 AI 账号");
+    }
+    if (!this.canManageHotelAccountCredentials(actor, account)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权编辑该账号");
+    }
+    if (!account.hotelId || !account.branchId) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该 AI 没有分店归属");
+    }
+    const hotelId = account.hotelId;
+    const branchId = account.branchId;
+
+    const contact = await this.prisma.contact.findFirst({
+      where: { accountId: account.id, aiInstanceId: { not: null } },
+      select: { id: true, aiInstanceId: true },
+    });
+    const instance = contact?.aiInstanceId
+      ? await this.prisma.aIInstance.findUnique({ where: { id: contact.aiInstanceId } })
+      : null;
+    if (!contact || !instance) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "未找到该 AI 的实例");
+    }
+
+    const displayName = input.display_name?.trim() || account.displayName;
+    if (displayName.length > 64) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "名称不能超过 64 个字符");
+    }
+    const profile = parseAiProfile(input);
+    const voiceSpeaker =
+      input.voice_speaker === undefined ? instance.voiceSpeaker : input.voice_speaker?.trim() || null;
+    await this.voiceCatalog.assertSelectable(voiceSpeaker, instance.voiceSpeaker);
+
+    // 房间：只有客房 AI 有房间号
+    let nextRoomNumber: string | null = null;
+    let roomChanged = false;
+    if (instance.kind === AiKind.ROOM) {
+      nextRoomNumber = parseRoomNumber(input.room_number);
+      const currentRoom = instance.roomId
+        ? await this.prisma.room.findUnique({ where: { id: instance.roomId }, select: { roomNumber: true } })
+        : null;
+      roomChanged = currentRoom?.roomNumber !== nextRoomNumber;
+      if (roomChanged) {
+        await this.assertRoomAvailableForAi(hotelId, branchId, nextRoomNumber, instance.id);
+        // 旧房间有在住住次时不允许换房，避免住次与房间脱节
+        if (instance.roomId) {
+          const activeStay = await this.prisma.stay.findFirst({
+            where: { roomId: instance.roomId, status: "active" },
+            select: { id: true },
+          });
+          if (activeStay) {
+            throw new PersistenceError(
+              ErrorReasonCode.CONFLICT,
+              "该房间有在住住次，请先退房再修改房间号",
+            );
+          }
+        }
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      let roomId = instance.roomId;
+      if (roomChanged && nextRoomNumber) {
+        const room =
+          (await tx.room.findUnique({
+            where: { hotelId_roomNumber: { hotelId, roomNumber: nextRoomNumber } },
+          })) ??
+          (await tx.room.create({
+            data: {
+              hotelOwnerId: account.hotelOwnerId,
+              hotelId,
+              branchId,
+              roomNumber: nextRoomNumber,
+              displayName: nextRoomNumber,
+              status: AccountStatus.ACTIVE,
+            },
+          }));
+        const now = new Date();
+        if (instance.roomId) {
+          await tx.aiBindingHistory.create({
+            data: {
+              hotelOwnerId: account.hotelOwnerId,
+              hotelId,
+              branchId,
+              aiInstanceId: instance.id,
+              roomId: instance.roomId,
+              action: "unbind",
+              unboundAt: now,
+            },
+          });
+        }
+        await tx.aiBindingHistory.create({
+          data: {
+            hotelOwnerId: account.hotelOwnerId,
+            hotelId,
+            branchId,
+            aiInstanceId: instance.id,
+            roomId: room.id,
+            action: "bind",
+            boundAt: now,
+          },
+        });
+        roomId = room.id;
+      }
+      await tx.aIInstance.update({
+        where: { id: instance.id },
+        data: {
+          displayName,
+          voiceSpeaker,
+          profileAge: profile.age,
+          profileGender: profile.gender,
+          profileHeightCm: profile.heightCm,
+          profilePersonality: profile.personality,
+          roomId,
+        },
+      });
+      if (displayName !== account.displayName) {
+        await tx.account.update({ where: { id: account.id }, data: { displayName } });
+        await tx.contact.updateMany({
+          where: { accountId: account.id },
+          data: { displayName },
+        });
+      }
+    });
+
+    await this.audit.append({
+      actor,
+      hotelOwnerId: account.hotelOwnerId,
+      hotelId,
+      branchId,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: account.id,
+      afterSummary: {
+        purpose: "hotel.account.update_ai",
+        ai_kind: instance.kind,
+        room_number: nextRoomNumber,
+        room_changed: roomChanged,
+      },
+    });
+
+    return { ok: true as const, id: account.id };
   }
 
   async resetHotelAccountPassword(actor: AuthPrincipal, id: string, password: string) {

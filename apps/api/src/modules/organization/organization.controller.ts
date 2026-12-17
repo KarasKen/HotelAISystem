@@ -124,6 +124,13 @@ export class OrganizationController {
       voice_speaker?: string | null;
       /** AI 用途：room | front_desk | broadcast */
       ai_kind?: string | null;
+      /** AI 人设（所有 AI 必填） */
+      age?: number | string | null;
+      gender?: string | null;
+      height_cm?: number | string | null;
+      personality?: string | null;
+      /** 客房 AI 必填：房间号 */
+      room_number?: string | null;
     },
   ) {
     return this.org.createAccount(principal, body);
@@ -164,6 +171,25 @@ export class OrganizationController {
     @Body() body: { password: string },
   ) {
     return this.org.resetHotelAccountPassword(principal, id, body.password);
+  }
+
+  /** 编辑 AI 账号：名称 / 音色 / 人设 / 房间号 */
+  @Post("accounts/:id/ai-profile")
+  updateAiAccount(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body()
+    body: {
+      display_name?: string | null;
+      voice_speaker?: string | null;
+      age?: number | string | null;
+      gender?: string | null;
+      height_cm?: number | string | null;
+      personality?: string | null;
+      room_number?: string | null;
+    },
+  ) {
+    return this.org.updateAiAccount(principal, id, body ?? {});
   }
 
   @Post("accounts/:id/reset-credentials")

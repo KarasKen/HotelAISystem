@@ -1,4 +1,6 @@
+import { Fragment } from "react";
 import { useOrgAccountList, type Session } from "@hotel/client-core";
+import { AiAccountEditor } from "./AiAccountEditor";
 
 /** 酒店内账号列表：搜索 / 分店分组 / 分页 / 重置与删除 */
 export function HotelManagedAccountList(props: {
@@ -43,15 +45,27 @@ export function HotelManagedAccountList(props: {
             {group.collapsed
               ? null
               : group.rows.map((row) => (
-                  <div key={row.id} className="account-row">
+                  <Fragment key={row.id}>
+                  <div className="account-row">
                     <div className="account-main">
                       <span className="account-avatar">{row.avatar}</span>
                       <div>
                         <strong>{row.title}</strong>
                         <p className="muted">{row.subtitle}</p>
+                        {row.aiSummary ? <p className="muted">{row.aiSummary}</p> : null}
                       </div>
                     </div>
                     <div className="action-strip">
+                      {row.canEditAi ? (
+                        <button
+                          type="button"
+                          className="action-chip"
+                          disabled={state.busy}
+                          onClick={() => state.startEdit(row.account)}
+                        >
+                          编辑
+                        </button>
+                      ) : null}
                       {row.canResetPassword ? (
                         <button
                           type="button"
@@ -85,6 +99,14 @@ export function HotelManagedAccountList(props: {
                       {row.noActions ? <span className="muted">当前账号</span> : null}
                     </div>
                   </div>
+                  {state.editingId === row.id && row.canEditAi ? (
+                    <AiAccountEditor
+                      account={row.account}
+                      onSaved={state.onEditSaved}
+                      onClose={state.closeEdit}
+                    />
+                  ) : null}
+                  </Fragment>
                 ))}
           </div>
         ))}

@@ -13,6 +13,7 @@ import type { AuthPrincipal } from "@hotel/contracts";
 import type { Request, Response } from "express";
 import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
+import { AiVoiceCatalogService } from "./ai-voice-catalog.service";
 import { VoiceService } from "./voice.service";
 
 function writeSse(res: Response, event: string, data: unknown) {
@@ -30,7 +31,29 @@ function beginSse(res: Response) {
 @Controller("v1/ai/voice")
 @UseGuards(AuthGuard)
 export class VoiceController {
-  constructor(private readonly voice: VoiceService) {}
+  constructor(
+    private readonly voice: VoiceService,
+    private readonly catalog: AiVoiceCatalogService,
+  ) {}
+
+  /** 可选音色目录（数据库为准，失效音色已自动剔除）+ 试听语言 */
+  @Get("catalog")
+  listCatalog() {
+    return this.catalog.listActive();
+  }
+
+  /**
+   * 试听并顺带验证音色：成功返回 mp3（base64）；音色失效会被自动下线并返回 removed=true。
+   * 文本由服务端按语言固定，不接受自定义。
+   */
+  @Post("catalog/:id/preview")
+  previewCatalogVoice(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { language?: string },
+  ) {
+    return this.catalog.preview(principal.account_id, id, body?.language);
+  }
 
   /** 当前对客 AI 的语音画像（音色来自 AI 账号，非系统管理员配置） */
   @Get("profile")

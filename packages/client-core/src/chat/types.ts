@@ -86,6 +86,7 @@ export type ChatRecycleChat = {
   id: string;
   branch_name?: string | null;
   room_id?: string | null;
+  room_number?: string | null;
   recycled_at?: string | null;
   preview: Array<{ body: string }>;
 };

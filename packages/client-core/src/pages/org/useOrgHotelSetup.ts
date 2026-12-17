@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../../client";
+import { useDraftState } from "../../drafts";
 import type { Session } from "../../session";
 import { ACCOUNT_PASSWORD_MIN_LENGTH, type OrgHotelProfileItem } from "./orgRules";
 
@@ -26,10 +27,12 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
   const [copied, setCopied] = useState(false);
   const [ownerName, setOwnerName] = useState("");
   const [hotelTitle, setHotelTitle] = useState("");
-  const [branchHotelName, setBranchHotelName] = useState("");
-  const [managerName, setManagerName] = useState("");
-  const [managerLogin, setManagerLogin] = useState("");
-  const [managerPassword, setManagerPassword] = useState("");
+  // 生成经理的表单：切页再回来保留未提交内容
+  const draftKey = `org-manager-create:${session.accountId}`;
+  const [branchHotelName, setBranchHotelName] = useDraftState(`${draftKey}:branch`, "");
+  const [managerName, setManagerName] = useDraftState(`${draftKey}:name`, "");
+  const [managerLogin, setManagerLogin] = useDraftState(`${draftKey}:login`, "");
+  const [managerPassword, setManagerPassword] = useDraftState(`${draftKey}:password`, "");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

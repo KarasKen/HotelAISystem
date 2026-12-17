@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, useApi, useHotelClient, useSessionState } from "./client";
+import { clearDrafts } from "./drafts";
 import { defaultPage, navForRole, usesWeChatShell, type NavItem } from "./labels";
 import { readQuickParam } from "./platform";
 import {
@@ -259,6 +260,7 @@ export function useAppShell(): AppShell {
   );
 
   const logout = useCallback(() => {
+    clearDrafts(); // 退出登录：清掉未提交的表单草稿
     sessions.set(null);
   }, [sessions]);
 

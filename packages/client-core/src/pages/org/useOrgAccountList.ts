@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../../client";
+import { useDraftState } from "../../drafts";
 import type { Session } from "../../session";
 import {
   accountNeedsCascadeConfirm,
@@ -34,7 +35,7 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
   const platform = usePlatform();
   const branchIdFilter = options.branchIdFilter;
   const feedback = useOrgFeedback();
-  const { run, setError } = feedback;
+  const { run, setError, setMessage } = feedback;
 
   const [items, setItems] = useState<OrgManagedAccount[]>([]);
   const [query, setQueryState] = useState("");
@@ -102,6 +103,23 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
         rows: rows.map(toAccountRowView),
       })),
     [pageItems, collapsedMap],
+  );
+
+  // 编辑 AI：同一时间只展开一个编辑器
+  // 编辑状态也进草稿：切页回来，编辑器还开着、改了一半的内容也在
+  const [editingId, setEditingId] = useDraftState<string | null>(
+    `org-account-list:${session.accountId}:${branchIdFilter ?? "all"}:editing`,
+    null,
+  );
+  const startEdit = useCallback((row: OrgManagedAccount) => setEditingId(row.id), []);
+  const closeEdit = useCallback(() => setEditingId(null), []);
+  const onEditSaved = useCallback(
+    (text: string) => {
+      setEditingId(null);
+      setMessage(text);
+      void reload();
+    },
+    [reload, setMessage],
   );
 
   const toggleGroup = useCallback((key: string) => {
@@ -206,6 +224,11 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
     resetPassword,
     resetCredentials,
     removeAccount,
+    // 编辑 AI
+    editingId,
+    startEdit,
+    closeEdit,
+    onEditSaved,
   };
 }
 

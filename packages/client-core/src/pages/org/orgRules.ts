@@ -1,6 +1,7 @@
 /** 组织 / 账号管理：纯规则与类型（角色可见/可建、排序、分组、过滤、分页、音色选项）。 */
 import { avatarText, isPlatformRole, roleLabel } from "../../labels";
 import type { Session } from "../../session";
+import type { OrgAiVoice, OrgAiVoiceGender } from "./aiVoices";
 
 // ---------------------------------------------------------------------------
 // 常量
@@ -20,13 +21,48 @@ export const ACCOUNT_ROLE_RANK: Record<string, number> = {
 /** 新建密码最短位数（提示文案用；最终以服务端校验为准） */
 export const ACCOUNT_PASSWORD_MIN_LENGTH = 6;
 
-/** seed-tts-2.0 需用 uranus 系列音色；后续可按角色扩展更多选项 */
-export const ORG_AI_VOICE_SPEAKERS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: "zh_female_vv_uranus_bigtts", label: "Vivi 女声（默认）" },
-  { id: "zh_female_gaolengyujie_uranus_bigtts", label: "高冷御姐" },
-];
+/** 默认音色（seed-tts-2.0 uranus 系列）。可选列表由后端目录提供，失效音色会被后端自动剔除 */
+export const ORG_DEFAULT_AI_VOICE_SPEAKER_ID = "zh_female_vv_uranus_bigtts";
 
-export const ORG_DEFAULT_AI_VOICE_SPEAKER_ID = ORG_AI_VOICE_SPEAKERS[0]!.id;
+export type OrgAiVoiceFilter = {
+  query: string;
+  gender: "all" | OrgAiVoiceGender;
+  scene: string;
+};
+
+export function orgAiVoiceScenes(voices: ReadonlyArray<OrgAiVoice>): ReadonlyArray<string> {
+  return [...new Set(voices.map((voice) => voice.scene))];
+}
+
+export const ORG_EMPTY_AI_VOICE_FILTER: OrgAiVoiceFilter = { query: "", gender: "all", scene: "all" };
+
+/** 目录里找不到（已被自动下线 / 目录尚未加载）时按 id 兜底，并提示需要重选 */
+export function orgAiVoiceLabel(
+  id: string | null | undefined,
+  voices: ReadonlyArray<OrgAiVoice>,
+  loaded = true,
+): string {
+  if (!id) return "未设置";
+  const voice = voices.find((item) => item.id === id);
+  if (!voice) return loaded ? `${id}（已下线，请重选）` : id;
+  return id === ORG_DEFAULT_AI_VOICE_SPEAKER_ID ? `${voice.label}（默认）` : voice.label;
+}
+
+/** 音色列表筛选：关键词（名称/场景/ID）+ 性别 + 场景；已选中的音色始终保留在结果里，避免选中项被筛掉看不见 */
+export function filterAiVoices(
+  voices: ReadonlyArray<OrgAiVoice>,
+  filter: OrgAiVoiceFilter,
+  selectedId?: string | null,
+): ReadonlyArray<OrgAiVoice> {
+  const q = filter.query.trim().toLowerCase();
+  return voices.filter((voice) => {
+    if (selectedId && voice.id === selectedId) return true;
+    if (filter.gender !== "all" && voice.gender !== filter.gender) return false;
+    if (filter.scene !== "all" && voice.scene !== filter.scene) return false;
+    if (!q) return true;
+    return `${voice.label} ${voice.scene} ${voice.id}`.toLowerCase().includes(q);
+  });
+}
 
 export type OrgBranchCreateRole = "staff" | "front_desk" | "ai";
 export type OrgBranchAiKind = "room" | "front_desk" | "broadcast";
@@ -50,6 +86,53 @@ export const ORG_BRANCH_AI_KIND_OPTIONS: ReadonlyArray<{
   { id: "front_desk", label: "前台 AI（接待介绍，不建客房任务）", shortLabel: "前台AI" },
   { id: "broadcast", label: "播报 AI（新任务语音提示两遍）", shortLabel: "播报" },
 ];
+
+export type OrgAiGender = "female" | "male" | "other";
+
+export const ORG_AI_GENDER_OPTIONS: ReadonlyArray<{ id: OrgAiGender; label: string }> = [
+  { id: "female", label: "女" },
+  { id: "male", label: "男" },
+  { id: "other", label: "其他" },
+];
+
+/** AI 人设表单（所有 AI 必填；客房 AI 另需房间号） */
+export type OrgAiProfileForm = {
+  age: string;
+  gender: OrgAiGender | "";
+  heightCm: string;
+  personality: string;
+  roomNumber: string;
+};
+
+export const ORG_EMPTY_AI_PROFILE: OrgAiProfileForm = {
+  age: "",
+  gender: "",
+  heightCm: "",
+  personality: "",
+  roomNumber: "",
+};
+
+/** 校验 AI 人设；通过返回 null，否则返回中文提示 */
+export function orgAiProfileError(form: OrgAiProfileForm, aiKind: OrgBranchAiKind): string | null {
+  const age = Number(form.age);
+  if (!form.age.trim() || !Number.isInteger(age) || age < 1 || age > 120) {
+    return "请填写 AI 年龄（1–120 的整数）";
+  }
+  if (!form.gender) return "请选择 AI 性别";
+  const height = Number(form.heightCm);
+  if (!form.heightCm.trim() || !Number.isInteger(height) || height < 50 || height > 250) {
+    return "请填写 AI 身高（50–250 厘米的整数）";
+  }
+  const personality = form.personality.trim();
+  if (!personality) return "请填写 AI 性格";
+  if (personality.length > 200) return "AI 性格不能超过 200 字";
+  if (aiKind === "room") {
+    const room = form.roomNumber.trim();
+    if (!room) return "客房 AI 请填写房间号";
+    if (room.length > 32) return "房间号不能超过 32 个字符";
+  }
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 // 后端行类型
@@ -79,9 +162,51 @@ export type OrgManagedAccount = {
   branch_display_name?: string | null;
   can_reset_password?: boolean;
   can_reset_credentials?: boolean;
+  can_edit_ai?: boolean;
   can_delete?: boolean;
   cascade_delete?: boolean;
+  /** 仅 AI 账号：人设 / 房间号 / 音色 */
+  ai?: OrgManagedAi | null;
 };
+
+export type OrgManagedAi = {
+  ai_instance_id: string;
+  kind: OrgBranchAiKind | string;
+  voice_speaker: string | null;
+  age: number | null;
+  gender: string | null;
+  height_cm: number | null;
+  personality: string | null;
+  room_number: string | null;
+};
+
+/** 把后端 AI 数据转成可编辑表单（缺失项留空，保存时会被校验提示补全） */
+export function orgAiProfileFormFromAi(ai: OrgManagedAi | null | undefined): OrgAiProfileForm {
+  const gender = ai?.gender;
+  return {
+    age: ai?.age != null ? String(ai.age) : "",
+    gender: gender === "female" || gender === "male" || gender === "other" ? gender : "",
+    heightCm: ai?.height_cm != null ? String(ai.height_cm) : "",
+    personality: ai?.personality ?? "",
+    roomNumber: ai?.room_number ?? "",
+  };
+}
+
+/** AI 账号一行摘要：类型 · 房间 · 年龄 · 性别 · 身高 · 性格 */
+export function orgAiSummary(ai: OrgManagedAi | null | undefined): string | null {
+  if (!ai) return null;
+  const kind = ORG_BRANCH_AI_KIND_OPTIONS.find((item) => item.id === ai.kind)?.shortLabel ?? "AI";
+  const gender = ORG_AI_GENDER_OPTIONS.find((item) => item.id === ai.gender)?.label;
+  const parts = [
+    kind,
+    ai.kind === "room" ? (ai.room_number ? `房 ${ai.room_number}` : "未绑房") : null,
+    ai.age != null ? `${ai.age} 岁` : null,
+    gender ?? null,
+    ai.height_cm != null ? `${ai.height_cm}cm` : null,
+    ai.personality?.trim() || null,
+  ];
+  return parts.filter((part): part is string => Boolean(part)).join(" · ");
+}
 
 export type OrgPlatformAccountRow = {
   id: string;
@@ -237,7 +362,10 @@ export type AccountRowView = {
   avatar: string;
   canResetPassword: boolean;
   canResetCredentials: boolean;
+  canEditAi: boolean;
   canDelete: boolean;
+  /** AI 账号的人设摘要；非 AI 为 null */
+  aiSummary: string | null;
   /** 没有任何可用操作 = 当前账号 / 上级账号 */
   noActions: boolean;
 };
@@ -245,6 +373,7 @@ export type AccountRowView = {
 export function toAccountRowView(item: OrgManagedAccount): AccountRowView {
   const canResetPassword = Boolean(item.can_reset_password);
   const canResetCredentials = Boolean(item.can_reset_credentials);
+  const canEditAi = Boolean(item.can_edit_ai);
   const canDelete = Boolean(item.can_delete);
   return {
     id: item.id,
@@ -254,8 +383,10 @@ export function toAccountRowView(item: OrgManagedAccount): AccountRowView {
     avatar: avatarText(item.display_name, "账"),
     canResetPassword,
     canResetCredentials,
+    canEditAi,
     canDelete,
-    noActions: !canResetPassword && !canResetCredentials && !canDelete,
+    aiSummary: item.role === "ai" ? orgAiSummary(item.ai) : null,
+    noActions: !canResetPassword && !canResetCredentials && !canEditAi && !canDelete,
   };
 }
 
