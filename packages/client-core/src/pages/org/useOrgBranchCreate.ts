@@ -3,6 +3,7 @@ import { errorMessage, useApi } from "../../client";
 import { useDraftState } from "../../drafts";
 import type { Session } from "../../session";
 import { useAiVoicePicker } from "./useAiVoicePicker";
+import { usePasswordFields } from "./usePasswordFields";
 import {
   ORG_BRANCH_AI_KIND_OPTIONS,
   ORG_BRANCH_CREATE_ROLE_OPTIONS,
@@ -36,7 +37,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
   const [aiKind, setAiKind] = useDraftState<OrgBranchAiKind>(`${draftKey}:ai-kind`, "room");
   const [displayName, setDisplayName] = useDraftState(`${draftKey}:name`, "");
   const [loginName, setLoginName] = useDraftState(`${draftKey}:login`, "");
-  const [password, setPassword] = useDraftState(`${draftKey}:password`, "");
+  const passwordFields = usePasswordFields(draftKey);
   const [branches, setBranches] = useState<OrgBranchOption[]>([]);
   const [branchId, setBranchId] = useDraftState(
     `${draftKey}:branch`,
@@ -93,6 +94,11 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
       setError("请先选择分店");
       return;
     }
+    const passwordError = passwordFields.validate();
+    if (passwordError) {
+      setError(passwordError);
+      return;
+    }
     if (role === "ai") {
       const profileError = orgAiProfileError(aiProfile, aiKind);
       if (profileError) {
@@ -107,7 +113,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
         body: {
           display_name: displayName.trim(),
           login_name: loginName.trim(),
-          password,
+          password: passwordFields.password,
           role,
           hotel_id: session.hotelId,
           branch_id: targetBranch,
@@ -126,7 +132,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
       });
       setDisplayName("");
       setLoginName("");
-      setPassword("");
+      passwordFields.clear();
       setAiProfile(ORG_EMPTY_AI_PROFILE);
       setVoiceSpeaker(ORG_DEFAULT_AI_VOICE_SPEAKER_ID);
       setAiKind("room");
@@ -147,7 +153,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
     session.hotelId,
     displayName,
     loginName,
-    password,
+    passwordFields,
     role,
     voiceSpeaker,
     aiKind,
@@ -187,8 +193,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
     setDisplayName,
     loginName,
     setLoginName,
-    password,
-    setPassword,
+    passwordFields,
     submit,
     busy,
     message,

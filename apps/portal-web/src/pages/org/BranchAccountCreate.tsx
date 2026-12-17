@@ -7,6 +7,7 @@ import {
   type Session,
 } from "@hotel/client-core";
 import { AiVoicePicker } from "./AiVoicePicker";
+import { PasswordPair } from "./PasswordPair";
 
 /** 在分店内生成服务员 / 前台 / AI 账号 */
 export function BranchAccountCreate(props: {
@@ -81,14 +82,7 @@ export function BranchAccountCreate(props: {
           登录账号
           <input value={state.loginName} onChange={(e) => state.setLoginName(e.target.value)} />
         </label>
-        <label>
-          初始密码
-          <input
-            type="password"
-            value={state.password}
-            onChange={(e) => state.setPassword(e.target.value)}
-          />
-        </label>
+        <PasswordPair fields={state.passwordFields} />
         {state.showAiOptions ? (
           <>
             <label>

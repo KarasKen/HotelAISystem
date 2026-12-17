@@ -1,6 +1,7 @@
 import { Pressable, Text, TextInput } from "react-native";
 import { useOrgHotelSetup, type Session } from "@hotel/client-core";
 import { Field } from "./Field";
+import { PasswordPair } from "./PasswordPair";
 import { orgStyles as styles } from "./orgStyles";
 
 /** 老板「酒店账号设置」+ 生成酒店经理（无外层卡片，由调用方包） */
@@ -45,14 +46,7 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
           autoCapitalize="none"
         />
       </Field>
-      <Field label="初始密码（至少 6 位）">
-        <TextInput
-          style={styles.input}
-          value={state.managerPassword}
-          onChangeText={state.setManagerPassword}
-          secureTextEntry
-        />
-      </Field>
+      <PasswordPair fields={state.passwordFields} />
       <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.createManager()}>
         <Text style={styles.buttonText}>生成酒店经理账号</Text>
       </Pressable>

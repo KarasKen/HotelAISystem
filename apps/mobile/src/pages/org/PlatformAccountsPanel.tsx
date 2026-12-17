@@ -1,6 +1,7 @@
 import { Pressable, Text, TextInput, View } from "react-native";
 import { useOrgPlatformAccounts, type Session } from "@hotel/client-core";
 import { Field } from "./Field";
+import { PasswordPair } from "./PasswordPair";
 import { orgStyles as styles } from "./orgStyles";
 
 /** 平台账号（运营 / 子运营）管理 */
@@ -30,14 +31,7 @@ export function PlatformAccountsPanel(props: { session: Session }) {
               autoCapitalize="none"
             />
           </Field>
-          <Field label="初始密码（至少 6 位）">
-            <TextInput
-              style={styles.input}
-              value={state.password}
-              onChangeText={state.setPassword}
-              secureTextEntry
-            />
-          </Field>
+          <PasswordPair fields={state.passwordFields} />
           <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.submit()}>
             <Text style={styles.buttonText}>创建</Text>
           </Pressable>

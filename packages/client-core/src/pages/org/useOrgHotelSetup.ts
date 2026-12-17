@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../../client";
 import { useDraftState } from "../../drafts";
 import type { Session } from "../../session";
-import { ACCOUNT_PASSWORD_MIN_LENGTH, type OrgHotelProfileItem } from "./orgRules";
+import type { OrgHotelProfileItem } from "./orgRules";
+import { usePasswordFields } from "./usePasswordFields";
 
 export type UseOrgHotelSetupOptions = {
   /** 默认按「酒店老板」启用；老板分店模式等场景传 false 不取数 */
@@ -32,7 +33,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
   const [branchHotelName, setBranchHotelName] = useDraftState(`${draftKey}:branch`, "");
   const [managerName, setManagerName] = useDraftState(`${draftKey}:name`, "");
   const [managerLogin, setManagerLogin] = useDraftState(`${draftKey}:login`, "");
-  const [managerPassword, setManagerPassword] = useDraftState(`${draftKey}:password`, "");
+  const passwordFields = usePasswordFields(draftKey);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,15 +79,13 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
   const createManager = useCallback(async () => {
     setError(null);
     setMessage(null);
-    if (
-      !branchHotelName.trim() ||
-      !managerName.trim() ||
-      !managerLogin.trim() ||
-      managerPassword.length < ACCOUNT_PASSWORD_MIN_LENGTH
-    ) {
-      setError(
-        `请填写分店酒店名称、酒店经理姓名、登录账号，以及至少 ${ACCOUNT_PASSWORD_MIN_LENGTH} 位初始密码`,
-      );
+    if (!branchHotelName.trim() || !managerName.trim() || !managerLogin.trim()) {
+      setError("请填写分店酒店名称、酒店经理姓名和登录账号");
+      return;
+    }
+    const passwordError = passwordFields.validate();
+    if (passwordError) {
+      setError(passwordError);
       return;
     }
     setBusy(true);
@@ -96,7 +95,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
         body: {
           display_name: managerName.trim(),
           login_name: managerLogin.trim(),
-          password: managerPassword,
+          password: passwordFields.password,
           role: "branch_admin",
           hotel_id: session.hotelId,
           branch_display_name: branchHotelName.trim(),
@@ -105,7 +104,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
       setBranchHotelName("");
       setManagerName("");
       setManagerLogin("");
-      setManagerPassword("");
+      passwordFields.clear();
       setMessage("酒店经理账号已生成，并已建立其所代表的分店酒店");
       onChanged?.();
     } catch (err) {
@@ -113,7 +112,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
     } finally {
       setBusy(false);
     }
-  }, [api, onChanged, session.hotelId, branchHotelName, managerName, managerLogin, managerPassword]);
+  }, [api, onChanged, session.hotelId, branchHotelName, managerName, managerLogin, passwordFields]);
 
   const copyHotelId = useCallback(async () => {
     if (!publicId) return;
@@ -145,8 +144,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
     setManagerName,
     managerLogin,
     setManagerLogin,
-    managerPassword,
-    setManagerPassword,
+    passwordFields,
     createManager,
     busy,
     message,

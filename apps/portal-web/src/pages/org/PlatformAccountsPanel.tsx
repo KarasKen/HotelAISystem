@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
 import { useOrgPlatformAccounts, type Session } from "@hotel/client-core";
+import { PasswordPair } from "./PasswordPair";
 
 /** 平台账号（运营 / 子运营）管理 */
 export function PlatformAccountsPanel(props: { session: Session }) {
@@ -27,14 +28,7 @@ export function PlatformAccountsPanel(props: { session: Session }) {
             登录账号
             <input value={state.loginName} onChange={(e) => state.setLoginName(e.target.value)} />
           </label>
-          <label>
-            初始密码
-            <input
-              type="password"
-              value={state.password}
-              onChange={(e) => state.setPassword(e.target.value)}
-            />
-          </label>
+          <PasswordPair fields={state.passwordFields} />
           <button type="submit" className="primary" disabled={state.busy}>
             创建
           </button>

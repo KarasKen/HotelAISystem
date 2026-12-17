@@ -125,6 +125,9 @@ button { cursor: pointer; }
   cursor: pointer;
 }
 .voice-play:disabled { opacity: 0.6; cursor: default; }
+.password-input { display: flex; align-items: center; gap: 10px; }
+.password-input input { flex: 1; }
+.password-input .linkish { white-space: nowrap; }
 .voice-notice { color: #b4541a; font-size: 13px; margin: 0; }
 .ai-editor {
   border: 1px solid #d5dbe3;

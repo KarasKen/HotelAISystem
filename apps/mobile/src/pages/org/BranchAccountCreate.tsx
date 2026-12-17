@@ -2,6 +2,7 @@ import { Pressable, Text, TextInput, View } from "react-native";
 import { useOrgBranchCreate, type Session } from "@hotel/client-core";
 import { AiVoicePicker } from "./AiVoicePicker";
 import { Field } from "./Field";
+import { PasswordPair } from "./PasswordPair";
 import { orgStyles as styles } from "./orgStyles";
 
 /** 在分店内生成服务员 / 前台 / AI 账号（无外层卡片，由调用方包） */
@@ -70,14 +71,7 @@ export function BranchAccountCreate(props: {
           autoCapitalize="none"
         />
       </Field>
-      <Field label="初始密码（至少 6 位）">
-        <TextInput
-          style={styles.input}
-          value={state.password}
-          onChangeText={state.setPassword}
-          secureTextEntry
-        />
-      </Field>
+      <PasswordPair fields={state.passwordFields} />
       {state.showAiOptions ? (
         <>
           <Field label="年龄（岁）">

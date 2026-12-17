@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
 import { useOrgHotelSetup, type Session } from "@hotel/client-core";
+import { PasswordPair } from "./PasswordPair";
 
 /** 老板「酒店账号设置」+ 生成酒店经理 */
 export function HotelSetup(props: { session: Session; onChanged?: () => void }) {
@@ -59,14 +60,7 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
           登录账号
           <input value={state.managerLogin} onChange={(e) => state.setManagerLogin(e.target.value)} />
         </label>
-        <label>
-          初始密码
-          <input
-            type="password"
-            value={state.managerPassword}
-            onChange={(e) => state.setManagerPassword(e.target.value)}
-          />
-        </label>
+        <PasswordPair fields={state.passwordFields} />
         <button type="submit" className="primary" disabled={state.busy}>
           生成酒店经理账号
         </button>

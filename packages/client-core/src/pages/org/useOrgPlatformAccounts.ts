@@ -4,13 +4,13 @@ import { useDraftState } from "../../drafts";
 import { roleLabel } from "../../labels";
 import type { Session } from "../../session";
 import {
-  ACCOUNT_PASSWORD_MIN_LENGTH,
   orgCanCreatePlatformAccount,
   orgPlatformAccountsDescription,
   orgPlatformCreateRole,
   type OrgPlatformAccountRow,
 } from "./orgRules";
 import { useOrgFeedback } from "./useOrgFeedback";
+import { usePasswordFields } from "./usePasswordFields";
 
 export type OrgPlatformAccountRowView = {
   id: string;
@@ -37,7 +37,7 @@ export function useOrgPlatformAccounts(session: Session) {
   const draftKey = `org-platform-create:${session.accountId}`;
   const [displayName, setDisplayName] = useDraftState(`${draftKey}:name`, "");
   const [loginName, setLoginName] = useDraftState(`${draftKey}:login`, "");
-  const [password, setPassword] = useDraftState(`${draftKey}:password`, "");
+  const passwordFields = usePasswordFields(draftKey);
 
   const createRole = orgPlatformCreateRole(session);
   const canCreate = orgCanCreatePlatformAccount(session);
@@ -58,9 +58,15 @@ export function useOrgPlatformAccounts(session: Session) {
   }, [reload, session.accountId]);
 
   const submit = useCallback(async () => {
-    if (!displayName.trim() || !loginName.trim() || password.length < ACCOUNT_PASSWORD_MIN_LENGTH) {
+    if (!displayName.trim() || !loginName.trim()) {
       setMessage(null);
-      setError(`请填写姓名、登录账号，以及至少 ${ACCOUNT_PASSWORD_MIN_LENGTH} 位初始密码`);
+      setError("请填写姓名和登录账号");
+      return;
+    }
+    const passwordError = passwordFields.validate();
+    if (passwordError) {
+      setMessage(null);
+      setError(passwordError);
       return;
     }
     await run(async () => {
@@ -69,18 +75,18 @@ export function useOrgPlatformAccounts(session: Session) {
         body: {
           display_name: displayName.trim(),
           login_name: loginName.trim(),
-          password,
+          password: passwordFields.password,
           role: createRole,
         },
       });
       setDisplayName("");
       setLoginName("");
-      setPassword("");
+      passwordFields.clear();
       const text = createRole === "ops_admin" ? "运营管理员已创建" : "子运营管理员已创建";
       await reload();
       return text;
     }, "创建失败");
-  }, [api, run, reload, setError, setMessage, displayName, loginName, password, createRole]);
+  }, [api, run, reload, setError, setMessage, displayName, loginName, passwordFields, createRole]);
 
   const resetPassword = useCallback(
     async (row: OrgPlatformAccountRow) => {
@@ -155,8 +161,7 @@ export function useOrgPlatformAccounts(session: Session) {
     setDisplayName,
     loginName,
     setLoginName,
-    password,
-    setPassword,
+    passwordFields,
     submit,
     rows,
     busy: feedback.busy,

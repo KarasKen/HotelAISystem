@@ -21,6 +21,15 @@ export const ACCOUNT_ROLE_RANK: Record<string, number> = {
 /** 新建密码最短位数（提示文案用；最终以服务端校验为准） */
 export const ACCOUNT_PASSWORD_MIN_LENGTH = 6;
 
+/** 创建账号时设置初始密码的校验：长度 + 二次确认一致；通过返回 null */
+export function orgPasswordError(password: string, confirmPassword: string): string | null {
+  if (password.length < ACCOUNT_PASSWORD_MIN_LENGTH) {
+    return `初始密码至少 ${ACCOUNT_PASSWORD_MIN_LENGTH} 位`;
+  }
+  if (password !== confirmPassword) return "两次输入的密码不一致，请重新确认";
+  return null;
+}
+
 /** 默认音色（seed-tts-2.0 uranus 系列）。可选列表由后端目录提供，失效音色会被后端自动剔除 */
 export const ORG_DEFAULT_AI_VOICE_SPEAKER_ID = "zh_female_vv_uranus_bigtts";
 
