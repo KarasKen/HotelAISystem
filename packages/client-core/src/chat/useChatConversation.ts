@@ -1,0 +1,350 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { errorMessage, useApi, usePlatform } from "../client";
+import { aiRoleLabel, avatarText, roleLabel, serviceLabel, statusLabel } from "../labels";
+import type { Session } from "../session";
+import { findPeerPerson, newId } from "./helpers";
+import type {
+  ChatHeaderView,
+  ChatInbox,
+  ChatThreadMessage,
+  ChatPerson,
+  ChatTask,
+  ChatInboxSession,
+  ChatMessageView,
+  ChatOpenConversation,
+  ChatRelatedTaskView,
+  ChatStayCommandsView,
+} from "./types";
+
+type LockStay = { aiInstanceId: string; stay_open: boolean };
+
+export type UseChatConversationParams = {
+  session: Session;
+  people: ChatPerson[];
+  fetchInbox: () => Promise<ChatInbox>;
+  setError: (message: string | null) => void;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  /** 打开会话后（切到「消息」页） */
+  onOpened: () => void;
+};
+
+/** 当前会话：消息、发送、开房/退房指令 */
+export function useChatConversation(params: UseChatConversationParams) {
+  const { session, people, fetchInbox, setError, busy, setBusy, onOpened } = params;
+  const api = useApi();
+  const { ui } = usePlatform();
+  const [chat, setChat] = useState<ChatOpenConversation | null>(null);
+  const [messages, setMessages] = useState<ChatThreadMessage[]>([]);
+  const [draft, setDraft] = useState("");
+  const [checkoutArmed, setCheckoutArmed] = useState(false);
+
+  const conversationId = chat?.conversation_id ?? null;
+
+  // 换会话/离开会话时撤销退房确认
+  useEffect(() => {
+    setCheckoutArmed(false);
+  }, [conversationId]);
+
+  /** 刷新收件箱，并把客房 AI 的开放状态同步到当前会话 */
+  const refreshInbox = useCallback(
+    async (opts?: { lockStay?: LockStay }) => {
+      const data = await fetchInbox();
+      setChat((prev) => {
+        if (!prev?.peer_ai_instance_id) return prev;
+        if (opts?.lockStay && opts.lockStay.aiInstanceId === prev.peer_ai_instance_id) {
+          return { ...prev, stay_open: opts.lockStay.stay_open };
+        }
+        const person = data.people.find((row) => row.ai_instance_id === prev.peer_ai_instance_id);
+        if (!person || person.stay_open === prev.stay_open) return prev;
+        return { ...prev, stay_open: person.stay_open ?? null };
+      });
+    },
+    [fetchInbox],
+  );
+
+  /** 拉取消息（时间正序）并标记已读 */
+  const refreshMessages = useCallback(
+    async (id: string) => {
+      const rows = await api<ChatThreadMessage[]>(`/v1/chat/conversations/${id}/messages`);
+      const ordered = [...rows].reverse();
+      setMessages(ordered);
+      const last = ordered[ordered.length - 1];
+      if (last) {
+        await api(`/v1/chat/conversations/${id}/read`, {
+          method: "POST",
+          body: { last_read_message_id: last.message_id },
+        }).catch(() => undefined);
+      }
+    },
+    [api],
+  );
+
+  /** 重新拉取当前会话上下文（任务列表等） */
+  const reloadContext = useCallback(async () => {
+    if (!conversationId) return;
+    const context = await api<ChatOpenConversation>(`/v1/chat/conversations/${conversationId}/context`);
+    setChat(context);
+  }, [api, conversationId]);
+
+  const closeChat = useCallback(() => {
+    setCheckoutArmed(false);
+    setChat(null);
+  }, []);
+
+  const openConversation = useCallback(
+    async (id: string) => {
+      const context = await api<ChatOpenConversation>(`/v1/chat/conversations/${id}/context`);
+      setChat(context);
+      onOpened();
+      await refreshMessages(id);
+      await refreshInbox();
+    },
+    [api, onOpened, refreshMessages, refreshInbox],
+  );
+
+  const openPerson = useCallback(
+    async (person: ChatPerson) => {
+      setError(null);
+      try {
+        const opened = await api<ChatOpenConversation>("/v1/chat/direct", {
+          method: "POST",
+          body: {
+            ...(person.account_id ? { peer_account_id: person.account_id } : {}),
+            ...(person.ai_instance_id ? { peer_ai_instance_id: person.ai_instance_id } : {}),
+          },
+        });
+        setChat({
+          ...opened,
+          ai_kind: opened.ai_kind ?? person.ai_kind ?? null,
+          peer_ai_instance_id: opened.peer_ai_instance_id ?? person.ai_instance_id,
+          stay_open: opened.stay_open ?? person.stay_open ?? null,
+        });
+        onOpened();
+        await refreshMessages(opened.conversation_id);
+        await refreshInbox();
+      } catch (err) {
+        setError(errorMessage(err, "无法打开会话"));
+      }
+    },
+    [api, onOpened, refreshMessages, refreshInbox, setError],
+  );
+
+  const openSession = useCallback(
+    async (item: ChatInboxSession) => {
+      setError(null);
+      try {
+        const peer = findPeerPerson(item, people);
+        // AI 会话走 direct，保证带上任务列表并落到正确会话
+        if ((item.kind === "ai" || item.peer_ai_instance_id) && peer) {
+          await openPerson(peer);
+          return;
+        }
+        if (item.conversation_id) {
+          await openConversation(item.conversation_id);
+          return;
+        }
+        if (peer) await openPerson(peer);
+      } catch (err) {
+        setError(errorMessage(err, "无法打开会话"));
+      }
+    },
+    [people, openPerson, openConversation, setError],
+  );
+
+  const send = useCallback(
+    async (body: string, action = "text") => {
+      if (!chat || !body.trim()) return;
+      setBusy(true);
+      setError(null);
+      try {
+        await api("/v1/chat/messages", {
+          method: "POST",
+          body: {
+            conversation_id: chat.conversation_id,
+            client_message_id: newId(),
+            body: body.trim(),
+            action,
+          },
+        });
+        setDraft("");
+        await refreshMessages(chat.conversation_id);
+        await refreshInbox();
+      } catch (err) {
+        setError(errorMessage(err, "发送失败"));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [api, chat, refreshMessages, refreshInbox, setBusy, setError],
+  );
+
+  const submitDraft = useCallback(() => send(draft), [send, draft]);
+
+  const sendTaskCard = useCallback(
+    (task: ChatTask) =>
+      send(`任务：${serviceLabel(task.service_code)}，状态 ${statusLabel(task.status)}`, "task_card"),
+    [send],
+  );
+
+  // ---------- 客房开放 / 退房 ----------
+
+  const canManageStay =
+    session.role === "hotel_owner" || session.role === "branch_admin" || session.role === "front_desk";
+
+  const openStay = useCallback(async () => {
+    const aiInstanceId = chat?.peer_ai_instance_id;
+    if (!chat || !aiInstanceId) return;
+    const title = chat.title;
+    setCheckoutArmed(false);
+    if (chat.stay_open === true) {
+      void ui.alert("已开放", `「${title}」当前已是开放状态`);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api<{ binding_code?: string | null }>(`/v1/stays/by-ai/${aiInstanceId}/open`, {
+        method: "POST",
+      });
+      await refreshInbox({ lockStay: { aiInstanceId, stay_open: true } });
+      // 开房=新客人：空白会话，不上拉回收站旧聊天
+      setMessages([]);
+      const opened = await api<ChatOpenConversation>("/v1/chat/direct", {
+        method: "POST",
+        body: {
+          peer_ai_instance_id: aiInstanceId,
+          ...(chat.peer_account_id ? { peer_account_id: chat.peer_account_id } : {}),
+        },
+      });
+      setChat({
+        ...opened,
+        ai_kind: opened.ai_kind ?? chat.ai_kind ?? null,
+        peer_ai_instance_id: opened.peer_ai_instance_id ?? aiInstanceId,
+        stay_open: true,
+      });
+      await refreshMessages(opened.conversation_id);
+      const code = res.binding_code ? `\n入住码：${res.binding_code}` : "";
+      void ui.alert("开放成功", `已向「${title}」下达开放，本住从空白会话开始${code}`);
+    } catch (err) {
+      setError(errorMessage(err, "开放失败"));
+    } finally {
+      setBusy(false);
+    }
+  }, [api, chat, refreshInbox, refreshMessages, setBusy, setError, ui]);
+
+  /** 第一次调用只「武装」，再调用一次才真正退房 */
+  const checkoutStay = useCallback(async () => {
+    const aiInstanceId = chat?.peer_ai_instance_id;
+    if (!chat || !aiInstanceId) return;
+    if (!checkoutArmed) {
+      setCheckoutArmed(true);
+      return;
+    }
+    const title = chat.title;
+    setCheckoutArmed(false);
+    setBusy(true);
+    setError(null);
+    try {
+      await api(`/v1/stays/by-ai/${aiInstanceId}/checkout`, { method: "POST" });
+      await refreshInbox({ lockStay: { aiInstanceId, stay_open: false } });
+      setMessages([]);
+      setChat((prev) => (prev ? { ...prev, stay_open: false, tasks: [] } : prev));
+      void ui.alert("退房完成", `「${title}」已退房：服务已关闭，任务与聊天已归档`);
+    } catch (err) {
+      const message = errorMessage(err, "退房失败");
+      setError(message);
+      void ui.alert("退房失败", message);
+    } finally {
+      setBusy(false);
+    }
+  }, [api, chat, checkoutArmed, refreshInbox, setBusy, setError, ui]);
+
+  const cancelCheckout = useCallback(() => setCheckoutArmed(false), []);
+
+  // ---------- 视图模型 ----------
+
+  const header = useMemo<ChatHeaderView | null>(() => {
+    if (!chat) return null;
+    const kindText =
+      chat.kind === "group" ? "人员群" : chat.kind === "ai" ? aiRoleLabel(chat.ai_kind) : roleLabel(chat.role);
+    return {
+      title: chat.title,
+      subtitle: `${kindText}${chat.can_send ? "" : " · 只读"}`,
+      canSend: chat.can_send,
+      readonlyHint: "服务员可以查看 AI 消息和相关任务，但不能向 AI 发送消息。",
+    };
+  }, [chat]);
+
+  const stayCommands = useMemo<ChatStayCommandsView | null>(() => {
+    if (
+      !chat ||
+      !canManageStay ||
+      chat.kind !== "ai" ||
+      (chat.ai_kind ?? "room") !== "room" ||
+      !chat.peer_ai_instance_id
+    ) {
+      return null;
+    }
+    return {
+      aiInstanceId: chat.peer_ai_instance_id,
+      title: chat.title,
+      stayOpen: chat.stay_open ?? null,
+      statusText: busy ? "处理中…" : chat.stay_open ? "当前：已开放" : "当前：未开放（灰显）",
+      openLabel: busy ? "处理中…" : "下达开放",
+      checkoutLabel: busy ? "退房中…" : checkoutArmed ? "再点一次确认退房" : "下达退房",
+      checkoutArmed,
+      busy,
+    };
+  }, [chat, canManageStay, busy, checkoutArmed]);
+
+  const relatedTasks = useMemo<ChatRelatedTaskView[]>(() => {
+    if (!chat) return [];
+    return (chat.tasks ?? []).map((task) => ({
+      id: task.id,
+      task,
+      text: `${serviceLabel(task.service_code)} · ${statusLabel(task.status)}${task.summary ? ` · ${task.summary}` : ""}`,
+      canSendCard: chat.can_send && (chat.kind !== "ai" || session.role !== "staff"),
+    }));
+  }, [chat, session.role]);
+
+  const messageViews = useMemo<ChatMessageView[]>(
+    () =>
+      messages.map((message) => {
+        const mine = message.sender_account_id === session.accountId;
+        const senderName = message.sender_display_name ?? "";
+        return {
+          id: message.message_id,
+          mine,
+          senderName: mine ? "" : senderName,
+          avatarText: avatarText(mine ? session.displayName : (message.sender_display_name ?? "聊")),
+          body: message.body,
+          isTaskCard: message.action === "task_card",
+        };
+      }),
+    [messages, session.accountId, session.displayName],
+  );
+
+  return {
+    chat,
+    header,
+    messages: messageViews,
+    draft,
+    setDraft,
+    related: relatedTasks,
+    stayCommands,
+    refreshInbox,
+    refreshMessages,
+    reloadContext,
+    openSession,
+    openPerson,
+    closeChat,
+    send,
+    submitDraft,
+    canSubmitDraft: !busy && draft.trim() !== "",
+    sendTaskCard,
+    openStay,
+    checkoutStay,
+    cancelCheckout,
+  };
+}

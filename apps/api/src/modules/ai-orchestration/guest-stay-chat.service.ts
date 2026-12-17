@@ -230,6 +230,43 @@ export class GuestStayChatService {
     });
   }
 
+  /** 只查不建：当前住次/开放期的对客 AI 会话 */
+  async findActiveGuestAiConversation(ctx: StayContext) {
+    const peerKey = guestAiPeerKey(ctx);
+    return this.prisma.conversation.findFirst({
+      where: {
+        type: ConversationType.GUEST_AI,
+        archiveStatus: ConversationArchiveStatus.ACTIVE,
+        ...(ctx.stay_id ? { stayId: ctx.stay_id } : { peerKey, stayId: null }),
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  /** 把「AI 转述员工回复」落成对客 AI 气泡：刷新/换端不丢，client_message_id 幂等 */
+  async appendAiBubble(
+    ctx: StayContext,
+    aiAccountId: string,
+    conversationId: string,
+    input: { client_message_id: string; body: string },
+  ) {
+    const message = await this.createMessageIdempotent({
+      conversationId,
+      hotelOwnerId: ctx.hotel_owner_id,
+      hotelId: ctx.hotel_id,
+      branchId: ctx.branch_id,
+      senderType: MessageSenderType.AI,
+      senderAccountId: aiAccountId,
+      clientMessageId: input.client_message_id,
+      body: input.body,
+    });
+    await this.prisma.conversation.update({
+      where: { id: conversationId },
+      data: { lastMessageAt: message.createdAt },
+    });
+    return message;
+  }
+
   async persistTurn(
     actor: AuthPrincipal,
     input: {
@@ -376,7 +413,7 @@ export class GuestStayChatService {
     throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cannot read stay chat");
   }
 
-  private async resolveAiAccountId(actor: AuthPrincipal, ctx: StayContext): Promise<string | null> {
+  async resolveAiAccountId(actor: AuthPrincipal, ctx: StayContext): Promise<string | null> {
     if (actor.role === AccountRole.AI) return actor.account_id;
     const instance = ctx.ai_instance_id
       ? await this.prisma.aIInstance.findUnique({ where: { id: ctx.ai_instance_id } })

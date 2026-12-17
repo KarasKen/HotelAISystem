@@ -3,6 +3,8 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
+  // 共享包 @hotel/client-core 以源码引用，保证与本 App 共用同一份 React
+  resolve: { dedupe: ["react", "react-dom"] },
   server: {
     host: true,
     port: 5176,

@@ -1,15 +1,14 @@
 /**
- * 移动端语音：Socket.IO `/voice` 真流式 ASR/TTS。
+ * 对客语音引擎（全端共用）：Socket.IO `/voice` 真流式 ASR/TTS。
  * - 原生 App / Expo Web 都走 WebSocket，不依赖 fetch duplex
  * - TTS 边收 LLM delta 边播，保证 AI 第一时间开口
  */
 
 import { io, type Socket } from "socket.io-client";
-import { resolveApiBase } from "./apiBase";
+import { getVoiceEnv } from "./env";
 
 function voiceSocketOrigin(): string {
-  // Socket.IO 直连 API（CORS 已放行），避免 Metro 代理丢 WebSocket upgrade
-  return (process.env.EXPO_PUBLIC_API_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+  return getVoiceEnv().socketOrigin();
 }
 
 function canUseBrowserVoice(): boolean {
@@ -674,7 +673,6 @@ export async function prepareAsrSession(opts: {
   let speechSeen = false;
   let silenceFrames = 0;
   let emitCooldownUntil = 0;
-  let armLockUntil = 0;
   const ring: Int16Array[] = [];
   let upstreamReady = false;
   let armingPromise: Promise<void> | null = null;
@@ -822,7 +820,6 @@ export async function prepareAsrSession(opts: {
     lastEmittedUtterance = text;
     consumedText = (finalText || raw).trim();
     emitCooldownUntil = Date.now() + UTTERANCE_COOLDOWN_MS;
-    armLockUntil = Date.now() + UTTERANCE_COOLDOWN_MS;
     opts.onUtterance?.(text);
     speechSeen = false;
     silenceFrames = 0;
@@ -961,7 +958,7 @@ export async function speakTextStream(opts: { token: string; text: string }): Pr
   if (typeof Audio === "undefined") return;
   const text = opts.text.trim();
   if (!text) return;
-  const base = resolveApiBase() || voiceSocketOrigin();
+  const base = getVoiceEnv().httpBase() || voiceSocketOrigin();
   const chunks: Uint8Array[] = [];
   const res = await fetch(`${base}/v1/ai/voice/tts/stream`, {
     method: "POST",
@@ -1059,7 +1056,7 @@ function createMp3StreamPlayer(): {
       const next = pending.shift();
       if (!next) return;
       playBusy = true;
-      const url = URL.createObjectURL(new Blob([next], { type: "audio/mpeg" }));
+      const url = URL.createObjectURL(new Blob([next as BlobPart], { type: "audio/mpeg" }));
       const audio = new Audio(url);
       try {
         await applySystemDefaultSink(audio);
@@ -1143,7 +1140,7 @@ function createMp3StreamPlayer(): {
     }
     const chunk = queue.shift()!;
     try {
-      sourceBuffer.appendBuffer(chunk);
+      sourceBuffer.appendBuffer(chunk as BufferSource);
     } catch {
       // 偶发 QuotaExceeded：丢掉最旧缓冲再试
       try {

@@ -1,4 +1,4 @@
-import { ApiClientError, HotelApiClient } from "@hotel/api-client";
+import { HotelApiClient } from "@hotel/api-client";
 import { HotelRealtimeClient } from "@hotel/realtime-client";
 import { loadClientEnv } from "@hotel/config";
 import { loadPlatformSession, savePlatformSession, type PlatformSession } from "../session";
@@ -59,37 +59,15 @@ async function refreshAccessToken(): Promise<string | null> {
   return refreshInFlight;
 }
 
-class PlatformApiClient extends HotelApiClient {
-  override async request<T>(
-    method: string,
-    path: string,
-    opts: {
-      body?: unknown;
-      query?: Record<string, string | number | undefined | null>;
-      auth?: "staff" | "guest" | "none";
-      headers?: Record<string, string>;
-    } = {},
-  ): Promise<T> {
-    try {
-      return await super.request<T>(method, path, opts);
-    } catch (err) {
-      const authMode = opts.auth ?? "staff";
-      if (!(err instanceof ApiClientError) || err.status !== 401 || authMode === "none") {
-        throw err;
-      }
-      const next = await refreshAccessToken();
-      if (!next) {
-        onAuthLost?.();
-        throw err;
-      }
-      return super.request<T>(method, path, opts);
-    }
-  }
-}
-
-export const api = new PlatformApiClient({
+export const api = new HotelApiClient({
   baseUrl: env.API_BASE_URL,
   staffTokenProvider: () => token,
+  // 401 自动刷新：与全仓库共用 HotelApiClient 内置的刷新通道；刷新失败视为登录失效
+  refreshAccessToken: async () => {
+    const next = await refreshAccessToken();
+    if (!next) onAuthLost?.();
+    return next;
+  },
 });
 
 export const realtime = new HotelRealtimeClient({

@@ -979,3 +979,22 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   padding: 12px 14px;
   margin-bottom: 8px;
 }
+
+/* 对客 AI：持续监听的音量条（与移动端一致） */
+.guest-ai-mic-meter {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+}
+.guest-ai-mic-meter-track {
+  height: 8px;
+  border-radius: 4px;
+  background: #e8eef4;
+  overflow: hidden;
+}
+.guest-ai-mic-meter-fill {
+  height: 8px;
+  border-radius: 4px;
+  background: #2f6fed;
+  transition: width 80ms linear;
+}

@@ -261,6 +261,9 @@ importers:
 
   apps/mobile:
     dependencies:
+      '@hotel/client-core':
+        specifier: workspace:*
+        version: link:../../packages/client-core
       '@hotel/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -335,6 +338,9 @@ importers:
 
   apps/portal-web:
     dependencies:
+      '@hotel/client-core':
+        specifier: workspace:*
+        version: link:../../packages/client-core
       '@hotel/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -413,6 +419,25 @@ importers:
       tsup:
         specifier: ^8.5.0
         version: 8.5.1(jiti@2.7.0)(postcss@8.5.34)(tsx@4.23.15)(typescript@5.9.3)(yaml@2.9.1)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/client-core:
+    dependencies:
+      '@hotel/api-client':
+        specifier: workspace:*
+        version: link:../api-client
+      socket.io-client:
+        specifier: ^4.8.4
+        version: 4.8.4
+    devDependencies:
+      '@types/react':
+        specifier: ^19.2.2
+        version: 19.3.3
+      react:
+        specifier: ^19.2.0
+        version: 19.3.1
       typescript:
         specifier: ^5.9.3
         version: 5.9.3

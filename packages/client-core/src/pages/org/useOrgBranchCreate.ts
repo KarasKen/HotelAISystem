@@ -1,0 +1,156 @@
+import { useCallback, useEffect, useState } from "react";
+import { errorMessage, useApi } from "../../client";
+import type { Session } from "../../session";
+import {
+  ORG_AI_VOICE_SPEAKERS,
+  ORG_BRANCH_AI_KIND_OPTIONS,
+  ORG_BRANCH_CREATE_ROLE_OPTIONS,
+  ORG_DEFAULT_AI_VOICE_SPEAKER_ID,
+  orgBranchCreateSuccessText,
+  type OrgBranchAiKind,
+  type OrgBranchCreateRole,
+  type OrgBranchOption,
+} from "./orgRules";
+
+export type UseOrgBranchCreateOptions = {
+  /** 老板在分店模式下也可建本店下级 */
+  allowOwnerBranchCreate?: boolean | undefined;
+  /** 锁定的目标分店（老板分店模式） */
+  branchIdOverride?: string | null | undefined;
+  onChanged?: (() => void) | undefined;
+};
+
+/** 在分店内生成服务员 / 前台 / AI 账号（酒店经理；老板分店模式亦可） */
+export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreateOptions = {}) {
+  const api = useApi();
+  const onChanged = options.onChanged;
+
+  const [role, setRole] = useState<OrgBranchCreateRole>("staff");
+  const [aiKind, setAiKind] = useState<OrgBranchAiKind>("room");
+  const [displayName, setDisplayName] = useState("");
+  const [loginName, setLoginName] = useState("");
+  const [password, setPassword] = useState("");
+  const [branches, setBranches] = useState<OrgBranchOption[]>([]);
+  const [branchId, setBranchId] = useState(options.branchIdOverride ?? session.branchId ?? "");
+  const [voiceSpeaker, setVoiceSpeaker] = useState(ORG_DEFAULT_AI_VOICE_SPEAKER_ID);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const isOwnerBranch =
+    session.role === "hotel_owner" && Boolean(options.allowOwnerBranchCreate);
+  const lockedBranchId = options.branchIdOverride?.trim() || "";
+  const showBranchPicker = isOwnerBranch && !lockedBranchId;
+
+  useEffect(() => {
+    if (lockedBranchId) setBranchId(lockedBranchId);
+  }, [lockedBranchId]);
+
+  useEffect(() => {
+    if (!showBranchPicker) return;
+    let cancelled = false;
+    api<{ items: Array<{ id: string; display_name: string }> }>("/v1/organization/branches", {
+      query: { hotel_id: session.hotelId },
+    })
+      .then((data) => {
+        if (cancelled) return;
+        const rows = (data.items ?? []).map((item) => ({
+          branch_id: item.id,
+          display_name: item.display_name,
+        }));
+        setBranches(rows);
+        setBranchId((prev) => prev || rows[0]?.branch_id || "");
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [api, showBranchPicker, session.hotelId, session.accountId]);
+
+  const submit = useCallback(async () => {
+    setError(null);
+    setMessage(null);
+    const targetBranch = isOwnerBranch ? lockedBranchId || branchId : session.branchId;
+    if (!targetBranch) {
+      setError("请先选择分店");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api("/v1/organization/accounts", {
+        method: "POST",
+        body: {
+          display_name: displayName.trim(),
+          login_name: loginName.trim(),
+          password,
+          role,
+          hotel_id: session.hotelId,
+          branch_id: targetBranch,
+          ...(role === "ai" ? { voice_speaker: voiceSpeaker, ai_kind: aiKind } : {}),
+        },
+      });
+      setDisplayName("");
+      setLoginName("");
+      setPassword("");
+      setVoiceSpeaker(ORG_DEFAULT_AI_VOICE_SPEAKER_ID);
+      setAiKind("room");
+      setMessage(orgBranchCreateSuccessText(role, aiKind));
+      onChanged?.();
+    } catch (err) {
+      setError(errorMessage(err, "创建失败"));
+    } finally {
+      setBusy(false);
+    }
+  }, [
+    api,
+    onChanged,
+    isOwnerBranch,
+    lockedBranchId,
+    branchId,
+    session.branchId,
+    session.hotelId,
+    displayName,
+    loginName,
+    password,
+    role,
+    voiceSpeaker,
+    aiKind,
+  ]);
+
+  const description = isOwnerBranch
+    ? lockedBranchId
+      ? "当前分店模式下可生成本店服务员、前台与三类 AI（客房 / 前台接待 / 播报）。"
+      : "请先选择分店，再生成服务员、前台与三类 AI。"
+    : "酒店经理在本店生成服务员、前台与 AI 账号。登录时需要填写酒店 ID。";
+
+  return {
+    title: "生成本店账号",
+    description,
+    showBranchPicker,
+    branches,
+    branchId,
+    setBranchId,
+    roleOptions: ORG_BRANCH_CREATE_ROLE_OPTIONS,
+    role,
+    setRole,
+    showAiOptions: role === "ai",
+    aiKindOptions: ORG_BRANCH_AI_KIND_OPTIONS,
+    aiKind,
+    setAiKind,
+    voiceSpeakers: ORG_AI_VOICE_SPEAKERS,
+    voiceSpeaker,
+    setVoiceSpeaker,
+    displayName,
+    setDisplayName,
+    loginName,
+    setLoginName,
+    password,
+    setPassword,
+    submit,
+    busy,
+    message,
+    error,
+  };
+}
+
+export type OrgBranchCreateState = ReturnType<typeof useOrgBranchCreate>;

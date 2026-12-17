@@ -3,43 +3,74 @@ import { mapHttpError, ApiClientError } from "./errors.js";
 export type TokenProvider = () => string | null | Promise<string | null>;
 
 export interface HotelApiClientOptions {
-  baseUrl: string;
+  /**
+   * API 根地址。空串 = 同源相对路径（Vite / Expo Web 代理场景）。
+   * 可传函数，便于运行时按环境决定。
+   */
+  baseUrl: string | (() => string);
   /** Staff / admin / owner token */
   staffTokenProvider?: TokenProvider;
   /** Restricted guest binding token */
   guestTokenProvider?: TokenProvider;
+  /**
+   * 401 时尝试刷新登录态；返回新 access token 则自动重放一次，返回 null 则抛原 401。
+   * 全仓库所有前端共用这一条刷新通道，不再各写一份。
+   */
+  refreshAccessToken?: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
 }
 
+export type ApiQuery = Record<string, string | number | undefined | null>;
+
+export interface ApiRequestOptions {
+  body?: unknown;
+  query?: ApiQuery;
+  auth?: "staff" | "guest" | "none";
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+/** 服务端 SSE 事件（event: xxx / data: json） */
+export interface SseEvent {
+  event: string;
+  data: unknown;
+}
+
 export class HotelApiClient {
-  private readonly baseUrl: string;
+  private readonly baseUrlOpt: string | (() => string);
   private readonly staffTokenProvider: TokenProvider | undefined;
   private readonly guestTokenProvider: TokenProvider | undefined;
+  private readonly refreshAccessToken: (() => Promise<string | null>) | undefined;
   private readonly fetchImpl: typeof fetch;
 
   constructor(opts: HotelApiClientOptions) {
-    this.baseUrl = opts.baseUrl.replace(/\/$/, "");
+    this.baseUrlOpt = opts.baseUrl;
     this.staffTokenProvider = opts.staffTokenProvider;
     this.guestTokenProvider = opts.guestTokenProvider;
-    this.fetchImpl = opts.fetchImpl ?? fetch.bind(globalThis);
+    this.refreshAccessToken = opts.refreshAccessToken;
+    this.fetchImpl = opts.fetchImpl ?? ((...args) => fetch(...args));
   }
 
-  async request<T>(
-    method: string,
-    path: string,
-    opts: {
-      body?: unknown;
-      query?: Record<string, string | number | undefined | null>;
-      auth?: "staff" | "guest" | "none";
-      headers?: Record<string, string>;
-    } = {},
-  ): Promise<T> {
-    const url = new URL(this.baseUrl + path);
-    if (opts.query) {
-      for (const [k, v] of Object.entries(opts.query)) {
-        if (v !== undefined && v !== null && v !== "") url.searchParams.set(k, String(v));
+  /** 当前生效的 API 根（无尾斜杠；同源为空串） */
+  get baseUrl(): string {
+    const raw = typeof this.baseUrlOpt === "function" ? this.baseUrlOpt() : this.baseUrlOpt;
+    return raw.replace(/\/$/, "");
+  }
+
+  private buildUrl(path: string, query?: ApiQuery): string {
+    let url = `${this.baseUrl}${path}`;
+    if (query) {
+      const params = new URLSearchParams();
+      for (const [k, v] of Object.entries(query)) {
+        if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
       }
+      const qs = params.toString();
+      if (qs) url += `${url.includes("?") ? "&" : "?"}${qs}`;
     }
+    return url;
+  }
+
+  private async buildHeaders(opts: ApiRequestOptions): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       Accept: "application/json",
       ...(opts.headers ?? {}),
@@ -58,17 +89,44 @@ export class HotelApiClient {
         headers["X-Guest-Token"] = token;
       }
     }
+    return headers;
+  }
 
+  private async send(
+    method: string,
+    path: string,
+    opts: ApiRequestOptions,
+    retried: boolean,
+  ): Promise<Response> {
+    const headers = await this.buildHeaders(opts);
     const init: RequestInit = { method, headers };
     if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
+    if (opts.signal) init.signal = opts.signal;
 
     let res: Response;
     try {
-      res = await this.fetchImpl(url.toString(), init);
+      res = await this.fetchImpl(this.buildUrl(path, opts.query), init);
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") throw err;
       throw new ApiClientError(0, "network_error", err instanceof Error ? err.message : "network error");
     }
 
+    const auth = opts.auth ?? "staff";
+    if (
+      res.status === 401 &&
+      auth !== "none" &&
+      !retried &&
+      this.refreshAccessToken &&
+      path !== "/v1/auth/refresh"
+    ) {
+      const next = await this.refreshAccessToken();
+      if (next) return this.send(method, path, opts, true);
+    }
+    return res;
+  }
+
+  async request<T>(method: string, path: string, opts: ApiRequestOptions = {}): Promise<T> {
+    const res = await this.send(method, path, opts, false);
     const text = await res.text();
     let body: unknown = null;
     if (text) {
@@ -80,6 +138,67 @@ export class HotelApiClient {
     }
     if (!res.ok) throw mapHttpError(res.status, body);
     return body as T;
+  }
+
+  /**
+   * 消费 SSE（POST + text/event-stream）。每个事件回调一次；流结束后 resolve。
+   * 对客流式回合（/v1/ai/turns/stream）等走这里，不再各端自己拆 chunk。
+   */
+  async stream(
+    method: string,
+    path: string,
+    opts: ApiRequestOptions & { onEvent: (event: SseEvent) => void },
+  ): Promise<void> {
+    const res = await this.send(method, path, { ...opts, headers: { ...opts.headers, Accept: "text/event-stream" } }, false);
+    if (!res.ok || !res.body) {
+      const text = await res.text().catch(() => "");
+      let body: unknown = text ? { message: text } : null;
+      try {
+        body = text ? JSON.parse(text) : null;
+      } catch {
+        /* keep raw text */
+      }
+      throw mapHttpError(res.status, body);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let carry = "";
+    const onAbort = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    opts.signal?.addEventListener("abort", onAbort);
+    try {
+      for (;;) {
+        if (opts.signal?.aborted) {
+          await reader.cancel().catch(() => undefined);
+          throw new DOMException("Aborted", "AbortError");
+        }
+        const { value, done } = await reader.read();
+        if (done) break;
+        carry += decoder.decode(value, { stream: true });
+        const parts = carry.split("\n\n");
+        carry = parts.pop() ?? "";
+        for (const part of parts) {
+          let event = "message";
+          const dataLines: string[] = [];
+          for (const line of part.split(/\r?\n/)) {
+            if (line.startsWith("event:")) event = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) continue;
+          let data: unknown;
+          try {
+            data = JSON.parse(dataLines.join("\n"));
+          } catch {
+            continue;
+          }
+          opts.onEvent({ event, data });
+        }
+      }
+    } finally {
+      opts.signal?.removeEventListener("abort", onAbort);
+    }
   }
 
   login(body: { purpose?: string; login_name: string; password: string; hotel_id?: string }) {

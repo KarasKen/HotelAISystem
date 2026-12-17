@@ -2,7 +2,24 @@ const { getDefaultConfig } = require("expo/metro-config");
 const http = require("node:http");
 const { URL } = require("node:url");
 
+const path = require("node:path");
+
 const config = getDefaultConfig(__dirname);
+
+// 共享包 @hotel/client-core 以源码方式被引用，其自带的 node_modules/react 版本可能与本 App 不同。
+// 必须让它和本 App 共用同一份 React，否则会出现「Invalid hook call」。
+const SINGLETON_DEPS = ["react", "react-dom", "react-native"];
+const defaultResolveRequest = config.resolver.resolveRequest;
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const isSingleton = SINGLETON_DEPS.some(
+    (name) => moduleName === name || moduleName.startsWith(`${name}/`),
+  );
+  const next = isSingleton
+    ? { ...context, originModulePath: path.join(__dirname, "App.tsx") }
+    : context;
+  return (defaultResolveRequest ?? next.resolveRequest)(next, moduleName, platform);
+};
+
 const API_ORIGIN = "http://127.0.0.1:3000";
 
 function shouldProxy(url) {

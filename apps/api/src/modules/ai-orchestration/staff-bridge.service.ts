@@ -10,6 +10,7 @@ import {
 import { PersistenceError } from "../../common/persistence/errors";
 import { ChatMessagesService } from "../chat/messages/chat-messages.service";
 import { PrismaService } from "../../prisma/prisma.service";
+import { GuestStayChatService } from "./guest-stay-chat.service";
 
 /** AI ↔ 经理直聊：通知与转达 */
 @Injectable()
@@ -19,6 +20,7 @@ export class StaffBridgeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly messages: ChatMessagesService,
+    private readonly guestStayChat: GuestStayChatService,
   ) {}
 
   /** 优先本店创建该 AI 的经理，其次本店任意经理，再次老板 */
@@ -347,69 +349,101 @@ export class StaffBridgeService {
     }
   }
 
-  /** 经理在 AI 会话中的新回复，供对客转述（无游标时只返回锚点，不刷历史） */
-  async listPendingStaffReplies(actor: AuthPrincipal, afterMessageId?: string | null) {
+  /**
+   * 员工（经理/老板/前台）在 AI 会话里的回复 → 客房 AI 转述给客人。
+   * 服务端落库：每条员工回复在对客 AI 会话里生成一条幂等气泡（client_message_id = staff-relay:{员工消息id}），
+   * 只返回「本次新转述」的条目；刷新页面可从对客历史读到，不再依赖前端游标
+   * （旧实现首次无锚点时会把第一条回复当锚点吞掉）。
+   * afterMessageId 仅为兼容旧客户端，已忽略。
+   */
+  async listPendingStaffReplies(actor: AuthPrincipal, _afterMessageId?: string | null) {
     type Item = {
       message_id: string;
+      guest_message_id: string;
       body: string;
       created_at: string;
       paraphrase: string;
     };
-    if (!actor.hotel_id) return { items: [] as Item[], anchor_message_id: null as string | null };
+    const empty = { items: [] as Item[], anchor_message_id: null as string | null };
+    if (!actor.hotel_id) return empty;
+
+    const ctx = await this.guestStayChat.resolveActiveStay(actor);
+    if (!ctx) return empty;
+    const aiAccountId = await this.guestStayChat.resolveAiAccountId(actor, ctx);
+    if (!aiAccountId) return empty;
+    const guestConv = await this.guestStayChat.findActiveGuestAiConversation(ctx);
+    if (!guestConv) return empty;
+
     const convs = await this.prisma.conversation.findMany({
       where: {
         hotelId: actor.hotel_id,
         type: ConversationType.AI_STAFF,
-        members: { some: { accountId: actor.account_id } },
+        archiveStatus: ConversationArchiveStatus.ACTIVE,
+        members: { some: { accountId: aiAccountId } },
       },
       select: { id: true },
     });
-    if (!convs.length) return { items: [] as Item[], anchor_message_id: null };
+    if (!convs.length) return empty;
 
-    const convIds = convs.map((c) => c.id);
-    if (!afterMessageId) {
-      const latest = await this.prisma.message.findFirst({
-        where: {
-          conversationId: { in: convIds },
-          senderAccountId: { not: actor.account_id },
-          senderType: {
-            in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER, AccountRole.FRONT_DESK],
-          },
-        },
-        orderBy: { createdAt: "desc" },
-      });
-      return { items: [] as Item[], anchor_message_id: latest?.id ?? null };
-    }
-
-    const after = await this.prisma.message.findUnique({ where: { id: afterMessageId } });
     const rows = await this.prisma.message.findMany({
       where: {
-        conversationId: { in: convIds },
-        senderAccountId: { not: actor.account_id },
+        conversationId: { in: convs.map((c) => c.id) },
+        senderAccountId: { not: aiAccountId },
         senderType: {
           in: [AccountRole.BRANCH_ADMIN, AccountRole.HOTEL_OWNER, AccountRole.FRONT_DESK],
         },
-        ...(after ? { createdAt: { gt: after.createdAt } } : {}),
+        // 只转述本次对客会话开始之后的回复，不翻旧住次
+        createdAt: { gte: guestConv.createdAt },
       },
       orderBy: { createdAt: "asc" },
-      take: 20,
+      take: 50,
     });
+    const candidates = rows.filter((row) => !String(row.action ?? "").includes("notify"));
+    if (!candidates.length) return empty;
 
-    const items = rows
-      .filter((row) => !String(row.action ?? "").includes("notify"))
-      .map((row) => ({
-        message_id: row.id,
-        body: row.body,
-        created_at: row.createdAt.toISOString(),
-        paraphrase:
-          row.senderType === AccountRole.FRONT_DESK
-            ? `前台回复：${row.body}`
-            : `经理回复：${row.body}`,
-      }));
-    return {
-      items,
-      anchor_message_id: items[items.length - 1]?.message_id ?? afterMessageId,
-    };
+    const relayedKeys = new Set(
+      (
+        await this.prisma.message.findMany({
+          where: {
+            conversationId: guestConv.id,
+            senderAccountId: aiAccountId,
+            clientMessageId: { in: candidates.map((row) => `staff-relay:${row.id}`) },
+          },
+          select: { clientMessageId: true },
+        })
+      ).map((row) => row.clientMessageId),
+    );
+
+    const items: Item[] = [];
+    for (const row of candidates) {
+      const key = `staff-relay:${row.id}`;
+      if (relayedKeys.has(key)) continue;
+      const who =
+        row.senderType === AccountRole.FRONT_DESK
+          ? "前台"
+          : row.senderType === AccountRole.HOTEL_OWNER
+            ? "老板"
+            : "经理";
+      const paraphrase = `${who}回复您：${row.body}`;
+      try {
+        const bubble = await this.guestStayChat.appendAiBubble(ctx, aiAccountId, guestConv.id, {
+          client_message_id: key,
+          body: paraphrase,
+        });
+        items.push({
+          message_id: row.id,
+          guest_message_id: bubble.id,
+          body: row.body,
+          created_at: bubble.createdAt.toISOString(),
+          paraphrase,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `relay staff reply ${row.id} failed: ${error instanceof Error ? error.message : "unknown"}`,
+        );
+      }
+    }
+    return { items, anchor_message_id: items[items.length - 1]?.message_id ?? null };
   }
 
   private async ensureMember(conversationId: string, accountId: string, canSend = true) {

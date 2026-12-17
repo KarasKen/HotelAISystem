@@ -1,0 +1,191 @@
+import { useState } from "react";
+import { formatDateTime, roleLabel, serviceLabel, statusLabel } from "../../labels";
+import type { Session } from "../../session";
+import type { ChatRecycleChat, ChatTask } from "../../chat/types";
+import { useArchive } from "../../chat/useArchive";
+
+export type SettingsView =
+  | "menu"
+  | "personal"
+  | "home"
+  | "org"
+  | "rooms"
+  | "finance"
+  | "recycle"
+  | "completed";
+
+export type SettingsMenuItem = {
+  id: Exclude<SettingsView, "menu">;
+  title: string;
+  /** 无副标题时为 null */
+  subtitle: string | null;
+};
+
+/** 设置菜单顺序与角色可见规则（网页/移动共用，只此一份） */
+export function settingsMenuItems(role: string, activeRegion = "all"): SettingsMenuItem[] {
+  const isOwner = role === "hotel_owner";
+  const isOwnerOrBranch = isOwner || role === "branch_admin";
+  const items: SettingsMenuItem[] = [
+    { id: "personal", title: "个人设置", subtitle: "修改自己的登录密码" },
+    { id: "home", title: "工作台概览", subtitle: null },
+  ];
+  if (isOwnerOrBranch) {
+    items.push({
+      id: "org",
+      title: "组织与账号",
+      subtitle:
+        isOwner && activeRegion !== "all"
+          ? "本分店账号 · 生成服务员/前台/AI"
+          : isOwner
+            ? "全局账号 · 生成酒店经理"
+            : "账号列表 · 生成下级",
+    });
+    items.push({ id: "rooms", title: "房间与设备", subtitle: null });
+  }
+  if (isOwner) items.push({ id: "finance", title: "积分与余额", subtitle: null });
+  items.push({ id: "recycle", title: "回收站", subtitle: "退房归档 · 只读 · 满月清除" });
+  items.push({
+    id: "completed",
+    title: "已完成内容库",
+    subtitle:
+      role === "staff" ? "本分店近一个月" : role === "branch_admin" ? "本分店全部" : "全店统计 · 可清除",
+  });
+  return items;
+}
+
+export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> = {
+  personal: "个人设置",
+  home: "工作台概览",
+  org: "组织与账号",
+  rooms: "房间与设备",
+  finance: "积分与余额",
+  recycle: "回收站",
+  completed: "已完成内容库",
+};
+
+export type ArchiveTaskItem = {
+  id: string;
+  title: string;
+  statusText: string;
+  /** 来源 AI / 时间 / 分店 等元信息，已过滤空值 */
+  meta: string[];
+  summary: string | null;
+};
+
+export type RecycleChatItem = {
+  id: string;
+  previewText: string;
+  meta: string[];
+};
+
+function toRecycleChatItem(chat: ChatRecycleChat): RecycleChatItem {
+  const meta: string[] = [];
+  const at = formatDateTime(chat.recycled_at);
+  if (at) meta.push(at);
+  if (chat.branch_name) meta.push(chat.branch_name);
+  return {
+    id: chat.id,
+    previewText: chat.preview.map((p) => p.body).join(" / ") || "（无预览）",
+    meta,
+  };
+}
+
+function toTaskItem(task: ChatTask): ArchiveTaskItem {
+  const meta: string[] = [];
+  if (task.source_ai_name) meta.push(task.source_ai_name);
+  const created = formatDateTime(task.created_at);
+  if (created) meta.push(created);
+  if (task.branch_name) meta.push(task.branch_name);
+  return {
+    id: task.id,
+    title: `${serviceLabel(task.service_code)}${task.room_number ? ` · 房 ${task.room_number}` : ""}`,
+    statusText: statusLabel(task.status),
+    meta,
+    summary: task.summary ? task.summary : null,
+  };
+}
+
+export type SettingsMenuState = {
+  title: string;
+  subtitle: string;
+  items: SettingsMenuItem[];
+  /** 员工专属提示；其余角色为 null */
+  footerHint: string | null;
+  view: SettingsView;
+  /** 当前子页标题（menu 时为空串） */
+  viewTitle: string;
+  open: (view: Exclude<SettingsView, "menu">) => void;
+  back: () => void;
+  // 回收站
+  recycleDescription: string;
+  recycleChats: RecycleChatItem[];
+  recycleTasks: ArchiveTaskItem[];
+  recycleEmptyText: string | null;
+  // 已完成库
+  completedDescription: string;
+  completedTasks: ArchiveTaskItem[];
+  completedEmptyText: string | null;
+  canPurge: boolean;
+  /** 清除按钮不可点（处理中或没有内容） */
+  purgeDisabled: boolean;
+  purging: boolean;
+  purgeCompleted: () => Promise<void>;
+  archiveLoading: boolean;
+  archiveError: string | null;
+};
+
+/**
+ * 设置菜单：菜单项/角色可见规则、子页切换、回收站与已完成内容库（含清除）。
+ * activeRegion 为微信工作台当前选中的分店（"all" = 全部）。
+ */
+export function useSettingsMenu(session: Session, activeRegion = "all"): SettingsMenuState {
+  const [view, setView] = useState<SettingsView>("menu");
+  const archive = useArchive(session, activeRegion);
+  const { role } = session;
+
+  function open(next: Exclude<SettingsView, "menu">) {
+    setView(next);
+    if (next === "recycle") void archive.loadRecycle();
+    if (next === "completed") void archive.loadCompleted();
+  }
+
+  function back() {
+    setView("menu");
+  }
+
+  const recycleChats: RecycleChatItem[] = archive.recycleChats.map(toRecycleChatItem);
+  const recycleTasks = archive.recycleTasks.map(toTaskItem);
+  const completedTasks = archive.completedTasks.map(toTaskItem);
+  const archiveLoading = archive.loading;
+  return {
+    title: "设置",
+    subtitle: `${session.displayName} · ${roleLabel(role)}`,
+    items: settingsMenuItems(role, activeRegion),
+    footerHint: role === "staff" ? "服务员可在消息里与可见人员沟通，并在任务看板处理任务。" : null,
+    view,
+    viewTitle: view === "menu" ? "" : SETTINGS_VIEW_TITLE[view],
+    open,
+    back,
+    recycleDescription: "只读查看退房后的聊天与未完成任务，满一个月自动清除。",
+    recycleChats,
+    recycleTasks,
+    recycleEmptyText:
+      !archiveLoading && recycleChats.length === 0 && recycleTasks.length === 0
+        ? "回收站为空。"
+        : null,
+    completedDescription:
+      role === "staff"
+        ? "仅本分店近一个月。"
+        : role === "branch_admin"
+          ? "本分店全部已完成任务。"
+          : "全店已完成任务，可清除。",
+    completedTasks,
+    completedEmptyText: !archiveLoading && completedTasks.length === 0 ? "暂无已完成记录。" : null,
+    canPurge: archive.canPurge,
+    purgeDisabled: archive.purging || completedTasks.length === 0,
+    purging: archive.purging,
+    purgeCompleted: archive.purgeCompleted,
+    archiveLoading,
+    archiveError: archive.error,
+  };
+}

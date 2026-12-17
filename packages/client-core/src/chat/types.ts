@@ -1,0 +1,217 @@
+/** 微信式聊天工作台：服务端数据结构与视图模型类型 */
+
+export type ChatPerson = {
+  person_id: string;
+  kind: "account" | "ai";
+  account_id: string | null;
+  ai_instance_id: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
+  display_name: string;
+  role: string;
+  branch_id: string | null;
+  branch_name: string | null;
+  unread_count?: number;
+};
+
+export type ChatInboxSession = {
+  session_key: string;
+  kind: "direct" | "group" | "ai";
+  conversation_id: string | null;
+  title: string;
+  subtitle: string;
+  role: string;
+  unread_count: number;
+  pinned: boolean;
+  last_message: string;
+  last_message_at: string;
+  peer_account_id: string | null;
+  peer_ai_instance_id: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
+  branch_id: string | null;
+  branch_name: string | null;
+  open_task_count: number;
+  can_send: boolean;
+};
+
+export type ChatBranch = { branch_id: string; display_name: string };
+
+export type ChatInbox = {
+  people: ChatPerson[];
+  branches: ChatBranch[];
+  sessions: ChatInboxSession[];
+};
+
+export type ChatThreadMessage = {
+  message_id: string;
+  sender_account_id: string | null;
+  sender_display_name?: string;
+  body: string;
+  action: string;
+  created_at: string;
+};
+
+export type ChatTask = {
+  id: string;
+  service_code: string;
+  status: string;
+  priority: string;
+  version: number;
+  room_id: string | null;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  source_ai_name?: string | null;
+  room_number?: string | null;
+  summary?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type ChatOpenConversation = {
+  conversation_id: string;
+  title: string;
+  role: string;
+  kind: string;
+  can_send: boolean;
+  peer_account_id?: string | null;
+  peer_ai_instance_id?: string | null;
+  ai_kind?: string | null;
+  stay_open?: boolean | null;
+  tasks: ChatTask[];
+  member_names?: string[];
+};
+
+export type ChatRecycleChat = {
+  id: string;
+  branch_name?: string | null;
+  room_id?: string | null;
+  recycled_at?: string | null;
+  preview: Array<{ body: string }>;
+};
+
+export type ChatTab = "messages" | "contacts" | "tasks" | "settings";
+export type ChatContactMode = "all" | "branch";
+
+export type ChatTaskFilter =
+  | "all"
+  | "pending_accept"
+  | "in_service"
+  | "manual_handle"
+  | "completed_library"
+  | "recycle";
+
+// ---------- 视图模型：UI 只读这些字段摆放 ----------
+
+export type ChatSessionRowView = {
+  key: string;
+  session: ChatInboxSession;
+  title: string;
+  isGroup: boolean;
+  isAi: boolean;
+  avatarText: string;
+  roleClass: string;
+  /** 客房 AI 未开放住次 → 头像灰显 */
+  closed: boolean;
+  /** 显示用置顶（用户置顶或服务端置顶） */
+  pinned: boolean;
+  /** 本机用户置顶 */
+  userPinned: boolean;
+  preview: string;
+  timeLabel: string;
+  unread: number;
+  unreadLabel: string;
+};
+
+export type ChatPersonRowView = {
+  key: string;
+  person: ChatPerson;
+  name: string;
+  avatarText: string;
+  roleClass: string;
+  closed: boolean;
+  subtitle: string;
+  unread: number;
+  unreadLabel: string;
+};
+
+export type ChatContactGroupView = { title: string; items: ChatPersonRowView[] };
+
+export type ChatMessageView = {
+  id: string;
+  mine: boolean;
+  senderName: string;
+  avatarText: string;
+  body: string;
+  isTaskCard: boolean;
+};
+
+export type ChatRelatedTaskView = {
+  id: string;
+  task: ChatTask;
+  text: string;
+  /** 是否可「发到会话」 */
+  canSendCard: boolean;
+};
+
+export type ChatStayCommandsView = {
+  aiInstanceId: string;
+  title: string;
+  stayOpen: boolean | null;
+  statusText: string;
+  openLabel: string;
+  checkoutLabel: string;
+  checkoutArmed: boolean;
+  busy: boolean;
+};
+
+export type ChatHeaderView = {
+  title: string;
+  subtitle: string;
+  canSend: boolean;
+  readonlyHint: string;
+};
+
+export type ChatTaskRowView = {
+  id: string;
+  task: ChatTask;
+  serviceName: string;
+  statusName: string;
+  createdLabel: string;
+  branchName: string;
+  priority: string;
+  summary: string;
+  /** 来源 AI 名（可空） */
+  aiName: string;
+  aiAvatar: string;
+  aiTitle: string;
+  roomNumber: string;
+  roomBadge: string;
+  roomLabel: string;
+  roomTitle: string;
+  roomMissing: boolean;
+  canAct: boolean;
+};
+
+export type ChatRecycleChatView = {
+  id: string;
+  roomText: string;
+  timeLabel: string;
+  branchName: string;
+  previewText: string;
+};
+
+export type ChatTaskPagerView = {
+  page: number;
+  pageCount: number;
+  total: number;
+  input: string;
+  setInput: (value: string) => void;
+  canPrev: boolean;
+  canNext: boolean;
+  prev: () => void;
+  next: () => void;
+  /** 不传则使用输入框里的页码 */
+  goto: (raw?: number | string) => void;
+  summaryText: string;
+};

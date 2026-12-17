@@ -1,0 +1,113 @@
+import type { FormEvent } from "react";
+import {
+  useOrgBranchCreate,
+  type OrgBranchAiKind,
+  type OrgBranchCreateRole,
+  type Session,
+} from "@hotel/client-core";
+
+/** 在分店内生成服务员 / 前台 / AI 账号 */
+export function BranchAccountCreate(props: {
+  session: Session;
+  onChanged?: () => void;
+  /** 老板在分店模式下也可建本店下级 */
+  allowOwnerBranchCreate?: boolean;
+  branchIdOverride?: string | null;
+}) {
+  const state = useOrgBranchCreate(props.session, {
+    allowOwnerBranchCreate: props.allowOwnerBranchCreate,
+    branchIdOverride: props.branchIdOverride,
+    onChanged: props.onChanged,
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    void state.submit();
+  }
+
+  return (
+    <section className="panel">
+      <h2>{state.title}</h2>
+      <p className="muted">{state.description}</p>
+      <form className="form-grid" onSubmit={onSubmit}>
+        {state.showBranchPicker ? (
+          <label>
+            分店
+            <select value={state.branchId} onChange={(e) => state.setBranchId(e.target.value)}>
+              <option value="">请选择分店</option>
+              {state.branches.map((branch) => (
+                <option key={branch.branch_id} value={branch.branch_id}>
+                  {branch.display_name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <label>
+          账号类型
+          <select
+            value={state.role}
+            onChange={(e) => state.setRole(e.target.value as OrgBranchCreateRole)}
+          >
+            {state.roleOptions.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {state.showAiOptions ? (
+          <label>
+            AI 类型
+            <select
+              value={state.aiKind}
+              onChange={(e) => state.setAiKind(e.target.value as OrgBranchAiKind)}
+            >
+              {state.aiKindOptions.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <label>
+          名称
+          <input value={state.displayName} onChange={(e) => state.setDisplayName(e.target.value)} />
+        </label>
+        <label>
+          登录账号
+          <input value={state.loginName} onChange={(e) => state.setLoginName(e.target.value)} />
+        </label>
+        <label>
+          初始密码
+          <input
+            type="password"
+            value={state.password}
+            onChange={(e) => state.setPassword(e.target.value)}
+          />
+        </label>
+        {state.showAiOptions ? (
+          <label>
+            对客音色
+            <select
+              value={state.voiceSpeaker}
+              onChange={(e) => state.setVoiceSpeaker(e.target.value)}
+            >
+              {state.voiceSpeakers.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        <button type="submit" className="primary" disabled={state.busy}>
+          生成账号
+        </button>
+      </form>
+      {state.message ? <p>{state.message}</p> : null}
+      {state.error ? <p className="error">{state.error}</p> : null}
+    </section>
+  );
+}
