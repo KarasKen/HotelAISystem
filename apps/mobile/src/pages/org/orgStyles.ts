@@ -35,6 +35,14 @@ export const orgStyles = StyleSheet.create({
     borderRadius: 12,
     overflow: "hidden",
   },
+  accountGroupNested: {
+    marginTop: 0,
+    borderWidth: 0,
+    borderRadius: 0,
+    borderTopWidth: 1,
+    borderTopColor: "#eef2f6",
+    backgroundColor: "#fafcfe",
+  },
   accountGroupHead: {
     flexDirection: "row",
     justifyContent: "space-between",

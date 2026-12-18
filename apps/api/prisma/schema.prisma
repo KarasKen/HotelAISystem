@@ -67,11 +67,14 @@ model HotelBranch {
   hotelOwnerId String   @map("hotel_owner_id")
   hotelId      String   @map("hotel_id")
   displayName  String   @map("display_name")
+  /// 管辖副总（hotel_vp）。空=尚未划给副总，仅老板全局可见/可管。
+  managedByAccountId String? @map("managed_by_account_id")
   status       String   @default("active")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  managedBy Account? @relation("BranchManagedBy", fields: [managedByAccountId], references: [id], onDelete: SetNull)
 
   accounts      Account[]
   departments   Department[]
@@ -91,6 +94,7 @@ model HotelBranch {
 
   @@index([hotelOwnerId, hotelId])
   @@index([hotelId])
+  @@index([managedByAccountId])
   @@map("hotel_branches")
 }
 
@@ -157,6 +161,7 @@ model Account {
   hotelOwner HotelOwner  @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
   hotel      Hotel?      @relation(fields: [hotelId], references: [id], onDelete: Restrict)
   branch     HotelBranch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  managedBranches HotelBranch[] @relation("BranchManagedBy")
   department Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
   createdByAdmin Account? @relation("AccountCreatedBy", fields: [createdByAdminId], references: [id], onDelete: Restrict)
   createdAccounts Account[] @relation("AccountCreatedBy")

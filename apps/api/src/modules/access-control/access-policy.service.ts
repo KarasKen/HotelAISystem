@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { AccountRole, ConversationType, SensitiveCapability } from "@hotel/domain";
+import { canAccessBranch } from "./branch-scope";
 import type {
   AccountTarget,
   ContactTarget,
@@ -29,6 +30,19 @@ export class AccessPolicyService {
         return { allowed: true };
       }
       return { allowed: false, reason: "owner scope mismatch" };
+    }
+
+    if (actor.role === AccountRole.HOTEL_VP) {
+      if (!actor.hotel_owner_id || actor.hotel_owner_id !== target.hotel_owner_id) {
+        return { allowed: false, reason: "vp hotel mismatch" };
+      }
+      if (target.role === AccountRole.HOTEL_OWNER || target.role === AccountRole.HOTEL_VP) {
+        return { allowed: false, reason: "vp cannot manage owner or peer vp" };
+      }
+      if (target.branch_id && !canAccessBranch(actor, target.branch_id)) {
+        return { allowed: false, reason: "vp branch scope mismatch" };
+      }
+      return { allowed: true };
     }
 
     if (actor.role === AccountRole.BRANCH_ADMIN) {
@@ -67,6 +81,20 @@ export class AccessPolicyService {
     if (actor.role === AccountRole.HOTEL_OWNER) {
       if (actor.hotel_owner_id === contact.hotel_owner_id) return { allowed: true };
       return { allowed: false, reason: "owner hotel mismatch" };
+    }
+
+    if (actor.role === AccountRole.HOTEL_VP) {
+      if (actor.hotel_owner_id !== contact.hotel_owner_id) {
+        return { allowed: false, reason: "vp hotel mismatch" };
+      }
+      // 老板 / 平级副总：无分店也能见（通讯录不能空）
+      if (contact.role === AccountRole.HOTEL_OWNER || contact.role === AccountRole.HOTEL_VP) {
+        return { allowed: true };
+      }
+      if (!canAccessBranch(actor, contact.branch_id)) {
+        return { allowed: false, reason: "vp branch scope mismatch" };
+      }
+      return { allowed: true };
     }
 
     if (actor.role === AccountRole.BRANCH_ADMIN) {
@@ -111,9 +139,29 @@ export class AccessPolicyService {
       return { allowed: false, reason: "owner hotel mismatch" };
     }
 
+    if (actor.role === AccountRole.HOTEL_VP) {
+      if (actor.hotel_owner_id !== target.hotel_owner_id) {
+        return { allowed: false, reason: "vp hotel mismatch" };
+      }
+      const type = String(target.conversation_type);
+      // 全酒店级群（全员/经理/副总）不限管辖分店
+      if (type === "group_all" || type === "group_managers" || type === "group_vps") {
+        return { allowed: true };
+      }
+      // 人员私聊（含老板/平级副总）：同酒店且已是成员即可
+      if (!target.branch_id || type === "staff_staff") {
+        return { allowed: true };
+      }
+      if (!canAccessBranch(actor, target.branch_id)) {
+        return { allowed: false, reason: "vp branch scope mismatch" };
+      }
+      return { allowed: true };
+    }
+
     if (String(target.conversation_type).startsWith("group_")) {
       if (
         actor.role === AccountRole.BRANCH_ADMIN ||
+        actor.role === AccountRole.HOTEL_VP ||
         actor.role === AccountRole.STAFF ||
         actor.role === AccountRole.FRONT_DESK
       ) {
@@ -173,6 +221,16 @@ export class AccessPolicyService {
     if (actor.role === AccountRole.HOTEL_OWNER) {
       if (actor.hotel_owner_id === task.hotel_owner_id) return { allowed: true };
       return { allowed: false, reason: "owner hotel mismatch" };
+    }
+
+    if (actor.role === AccountRole.HOTEL_VP) {
+      if (actor.hotel_owner_id !== task.hotel_owner_id) {
+        return { allowed: false, reason: "vp hotel mismatch" };
+      }
+      if (!canAccessBranch(actor, task.branch_id)) {
+        return { allowed: false, reason: "vp branch scope mismatch" };
+      }
+      return { allowed: true };
     }
 
     if (actor.role === AccountRole.BRANCH_ADMIN) {

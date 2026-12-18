@@ -56,6 +56,7 @@ export function roleClass(role: string): string {
   if (role === "branch_admin") return "manager";
   if (role === "staff") return "staff";
   if (role === "hotel_owner") return "owner";
+  if (role === "hotel_vp") return "owner";
   return "person";
 }
 
@@ -93,7 +94,7 @@ export function findPeerPerson(
 export function sessionInRegion(item: ChatInboxSession, region: string, people: ChatPerson[]): boolean {
   if (region === "all") return true;
   if (item.kind === "group") {
-    if (item.title === "全员群" || item.title === "经理群") return false;
+    if (item.title === "全员群" || item.title === "经理群" || item.title === "副总群") return false;
     return item.branch_id === region;
   }
   if (item.peer_account_id || item.peer_ai_instance_id) {

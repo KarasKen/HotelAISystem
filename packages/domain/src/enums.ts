@@ -5,6 +5,8 @@ export const AccountRole = {
   OPS_ADMIN: "ops_admin",
   SUB_OPS_ADMIN: "sub_ops_admin",
   HOTEL_OWNER: "hotel_owner",
+  /** 副总：老板之下、经理之上；能力接近老板，查看范围仅限管辖分店 */
+  HOTEL_VP: "hotel_vp",
   BRANCH_ADMIN: "branch_admin",
   STAFF: "staff",
   /** 真人前台：可开放/退房住次 */
@@ -22,6 +24,7 @@ export const PLATFORM_ROLES = [
 
 export const HOTEL_ROLES = [
   AccountRole.HOTEL_OWNER,
+  AccountRole.HOTEL_VP,
   AccountRole.BRANCH_ADMIN,
   AccountRole.STAFF,
   AccountRole.FRONT_DESK,

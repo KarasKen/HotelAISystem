@@ -350,6 +350,16 @@ export class RoomDeviceService {
       }
       return;
     }
+    if (actor.role === AccountRole.HOTEL_VP) {
+      const hotel = await this.requireHotel(hotelId);
+      if (actor.hotel_owner_id !== hotel.hotelOwnerId || actor.hotel_id !== hotelId) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cross-owner denied");
+      }
+      if (!(actor.managed_branch_ids ?? []).includes(branchId)) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能管理管辖分店的房间与设备");
+      }
+      return;
+    }
     if (actor.role === AccountRole.BRANCH_ADMIN) {
       if (actor.hotel_id !== hotelId || actor.branch_id !== branchId) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Branch scope denied");
@@ -364,6 +374,16 @@ export class RoomDeviceService {
     if (actor.role === AccountRole.HOTEL_OWNER) {
       const hotel = await this.requireHotel(hotelId);
       if (actor.hotel_owner_id === hotel.hotelOwnerId) return;
+    }
+    if (actor.role === AccountRole.HOTEL_VP) {
+      const hotel = await this.requireHotel(hotelId);
+      if (
+        actor.hotel_owner_id === hotel.hotelOwnerId &&
+        actor.hotel_id === hotelId &&
+        (actor.managed_branch_ids ?? []).includes(branchId)
+      ) {
+        return;
+      }
     }
     if (actor.hotel_id === hotelId && actor.branch_id === branchId) return;
     throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cannot view room mapping");

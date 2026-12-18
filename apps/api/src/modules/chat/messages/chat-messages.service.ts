@@ -71,7 +71,10 @@ export class ChatMessagesService {
       conversation_type: conv.type as import("@hotel/domain").ConversationType,
       created_by_admin_id: conv.createdByAdminId,
       member_can_send:
-        me?.canSend ?? (actor.role === AccountRole.HOTEL_OWNER || actor.role === AccountRole.AI),
+        me?.canSend ??
+        (actor.role === AccountRole.HOTEL_OWNER ||
+          actor.role === AccountRole.HOTEL_VP ||
+          actor.role === AccountRole.AI),
       target_is_ai: targetIsAi,
     });
 
@@ -192,8 +195,10 @@ export class ChatMessagesService {
     if (!conv) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "会话不存在");
 
     const member = conv.members.some((m) => m.accountId === actor.account_id);
-    const ownerOk = actor.role === AccountRole.HOTEL_OWNER && actor.hotel_owner_id === conv.hotelOwnerId;
-    if (!member && !ownerOk && actor.role !== AccountRole.AI) {
+    const elevatedOk =
+      (actor.role === AccountRole.HOTEL_OWNER || actor.role === AccountRole.HOTEL_VP) &&
+      actor.hotel_owner_id === conv.hotelOwnerId;
+    if (!member && !elevatedOk && actor.role !== AccountRole.AI) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权收听这条语音");
     }
 

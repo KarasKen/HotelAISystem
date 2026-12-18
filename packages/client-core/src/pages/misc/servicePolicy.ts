@@ -78,7 +78,7 @@ const SECTION_META: Record<
  */
 export function useServicePolicy(session: Session, activeRegion = "all") {
   const api = useApi();
-  const isOwner = session.role === "hotel_owner";
+  const isOwner = session.role === "hotel_owner" || session.role === "hotel_vp";
   const branchId = isOwner && activeRegion !== "all" ? activeRegion : null;
   /** 分店模式（老板切到某分店 / 经理）：总部统一设置只读继承；老板全局模式：改的就是总部统一设置 */
   const inheritedMode = !isOwner || branchId !== null;

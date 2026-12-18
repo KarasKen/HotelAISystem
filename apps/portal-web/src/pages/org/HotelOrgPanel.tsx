@@ -29,13 +29,8 @@ export function HotelOrgPanel(props: { session: Session; activeRegion?: string }
   }
 
   if (hub === "list") {
-    return (
-      <HotelManagedAccountList
-        session={props.session}
-        onBack={backToMenu}
-        branchIdFilter={scope.lockedBranchId}
-      />
-    );
+    // 老板/副总账号列表始终全酒店，不受顶栏分店切换影响（分店模式只锁「生成账号」）
+    return <HotelManagedAccountList session={props.session} onBack={backToMenu} />;
   }
 
   return (

@@ -123,10 +123,11 @@ export class AuthService {
     );
     const rank: Record<string, number> = {
       hotel_owner: 0,
-      branch_admin: 1,
-      front_desk: 2,
-      staff: 3,
-      ai: 4,
+      hotel_vp: 1,
+      branch_admin: 2,
+      front_desk: 3,
+      staff: 4,
+      ai: 5,
     };
     return {
       owner_login: loginName,
@@ -288,9 +289,10 @@ export class AuthService {
       },
     });
 
+    const managedBranchIds = await this.loadManagedBranchIds(account);
     return {
       tokens: pair,
-      principal: this.toPrincipal(account, purpose, capabilities),
+      principal: this.toPrincipal(account, purpose, capabilities, managedBranchIds),
       account: {
         id: account.id,
         display_name: account.displayName,
@@ -308,6 +310,8 @@ export class AuthService {
         return AuthPurpose.OPS;
       case AccountRole.HOTEL_OWNER:
         return AuthPurpose.HOTEL_OWNER;
+      case AccountRole.HOTEL_VP:
+        return AuthPurpose.HOTEL_VP;
       case AccountRole.BRANCH_ADMIN:
         return AuthPurpose.BRANCH_ADMIN;
       case AccountRole.STAFF:
@@ -374,9 +378,10 @@ export class AuthService {
       },
     });
 
+    const managedBranchIds = await this.loadManagedBranchIds(account);
     return {
       tokens: pair,
-      principal: this.toPrincipal(account, payload.purpose, capabilities),
+      principal: this.toPrincipal(account, payload.purpose, capabilities, managedBranchIds),
       account: {
         id: account.id,
         display_name: account.displayName,
@@ -498,6 +503,10 @@ export class AuthService {
     if (sessionVersion !== payload.session_version) {
       throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Session has been revoked");
     }
+    const managedBranchIds =
+      payload.role === AccountRole.HOTEL_VP
+        ? await this.loadManagedBranchIds({ id: payload.account_id, role: payload.role })
+        : [];
     return {
       account_id: payload.account_id,
       hotel_owner_id: payload.hotel_owner_id,
@@ -507,6 +516,7 @@ export class AuthService {
       purpose: payload.purpose,
       session_version: payload.session_version,
       capabilities: payload.capabilities,
+      managed_branch_ids: managedBranchIds,
     };
   }
 
@@ -603,6 +613,7 @@ export class AuthService {
         AccountRole.SUB_OPS_ADMIN,
       ],
       [AuthPurpose.HOTEL_OWNER]: [AccountRole.HOTEL_OWNER],
+      [AuthPurpose.HOTEL_VP]: [AccountRole.HOTEL_VP],
       [AuthPurpose.BRANCH_ADMIN]: [AccountRole.BRANCH_ADMIN],
       [AuthPurpose.STAFF]: [AccountRole.STAFF],
       [AuthPurpose.FRONT_DESK]: [AccountRole.FRONT_DESK],
@@ -637,13 +648,28 @@ export class AuthService {
         if (!base.includes(cap)) base.push(cap);
       }
     }
+    if (purpose === AuthPurpose.HOTEL_VP || account.role === AccountRole.HOTEL_VP) {
+      for (const cap of [SensitiveCapability.MANAGE_ACCOUNTS, SensitiveCapability.VIEW_AUDIT]) {
+        if (!base.includes(cap)) base.push(cap);
+      }
+    }
     return base;
+  }
+
+  private async loadManagedBranchIds(account: { id: string; role: string }): Promise<string[]> {
+    if (account.role !== AccountRole.HOTEL_VP) return [];
+    const rows = await this.prisma.hotelBranch.findMany({
+      where: { managedByAccountId: account.id, status: AccountStatus.ACTIVE },
+      select: { id: true },
+    });
+    return rows.map((row) => row.id);
   }
 
   private toPrincipal(
     account: Account,
     purpose: AuthPurpose,
     capabilities: string[],
+    managedBranchIds: string[] = [],
   ): AuthPrincipal {
     return {
       account_id: account.id,
@@ -654,6 +680,7 @@ export class AuthService {
       purpose,
       session_version: account.sessionVersion,
       capabilities,
+      managed_branch_ids: managedBranchIds,
     };
   }
 }

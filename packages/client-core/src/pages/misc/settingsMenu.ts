@@ -25,7 +25,8 @@ export type SettingsMenuItem = {
 /** 设置菜单顺序与角色可见规则（网页/移动共用，只此一份） */
 export function settingsMenuItems(role: string, activeRegion = "all"): SettingsMenuItem[] {
   const isOwner = role === "hotel_owner";
-  const isOwnerOrBranch = isOwner || role === "branch_admin";
+  const isVp = role === "hotel_vp";
+  const isOwnerOrBranch = isOwner || isVp || role === "branch_admin";
   const items: SettingsMenuItem[] = [
     { id: "personal", title: "个人设置", subtitle: "头像 · 修改登录密码" },
     { id: "home", title: "工作台概览", subtitle: null },

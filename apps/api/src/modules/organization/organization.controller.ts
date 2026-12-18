@@ -212,4 +212,24 @@ export class OrganizationController {
   ) {
     return this.org.deleteHotelAccount(principal, id, body?.confirm_cascade === true);
   }
+
+  /** 老板设置副总管辖分店（勾选即归属该副总，可从其他副总移交过来） */
+  @Put("accounts/:id/managed-branches")
+  setVpManagedBranches(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { branch_ids: string[] },
+  ) {
+    return this.org.setVpManagedBranches(principal, id, body ?? { branch_ids: [] });
+  }
+
+  /** 老板把单个分店划给副总（经理=分店） */
+  @Put("branches/:id/managed-by")
+  setBranchManagedBy(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { managed_by_account_id: string | null },
+  ) {
+    return this.org.setBranchManagedBy(principal, id, body ?? { managed_by_account_id: null });
+  }
 }

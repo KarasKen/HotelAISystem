@@ -217,6 +217,16 @@ export class ChatConversationsService {
       return conv;
     }
     if (
+      actor.role === AccountRole.HOTEL_VP &&
+      actor.hotel_owner_id === conv.hotelOwnerId &&
+      (conv.type === "group_all" ||
+        conv.type === "group_managers" ||
+        conv.type === "group_vps" ||
+        conv.members.some((m) => m.accountId === actor.account_id))
+    ) {
+      return conv;
+    }
+    if (
       actor.role === AccountRole.BRANCH_ADMIN &&
       actor.branch_id === conv.branchId &&
       (conv.createdByAdminId === actor.account_id ||

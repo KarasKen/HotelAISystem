@@ -58,6 +58,19 @@ button { cursor: pointer; }
 .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
 .form-grid { display: grid; gap: 10px; margin: 12px 0; }
 .form-grid label { display: grid; gap: 6px; font-size: 14px; }
+.form-grid label.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: none;
+}
+.form-grid .row-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.form-grid select {
+  border: 1px solid #d7dee6;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fff;
+}
 .form-grid input, .form-grid select {
   border: 1px solid #d5dbe3;
   border-radius: 10px;
@@ -1023,6 +1036,19 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   border-radius: 12px;
   overflow: hidden;
   background: #fff;
+}
+.account-group-nested {
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid #eef2f6;
+  background: #fafcfe;
+}
+.account-group-nested > .account-group-head {
+  background: #f0f4f8;
+  padding-left: 20px;
+}
+.account-group-nested .account-row {
+  padding-left: 28px;
 }
 .account-group-head {
   width: 100%;

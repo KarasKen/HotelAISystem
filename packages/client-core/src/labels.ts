@@ -5,6 +5,7 @@ export const ROLE_LABEL: Record<string, string> = {
   ops_admin: "运营管理员",
   sub_ops_admin: "子运营管理员",
   hotel_owner: "酒店老板",
+  hotel_vp: "副总",
   branch_admin: "酒店经理",
   staff: "服务员",
   front_desk: "前台",
@@ -90,6 +91,7 @@ export function canActOnTasks(role: string): boolean {
     role === "staff" ||
     role === "branch_admin" ||
     role === "hotel_owner" ||
+    role === "hotel_vp" ||
     role === "front_desk"
   );
 }
@@ -97,10 +99,16 @@ export function canActOnTasks(role: string): boolean {
 export function usesWeChatShell(role: string): boolean {
   return (
     role === "hotel_owner" ||
+    role === "hotel_vp" ||
     role === "branch_admin" ||
     role === "staff" ||
     role === "front_desk"
   );
+}
+
+/** 老板或副总：组织管理类能力 */
+export function isHotelElevated(role: string): boolean {
+  return role === "hotel_owner" || role === "hotel_vp";
 }
 
 export function isPlatformRole(role: string): boolean {
@@ -141,6 +149,16 @@ export function navForRole(role: string): NavItem[] {
         nav("tasks", "任务"),
         nav("chat", "聊天"),
         nav("finance", "积分与余额", "财务"),
+        nav("profile", "个人设置", "设置"),
+      ];
+    case "hotel_vp":
+      return [
+        nav("workbench", "工作台"),
+        nav("org", "组织与账号", "组织"),
+        nav("rooms", "房间与设备", "房间"),
+        nav("config", "服务配置", "配置"),
+        nav("tasks", "任务"),
+        nav("chat", "聊天"),
         nav("profile", "个人设置", "设置"),
       ];
     case "branch_admin":

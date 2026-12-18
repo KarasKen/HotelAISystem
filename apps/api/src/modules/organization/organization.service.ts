@@ -11,6 +11,7 @@ import { normalizePublicHotelId } from "../auth/auth.service";
 import { PasswordService } from "../auth/password.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ensurePublicHotelId, generatePublicHotelId, isPublicHotelIdConflict } from "./public-hotel-id";
+import { canAccessBranch, isHotelElevated, managedBranchIds } from "../access-control/branch-scope";
 import { parseAiProfile, parseRoomNumber, type ParsedAiProfile } from "./ai-profile";
 
 @Injectable()
@@ -111,6 +112,7 @@ export class OrganizationService implements OnModuleInit {
     this.assertPlatformStaff(actor);
     const hotelRoles = [
       AccountRole.HOTEL_OWNER,
+      AccountRole.HOTEL_VP,
       AccountRole.BRANCH_ADMIN,
       AccountRole.STAFF,
       AccountRole.FRONT_DESK,
@@ -140,7 +142,9 @@ export class OrganizationService implements OnModuleInit {
         can_reset_password: this.canPlatformManageHotelAccount(actor, row),
         can_delete: this.canPlatformManageHotelAccount(actor, row),
         cascade_delete:
-          row.role === AccountRole.BRANCH_ADMIN || row.role === AccountRole.HOTEL_OWNER,
+          row.role === AccountRole.BRANCH_ADMIN ||
+          row.role === AccountRole.HOTEL_VP ||
+          row.role === AccountRole.HOTEL_OWNER,
       })),
     };
   }
@@ -572,11 +576,11 @@ export class OrganizationService implements OnModuleInit {
   }) {
     const hotel = await this.prisma.hotel.findUnique({ where: { id: input.hotel_id } });
     if (!hotel) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Hotel not found");
-    if (
-      actor.role !== AccountRole.HOTEL_OWNER ||
-      actor.hotel_owner_id !== hotel.hotelOwnerId
-    ) {
-      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Only hotel owner can create branches");
+    if (!isHotelElevated(actor.role) || actor.hotel_owner_id !== hotel.hotelOwnerId) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有老板或副总可以创建分店");
+    }
+    if (actor.role === AccountRole.HOTEL_VP && actor.hotel_id && actor.hotel_id !== hotel.id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能在本酒店创建分店");
     }
 
     const branch = await this.prisma.hotelBranch.create({
@@ -584,6 +588,8 @@ export class OrganizationService implements OnModuleInit {
         hotelOwnerId: hotel.hotelOwnerId,
         hotelId: hotel.id,
         displayName: input.display_name,
+        // 副总自建分店初始归自己管；老板建的先不挂副总
+        managedByAccountId: actor.role === AccountRole.HOTEL_VP ? actor.account_id : null,
         status: AccountStatus.ACTIVE,
       },
     });
@@ -596,18 +602,126 @@ export class OrganizationService implements OnModuleInit {
       action: AuditActions.ACCOUNT_GRANT,
       targetType: "HotelBranch",
       targetId: branch.id,
-      afterSummary: { display_name: branch.displayName },
+      afterSummary: {
+        display_name: branch.displayName,
+        managed_by_account_id: branch.managedByAccountId,
+      },
     });
 
+    return this.branchDto(branch);
+  }
+
+  /** 老板把单个分店（=该店唯一经理）划给某副总；传 null 收回 */
+  async setBranchManagedBy(
+    actor: AuthPrincipal,
+    branchId: string,
+    input: { managed_by_account_id: string | null },
+  ) {
+    if (actor.role !== AccountRole.HOTEL_OWNER || !actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有老板可以划定分店归属副总");
+    }
+    const branch = await this.prisma.hotelBranch.findUnique({ where: { id: branchId } });
+    if (!branch || branch.hotelOwnerId !== actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "分店不存在");
+    }
+    const vpId = input.managed_by_account_id?.trim() || null;
+    if (vpId) {
+      const vp = await this.prisma.account.findUnique({ where: { id: vpId } });
+      if (!vp || vp.status === "deleted" || vp.role !== AccountRole.HOTEL_VP) {
+        throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "副总账号不存在");
+      }
+      if (vp.hotelOwnerId !== actor.hotel_owner_id || vp.hotelId !== branch.hotelId) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能划给本酒店副总");
+      }
+    }
+    const updated = await this.prisma.hotelBranch.update({
+      where: { id: branch.id },
+      data: { managedByAccountId: vpId },
+      include: { managedBy: { select: { id: true, displayName: true } } },
+    });
+    await this.audit.append({
+      actor,
+      hotelOwnerId: actor.hotel_owner_id,
+      hotelId: branch.hotelId,
+      branchId: branch.id,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "HotelBranch",
+      targetId: branch.id,
+      afterSummary: {
+        purpose: "hotel.branch.managed_by",
+        managed_by_account_id: vpId,
+      },
+    });
     return {
-      id: branch.id,
-      display_name: branch.displayName,
-      hotel_owner_id: branch.hotelOwnerId,
-      hotel_id: branch.hotelId,
-      branch_id: branch.id,
-      status: branch.status,
-      created_at: branch.createdAt.toISOString(),
-      updated_at: branch.updatedAt.toISOString(),
+      ...this.branchDto(updated),
+      managed_by_account_id: updated.managedByAccountId,
+      managed_by_display_name: updated.managedBy?.displayName ?? null,
+    };
+  }
+
+  /** 老板设置副总管辖分店（可移交：勾上即划给该副总，取消勾选则收回） */
+  async setVpManagedBranches(
+    actor: AuthPrincipal,
+    vpAccountId: string,
+    input: { branch_ids: string[] },
+  ) {
+    if (actor.role !== AccountRole.HOTEL_OWNER || !actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有老板可以设置副总管辖范围");
+    }
+    const vp = await this.prisma.account.findUnique({ where: { id: vpAccountId } });
+    if (!vp || vp.status === "deleted" || vp.role !== AccountRole.HOTEL_VP) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "副总账号不存在");
+    }
+    if (vp.hotelOwnerId !== actor.hotel_owner_id) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能管理本酒店副总");
+    }
+    const wanted = [...new Set(input.branch_ids.map((id) => id.trim()).filter(Boolean))];
+    const hotelId = vp.hotelId;
+    if (!hotelId) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "副总缺少酒店归属");
+    }
+    if (wanted.length > 0) {
+      const branches = await this.prisma.hotelBranch.findMany({
+        where: { id: { in: wanted }, hotelId },
+        select: { id: true },
+      });
+      if (branches.length !== wanted.length) {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "存在不属于本酒店的分店");
+      }
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.hotelBranch.updateMany({
+        where: { managedByAccountId: vp.id, id: { notIn: wanted.length ? wanted : ["__none__"] } },
+        data: { managedByAccountId: null },
+      });
+      if (wanted.length > 0) {
+        await tx.hotelBranch.updateMany({
+          where: { id: { in: wanted }, hotelId },
+          data: { managedByAccountId: vp.id },
+        });
+      }
+    });
+
+    await this.audit.append({
+      actor,
+      hotelOwnerId: actor.hotel_owner_id,
+      hotelId,
+      branchId: null,
+      action: AuditActions.ACCOUNT_GRANT,
+      targetType: "Account",
+      targetId: vp.id,
+      afterSummary: { purpose: "hotel.vp.managed_branches", branch_ids: wanted },
+    });
+
+    const items = await this.prisma.hotelBranch.findMany({
+      where: { managedByAccountId: vp.id },
+      orderBy: { createdAt: "asc" },
+    });
+    return {
+      account_id: vp.id,
+      managed_branch_ids: items.map((b) => b.id),
+      items: items.map((b) => this.branchDto(b)),
     };
   }
 
@@ -645,7 +759,9 @@ export class OrganizationService implements OnModuleInit {
     ]);
     const actingAsBranchManager =
       actor.role === AccountRole.BRANCH_ADMIN ||
-      (actor.role === AccountRole.HOTEL_OWNER && Boolean(input.branch_id));
+      (isHotelElevated(actor.role) && Boolean(input.branch_id));
+    const actingAsElevatedGlobal =
+      isHotelElevated(actor.role) && !actingAsBranchManager;
 
     const target = {
       id: "new",
@@ -654,19 +770,29 @@ export class OrganizationService implements OnModuleInit {
       branch_id: input.branch_id ?? null,
       role: input.role,
       created_by_admin_id:
-        actor.role === AccountRole.BRANCH_ADMIN ? actor.account_id : null,
+        actor.role === AccountRole.BRANCH_ADMIN || actor.role === AccountRole.HOTEL_VP
+          ? actor.account_id
+          : null,
     };
 
     // Pre-check with intended ownership fields
-    if (actor.role === AccountRole.HOTEL_OWNER && !actingAsBranchManager) {
-      if (input.role !== AccountRole.BRANCH_ADMIN) {
+    if (actingAsElevatedGlobal) {
+      if (actor.role === AccountRole.HOTEL_OWNER && input.role === AccountRole.HOTEL_VP) {
+        // 老板全局：生成副总（不绑分店；管辖范围另设）
+      } else if (input.role === AccountRole.BRANCH_ADMIN) {
+        if (!input.branch_id && !input.branch_display_name?.trim()) {
+          throw new PersistenceError(
+            ErrorReasonCode.VALIDATION_FAILED,
+            "请填写该经理所代表的分店酒店名称",
+          );
+        }
+      } else {
         throw new PersistenceError(
           ErrorReasonCode.FORBIDDEN,
-          "老板全局模式只能生成分店经理；切到分店后可生成本店下级",
+          actor.role === AccountRole.HOTEL_OWNER
+            ? "老板全局模式可生成副总或酒店经理；切到分店后可生成本店下级"
+            : "副总全局模式只能生成酒店经理；切到分店后可生成本店下级",
         );
-      }
-      if (!input.branch_id && !input.branch_display_name?.trim()) {
-        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写该经理所代表的分店酒店名称");
       }
     } else if (actingAsBranchManager) {
       if (!branchSubordinateRoles.has(input.role)) {
@@ -680,6 +806,9 @@ export class OrganizationService implements OnModuleInit {
       }
       if (actor.role === AccountRole.BRANCH_ADMIN && input.branch_id !== actor.branch_id) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cannot create outside own branch");
+      }
+      if (actor.role === AccountRole.HOTEL_VP && !canAccessBranch(actor, input.branch_id)) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能在管辖分店内生成下级");
       }
       if (actor.role === AccountRole.BRANCH_ADMIN) {
         const decision = this.policies.canManageAccount(actor, {
@@ -696,16 +825,22 @@ export class OrganizationService implements OnModuleInit {
 
     const hotel = await this.prisma.hotel.findUnique({ where: { id: input.hotel_id } });
     if (!hotel) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Hotel not found");
-    if (actor.role === AccountRole.HOTEL_OWNER && hotel.hotelOwnerId !== actor.hotel_owner_id) {
+    if (isHotelElevated(actor.role) && hotel.hotelOwnerId !== actor.hotel_owner_id) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能在本酒店生成账号");
     }
-    if (actor.role === AccountRole.BRANCH_ADMIN && hotel.id !== actor.hotel_id) {
+    if (
+      (actor.role === AccountRole.BRANCH_ADMIN || actor.role === AccountRole.HOTEL_VP) &&
+      hotel.id !== actor.hotel_id
+    ) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能在本酒店生成账号");
     }
     if (input.branch_id) {
       const branch = await this.prisma.hotelBranch.findUnique({ where: { id: input.branch_id } });
       if (!branch || branch.hotelId !== hotel.id) {
         throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "分店不属于该酒店");
+      }
+      if (actor.role === AccountRole.HOTEL_VP && !canAccessBranch(actor, branch.id)) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能在管辖分店内操作");
       }
     }
     const loginName = input.login_name.trim();
@@ -727,12 +862,15 @@ export class OrganizationService implements OnModuleInit {
 
     const passwordHash = await this.passwords.hash(input.password);
     const createsOwnBranch =
-      actor.role === AccountRole.HOTEL_OWNER &&
+      isHotelElevated(actor.role) &&
       input.role === AccountRole.BRANCH_ADMIN &&
       !input.branch_id;
     const branchName = input.branch_display_name?.trim() ?? "";
     if (createsOwnBranch && (branchName.length < 1 || branchName.length > 64)) {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "分店酒店名称需为 1 到 64 个字符");
+    }
+    if (input.role === AccountRole.HOTEL_VP && actor.role !== AccountRole.HOTEL_OWNER) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有老板可以创建副总账号");
     }
 
     let resolvedAiKind: string | null = null;
@@ -757,10 +895,12 @@ export class OrganizationService implements OnModuleInit {
     const aiAvatarId = input.role === AccountRole.AI ? input.avatar_id?.trim() || null : null;
     if (aiAvatarId) await this.avatars.assertBindable(hotel.id, aiAvatarId);
 
-    // 老板在分店模式下建下级：尽量挂到该店经理名下，便于经理通讯录可见
+    // 老板/副总在分店模式下建下级：尽量挂到该店经理名下，便于经理通讯录可见
     let createdByAdminId: string | null =
-      actor.role === AccountRole.BRANCH_ADMIN ? actor.account_id : null;
-    if (actor.role === AccountRole.HOTEL_OWNER && actingAsBranchManager && input.branch_id) {
+      actor.role === AccountRole.BRANCH_ADMIN || actor.role === AccountRole.HOTEL_VP
+        ? actor.account_id
+        : null;
+    if (isHotelElevated(actor.role) && actingAsBranchManager && input.branch_id) {
       const manager = await this.prisma.account.findFirst({
         where: {
           hotelId: hotel.id,
@@ -771,7 +911,14 @@ export class OrganizationService implements OnModuleInit {
         orderBy: { createdAt: "asc" },
         select: { id: true },
       });
-      createdByAdminId = manager?.id ?? actor.account_id;
+      createdByAdminId =
+        manager?.id ?? (actor.role === AccountRole.HOTEL_VP ? actor.account_id : actor.account_id);
+    }
+    if (input.role === AccountRole.HOTEL_VP) {
+      createdByAdminId = actor.account_id;
+    }
+    if (input.role === AccountRole.BRANCH_ADMIN && actor.role === AccountRole.HOTEL_VP) {
+      createdByAdminId = actor.account_id;
     }
 
     const account = await this.prisma.$transaction(async (tx) => {
@@ -782,6 +929,7 @@ export class OrganizationService implements OnModuleInit {
             hotelOwnerId: hotel.hotelOwnerId,
             hotelId: hotel.id,
             displayName: branchName,
+            managedByAccountId: actor.role === AccountRole.HOTEL_VP ? actor.account_id : null,
             status: AccountStatus.ACTIVE,
           },
         });
@@ -791,7 +939,7 @@ export class OrganizationService implements OnModuleInit {
         data: {
           hotelOwnerId: hotel.hotelOwnerId,
           hotelId: hotel.id,
-          branchId,
+          branchId: input.role === AccountRole.HOTEL_VP ? null : branchId,
           role: input.role,
           displayName: input.display_name.trim(),
           loginName,
@@ -938,12 +1086,54 @@ export class OrganizationService implements OnModuleInit {
         : {
             in: [
               AccountRole.HOTEL_OWNER,
+              AccountRole.HOTEL_VP,
               AccountRole.BRANCH_ADMIN,
               AccountRole.STAFF,
               AccountRole.FRONT_DESK,
               AccountRole.AI,
             ],
           };
+    } else if (actor.role === AccountRole.HOTEL_VP) {
+      const ids = managedBranchIds(actor);
+      if (query.branch_id && !canAccessBranch(actor, query.branch_id)) {
+        return { items: [] };
+      }
+      const scoped = await this.prisma.account.findMany({
+        where: {
+          hotelOwnerId: actor.hotel_owner_id ?? undefined,
+          hotelId: actor.hotel_id ?? undefined,
+          status: { not: "deleted" },
+          ...(query.role ? { role: query.role } : {}),
+          OR: [
+            { id: actor.account_id },
+            {
+              branchId: query.branch_id
+                ? query.branch_id
+                : { in: ids.length > 0 ? ids : ["__none__"] },
+              role: {
+                in: [
+                  AccountRole.BRANCH_ADMIN,
+                  AccountRole.STAFF,
+                  AccountRole.FRONT_DESK,
+                  AccountRole.AI,
+                ],
+              },
+            },
+          ],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 200,
+        include: {
+          branch: {
+            select: {
+              displayName: true,
+              managedByAccountId: true,
+              managedBy: { select: { id: true, displayName: true } },
+            },
+          },
+        },
+      });
+      return this.mapAccountListItems(actor, scoped);
     } else if (actor.role === AccountRole.BRANCH_ADMIN) {
       // Dual filter: own branch AND created_by_admin_id = self
       where.branchId = actor.branch_id;
@@ -965,7 +1155,15 @@ export class OrganizationService implements OnModuleInit {
       where: whereWithStatus,
       orderBy: { createdAt: "desc" },
       take: 200,
-      include: { branch: { select: { displayName: true } } },
+      include: {
+        branch: {
+          select: {
+            displayName: true,
+            managedByAccountId: true,
+            managedBy: { select: { id: true, displayName: true } },
+          },
+        },
+      },
     });
 
     // AI 账号：带上人设 / 房间号 / 类型，供编辑
@@ -983,20 +1181,103 @@ export class OrganizationService implements OnModuleInit {
       aiContacts.map((contact) => [contact.accountId as string, contact.aiInstance]),
     );
 
+    return this.mapAccountListItems(actor, rows, aiByAccount);
+  }
+
+  private async mapAccountListItems(
+    actor: AuthPrincipal,
+    rows: Array<{
+      id: string;
+      hotelOwnerId: string;
+      hotelId: string | null;
+      branchId: string | null;
+      role: string;
+      displayName: string;
+      loginName: string | null;
+      createdByAdminId: string | null;
+      avatarId: string | null;
+      status: string;
+      departmentId: string | null;
+      capabilities: string[];
+      sessionVersion: number;
+      createdAt: Date;
+      updatedAt: Date;
+      branch?: {
+        displayName: string;
+        managedByAccountId?: string | null;
+        managedBy?: { id: string; displayName: string } | null;
+      } | null;
+    }>,
+    aiByAccount?: Map<string, {
+      id: string;
+      kind: string;
+      voiceSpeaker: string | null;
+      profileAge: number | null;
+      profileGender: string | null;
+      profileHeightCm: number | null;
+      profilePersonality: string | null;
+      avatarId: string | null;
+      room?: { roomNumber: string } | null;
+    } | null>,
+  ) {
+    let aiMap = aiByAccount;
+    if (!aiMap) {
+      const aiAccountIds = rows.filter((row) => row.role === AccountRole.AI).map((row) => row.id);
+      const aiContacts = aiAccountIds.length
+        ? await this.prisma.contact.findMany({
+            where: { accountId: { in: aiAccountIds }, aiInstanceId: { not: null } },
+            select: {
+              accountId: true,
+              aiInstance: { include: { room: { select: { roomNumber: true } } } },
+            },
+          })
+        : [];
+      aiMap = new Map(
+        aiContacts.map((contact) => [contact.accountId as string, contact.aiInstance]),
+      );
+    }
+    const vpIds = rows.filter((row) => row.role === AccountRole.HOTEL_VP).map((row) => row.id);
+    const managedBranches =
+      vpIds.length > 0
+        ? await this.prisma.hotelBranch.findMany({
+            where: { managedByAccountId: { in: vpIds } },
+            select: { id: true, displayName: true, managedByAccountId: true },
+            orderBy: { displayName: "asc" },
+          })
+        : [];
+    const branchesByVp = new Map<string, Array<{ branch_id: string; display_name: string }>>();
+    for (const branch of managedBranches) {
+      const vpId = branch.managedByAccountId;
+      if (!vpId) continue;
+      const list = branchesByVp.get(vpId) ?? [];
+      list.push({ branch_id: branch.id, display_name: branch.displayName });
+      branchesByVp.set(vpId, list);
+    }
+
     return {
       items: rows.map((row) => {
-        const instance = aiByAccount.get(row.id) ?? null;
+        const instance = aiMap?.get(row.id) ?? null;
         const canManage = this.canManageHotelAccountCredentials(actor, row);
+        const canEditOrg =
+          actor.role === AccountRole.HOTEL_OWNER &&
+          canManage &&
+          (row.role === AccountRole.HOTEL_VP || row.role === AccountRole.BRANCH_ADMIN);
         return {
           ...this.accountDto(row),
           branch_display_name: row.branch?.displayName ?? null,
+          managed_by_account_id: row.branch?.managedByAccountId ?? null,
+          managed_by_display_name: row.branch?.managedBy?.displayName ?? null,
+          managed_branches:
+            row.role === AccountRole.HOTEL_VP ? (branchesByVp.get(row.id) ?? []) : undefined,
           login_name: row.loginName,
           avatar_id: row.avatarId ?? instance?.avatarId ?? null,
           can_reset_password: canManage,
           can_reset_credentials: canManage,
           can_edit_ai: row.role === AccountRole.AI && Boolean(instance) && canManage,
+          can_edit_org: canEditOrg,
           can_delete: this.canDeleteHotelAccount(actor, row),
-          cascade_delete: row.role === AccountRole.BRANCH_ADMIN,
+          cascade_delete:
+            row.role === AccountRole.BRANCH_ADMIN || row.role === AccountRole.HOTEL_VP,
           ai: instance
             ? {
                 ai_instance_id: instance.id,
@@ -1340,7 +1621,7 @@ export class OrganizationService implements OnModuleInit {
           },
         );
       }
-    } else if (account.role === AccountRole.BRANCH_ADMIN) {
+    } else if (account.role === AccountRole.BRANCH_ADMIN || account.role === AccountRole.HOTEL_VP) {
       dependents = await this.prisma.account.findMany({
         where: {
           createdByAdminId: account.id,
@@ -1351,7 +1632,7 @@ export class OrganizationService implements OnModuleInit {
       if (dependents.length > 0 && !confirmCascade) {
         throw new PersistenceError(
           ErrorReasonCode.VALIDATION_FAILED,
-          `删除酒店经理将同时删除其下 ${dependents.length} 个账号，请确认后重试`,
+          `删除${account.role === AccountRole.HOTEL_VP ? "副总" : "酒店经理"}将同时删除其下 ${dependents.length} 个账号，请确认后重试`,
           {
             needs_cascade_confirm: true,
             dependent_count: dependents.length,
@@ -1359,6 +1640,13 @@ export class OrganizationService implements OnModuleInit {
           },
         );
       }
+    }
+
+    if (account.role === AccountRole.HOTEL_VP) {
+      await this.prisma.hotelBranch.updateMany({
+        where: { managedByAccountId: account.id },
+        data: { managedByAccountId: null },
+      });
     }
 
     const targets = [account, ...dependents.map((row) => ({ id: row.id, loginName: row.loginName }))];
@@ -1414,8 +1702,10 @@ export class OrganizationService implements OnModuleInit {
       }
       if (
         account.role !== AccountRole.HOTEL_OWNER &&
+        account.role !== AccountRole.HOTEL_VP &&
         account.role !== AccountRole.BRANCH_ADMIN &&
         account.role !== AccountRole.STAFF &&
+        account.role !== AccountRole.FRONT_DESK &&
         account.role !== AccountRole.AI
       ) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "不支持的账号类型");
@@ -1428,6 +1718,22 @@ export class OrganizationService implements OnModuleInit {
       }
       if (account.role === AccountRole.HOTEL_OWNER || this.platformRoles.has(account.role)) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "不能操作该账号");
+      }
+      return account;
+    }
+    if (actor.role === AccountRole.HOTEL_VP) {
+      if (actor.hotel_owner_id !== account.hotelOwnerId) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能管理本酒店账号");
+      }
+      if (
+        account.role === AccountRole.HOTEL_OWNER ||
+        account.role === AccountRole.HOTEL_VP ||
+        this.platformRoles.has(account.role)
+      ) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "不能操作该账号");
+      }
+      if (account.branchId && !canAccessBranch(actor, account.branchId)) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能管理管辖分店内的账号");
       }
       return account;
     }
@@ -1475,14 +1781,28 @@ export class OrganizationService implements OnModuleInit {
     if (actor.role === AccountRole.HOTEL_OWNER) {
       return (
         actor.hotel_owner_id === target.hotelOwnerId &&
+        (target.role === AccountRole.HOTEL_VP ||
+          target.role === AccountRole.BRANCH_ADMIN ||
+          target.role === AccountRole.STAFF ||
+          target.role === AccountRole.FRONT_DESK ||
+          target.role === AccountRole.AI)
+      );
+    }
+    if (actor.role === AccountRole.HOTEL_VP) {
+      return (
+        actor.hotel_owner_id === target.hotelOwnerId &&
+        Boolean(target.branchId && canAccessBranch(actor, target.branchId)) &&
         (target.role === AccountRole.BRANCH_ADMIN ||
           target.role === AccountRole.STAFF ||
+          target.role === AccountRole.FRONT_DESK ||
           target.role === AccountRole.AI)
       );
     }
     if (actor.role === AccountRole.BRANCH_ADMIN) {
       return (
-        (target.role === AccountRole.STAFF || target.role === AccountRole.AI) &&
+        (target.role === AccountRole.STAFF ||
+          target.role === AccountRole.FRONT_DESK ||
+          target.role === AccountRole.AI) &&
         target.createdByAdminId === actor.account_id &&
         target.branchId === actor.branch_id
       );
@@ -1517,6 +1837,10 @@ export class OrganizationService implements OnModuleInit {
       if (actor.hotel_owner_id !== account.hotelOwnerId) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cross-owner denied");
       }
+    } else if (actor.role === AccountRole.HOTEL_VP) {
+      if (!decision.allowed) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, decision.reason);
+      }
     } else if (actor.role === AccountRole.BRANCH_ADMIN) {
       if (!decision.allowed) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, decision.reason);
@@ -1536,7 +1860,7 @@ export class OrganizationService implements OnModuleInit {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Staff cannot disable accounts");
     }
 
-    if (actor.role === AccountRole.BRANCH_ADMIN) {
+    if (actor.role === AccountRole.BRANCH_ADMIN || actor.role === AccountRole.HOTEL_VP) {
       const decision = this.policies.canManageAccount(actor, {
         id: account.id,
         hotel_owner_id: account.hotelOwnerId,
@@ -1588,6 +1912,10 @@ export class OrganizationService implements OnModuleInit {
       if (actor.hotel_owner_id !== hotel.hotelOwnerId) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cross-owner denied");
       }
+    } else if (actor.role === AccountRole.HOTEL_VP) {
+      if (actor.hotel_owner_id !== hotel.hotelOwnerId || actor.hotel_id !== hotelId) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cross-hotel denied");
+      }
     } else if (actor.role === AccountRole.BRANCH_ADMIN) {
       if (actor.hotel_id !== hotelId) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cross-hotel denied");
@@ -1596,27 +1924,51 @@ export class OrganizationService implements OnModuleInit {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Cannot list branches");
     }
 
+    const vpIds = managedBranchIds(actor);
     const where =
       actor.role === AccountRole.BRANCH_ADMIN
         ? { hotelId, id: actor.branch_id ?? undefined }
-        : { hotelId };
+        : actor.role === AccountRole.HOTEL_VP
+          ? { hotelId, id: { in: vpIds.length > 0 ? vpIds : ["__none__"] } }
+          : { hotelId };
 
     const rows = await this.prisma.hotelBranch.findMany({
       where,
       orderBy: { createdAt: "asc" },
+      include: {
+        managedBy: { select: { id: true, displayName: true } },
+      },
     });
 
     return {
       items: rows.map((b) => ({
-        id: b.id,
-        display_name: b.displayName,
-        hotel_owner_id: b.hotelOwnerId,
-        hotel_id: b.hotelId,
-        branch_id: b.id,
-        status: b.status,
-        created_at: b.createdAt.toISOString(),
-        updated_at: b.updatedAt.toISOString(),
+        ...this.branchDto(b),
+        managed_by_account_id: b.managedByAccountId,
+        managed_by_display_name: b.managedBy?.displayName ?? null,
       })),
+    };
+  }
+
+  private branchDto(branch: {
+    id: string;
+    displayName: string;
+    hotelOwnerId: string;
+    hotelId: string;
+    managedByAccountId?: string | null;
+    status: string;
+    createdAt: Date;
+    updatedAt: Date;
+  }) {
+    return {
+      id: branch.id,
+      display_name: branch.displayName,
+      hotel_owner_id: branch.hotelOwnerId,
+      hotel_id: branch.hotelId,
+      branch_id: branch.id,
+      managed_by_account_id: branch.managedByAccountId ?? null,
+      status: branch.status,
+      created_at: branch.createdAt.toISOString(),
+      updated_at: branch.updatedAt.toISOString(),
     };
   }
 

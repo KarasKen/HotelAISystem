@@ -5,24 +5,36 @@ import { useDraftState } from "../../drafts";
 import type { Session } from "../../session";
 import {
   accountNeedsCascadeConfirm,
+  buildAccountBranchFlatGroups,
+  buildAccountManagerGroups,
+  buildAccountOrgGroups,
+  countGroupAccounts,
   filterManagedAccounts,
-  groupAccountsByBranch,
   orgAccountListDescription,
   orgAccountListExtraNote,
-  paginateAccounts,
+  paginateAccountGroups,
   parseAccountPageInput,
-  sortManagedAccounts,
   toAccountRowView,
   type AccountRowView,
   type OrgManagedAccount,
 } from "./orgRules";
 import { useOrgFeedback } from "./useOrgFeedback";
 
-export type OrgAccountGroupView = {
+export type OrgAccountChildGroupView = {
   key: string;
+  title: string;
   count: number;
   collapsed: boolean;
   rows: AccountRowView[];
+};
+
+export type OrgAccountGroupView = {
+  key: string;
+  title: string;
+  count: number;
+  collapsed: boolean;
+  rows: AccountRowView[];
+  children: OrgAccountChildGroupView[];
 };
 
 export type UseOrgAccountListOptions = {
@@ -30,7 +42,7 @@ export type UseOrgAccountListOptions = {
   branchIdFilter?: string | undefined;
 };
 
-/** 酒店内账号列表：取数 + 搜索 / 排序 / 按分店分组折叠 / 分页 + 重置密码 / 重置账号 / 删除 */
+/** 酒店内账号列表：取数 + 搜索 / 副总层级分组折叠 / 整组装页 + 重置密码 / 重置账号 / 删除 */
 export function useOrgAccountList(session: Session, options: UseOrgAccountListOptions = {}) {
   const api = useApi();
   const platform = usePlatform();
@@ -70,13 +82,20 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
     setPageInput("1");
   }, []);
 
-  const filtered = useMemo(
-    () => sortManagedAccounts(filterManagedAccounts(items, query)),
-    [items, query],
-  );
-  const pageInfo = paginateAccounts(filtered.length, page);
-  const { totalPages, currentPage } = pageInfo;
-  const pageItems = filtered.slice(pageInfo.start, pageInfo.end);
+  const filtered = useMemo(() => filterManagedAccounts(items, query), [items, query]);
+  const allGroups = useMemo(() => {
+    if (session.role === "branch_admin") {
+      const branchName = filtered[0]?.branch_display_name ?? null;
+      return buildAccountManagerGroups(filtered, {
+        displayName: session.displayName,
+        branchName,
+      });
+    }
+    if (branchIdFilter) return buildAccountBranchFlatGroups(filtered);
+    return buildAccountOrgGroups(filtered);
+  }, [filtered, branchIdFilter, session.role, session.displayName]);
+  const pageInfo = useMemo(() => paginateAccountGroups(allGroups, page), [allGroups, page]);
+  const { totalPages, currentPage, totalCount, pageGroups } = pageInfo;
 
   useEffect(() => {
     setPageInput(String(currentPage));
@@ -97,33 +116,55 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
 
   const groups: OrgAccountGroupView[] = useMemo(
     () =>
-      groupAccountsByBranch(pageItems).map(([key, rows]) => ({
-        key,
-        count: rows.length,
-        collapsed: collapsedMap[key] === true,
-        rows: rows.map(toAccountRowView),
+      pageGroups.map((group) => ({
+        key: group.key,
+        title: group.title,
+        count: countGroupAccounts(group),
+        collapsed: collapsedMap[group.key] === true,
+        rows: group.accounts.map(toAccountRowView),
+        children: group.children.map((child) => ({
+          key: child.key,
+          title: child.title,
+          count: child.accounts.length,
+          collapsed: collapsedMap[child.key] === true,
+          rows: child.accounts.map(toAccountRowView),
+        })),
       })),
-    [pageItems, collapsedMap],
+    [pageGroups, collapsedMap],
   );
 
-  /** 当前页账号头像（没有头像则界面显示文字头像） */
-  const avatarUrlOf = useAvatarIcons(pageItems.map((item) => item.avatar_id ?? item.ai?.avatar_id));
+  const pageAvatarIds = useMemo(() => {
+    const ids: Array<string | null | undefined> = [];
+    for (const group of pageGroups) {
+      for (const item of group.accounts) ids.push(item.avatar_id ?? item.ai?.avatar_id);
+      for (const child of group.children) {
+        for (const item of child.accounts) ids.push(item.avatar_id ?? item.ai?.avatar_id);
+      }
+    }
+    return ids;
+  }, [pageGroups]);
 
-  // 编辑 AI：同一时间只展开一个编辑器
-  // 编辑状态也进草稿：切页回来，编辑器还开着、改了一半的内容也在
+  /** 当前页账号头像（没有头像则界面显示文字头像） */
+  const avatarUrlOf = useAvatarIcons(pageAvatarIds);
+
+  // 编辑：同一时间只开一个（AI 内联 / 副总经理二级页）
   const [editingId, setEditingId] = useDraftState<string | null>(
     `org-account-list:${session.accountId}:${branchIdFilter ?? "all"}:editing`,
     null,
   );
-  const startEdit = useCallback((row: OrgManagedAccount) => setEditingId(row.id), []);
-  const closeEdit = useCallback(() => setEditingId(null), []);
+  const editingAccount = useMemo(
+    () => items.find((item) => item.id === editingId) ?? null,
+    [items, editingId],
+  );
+  const startEdit = useCallback((row: OrgManagedAccount) => setEditingId(row.id), [setEditingId]);
+  const closeEdit = useCallback(() => setEditingId(null), [setEditingId]);
   const onEditSaved = useCallback(
     (text: string) => {
       setEditingId(null);
       setMessage(text);
       void reload();
     },
-    [reload, setMessage],
+    [reload, setMessage, setEditingId],
   );
 
   const toggleGroup = useCallback((key: string) => {
@@ -170,19 +211,21 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
   );
 
   const removeAccount = useCallback(
-    async (row: OrgManagedAccount) => {
-      if (!(await platform.ui.confirm(`确认删除「${row.display_name}」？`))) return;
+    async (row: OrgManagedAccount): Promise<boolean> => {
+      if (!(await platform.ui.confirm(`确认删除「${row.display_name}」？`))) return false;
       if (!(await platform.ui.confirm(`再次确认：删除后不可恢复。确定删除「${row.display_name}」？`))) {
-        return;
+        return false;
       }
       let confirmCascade = false;
       if (accountNeedsCascadeConfirm(row)) {
+        const label = row.role === "hotel_vp" ? "副总" : "酒店经理";
         const ok = await platform.ui.confirm(
-          `最后确认：删除酒店经理「${row.display_name}」将同时删除其下所有服务员和 AI 账号。是否继续？`,
+          `最后确认：删除${label}「${row.display_name}」将同时删除其下相关账号。是否继续？`,
         );
-        if (!ok) return;
+        if (!ok) return false;
         confirmCascade = true;
       }
+      let ok = false;
       await run(async () => {
         const res = await api<{ cascaded_count?: number }>(
           `/v1/organization/accounts/${row.id}/delete`,
@@ -192,15 +235,17 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
           ? `已删除 ${row.display_name}，并级联删除 ${res.cascaded_count} 个下级账号`
           : `已删除 ${row.display_name}`;
         await reload();
+        ok = true;
         return text;
       }, "删除失败");
+      return ok;
     },
     [api, platform, run, reload],
   );
 
   return {
     title: "账号列表",
-    description: orgAccountListDescription(Boolean(branchIdFilter)),
+    description: orgAccountListDescription(session, Boolean(branchIdFilter)),
     extraNote: orgAccountListExtraNote(session),
     searchPlaceholder: "姓名 / 登录账号 / 分店 / 角色",
     emptyText: "没有匹配的账号",
@@ -208,8 +253,8 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
     setQuery,
     groups,
     avatarUrlOf,
-    totalCount: filtered.length,
-    hasResults: filtered.length > 0,
+    totalCount,
+    hasResults: totalCount > 0,
     toggleGroup,
     // 分页
     currentPage,
@@ -229,8 +274,9 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
     resetPassword,
     resetCredentials,
     removeAccount,
-    // 编辑 AI
+    // 编辑
     editingId,
+    editingAccount,
     startEdit,
     closeEdit,
     onEditSaved,

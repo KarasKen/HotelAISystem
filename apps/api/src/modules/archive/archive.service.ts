@@ -15,6 +15,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 
 const HUMAN_HOTEL_ROLES = [
   AccountRole.HOTEL_OWNER,
+  AccountRole.HOTEL_VP,
   AccountRole.BRANCH_ADMIN,
   AccountRole.STAFF,
   AccountRole.FRONT_DESK,
@@ -270,6 +271,17 @@ export class ArchiveService {
         ...(query.branch_id ? { branchId: query.branch_id } : {}),
       };
     }
+    if (actor.role === AccountRole.HOTEL_VP) {
+      const ids = actor.managed_branch_ids ?? [];
+      if (query.branch_id && !ids.includes(query.branch_id)) {
+        return { hotelId: actor.hotel_id ?? undefined, branchId: "__none__" };
+      }
+      return {
+        hotelOwnerId: actor.hotel_owner_id ?? undefined,
+        hotelId: actor.hotel_id ?? undefined,
+        branchId: query.branch_id ?? { in: ids.length > 0 ? ids : ["__none__"] },
+      };
+    }
     return {
       hotelId: actor.hotel_id ?? undefined,
       branchId: actor.branch_id ?? undefined,
@@ -284,6 +296,14 @@ export class ArchiveService {
   ) {
     if (this.policies.isPlatformAdmin(actor)) return;
     if (actor.role === AccountRole.HOTEL_OWNER && actor.hotel_owner_id === hotelOwnerId) return;
+    if (
+      actor.role === AccountRole.HOTEL_VP &&
+      actor.hotel_owner_id === hotelOwnerId &&
+      actor.hotel_id === hotelId &&
+      (actor.managed_branch_ids ?? []).includes(branchId)
+    ) {
+      return;
+    }
     if (actor.hotel_id === hotelId && actor.branch_id === branchId) return;
     throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Outside branch visibility");
   }

@@ -32,15 +32,19 @@ export class ServicePolicyService {
   ) {}
 
   private assertCanManage(actor: AuthPrincipal) {
-    if (actor.role !== AccountRole.HOTEL_OWNER && actor.role !== AccountRole.BRANCH_ADMIN) {
-      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有酒店老板或经理可以维护服务类目和规矩");
+    if (
+      actor.role !== AccountRole.HOTEL_OWNER &&
+      actor.role !== AccountRole.HOTEL_VP &&
+      actor.role !== AccountRole.BRANCH_ADMIN
+    ) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有酒店老板、副总或经理可以维护服务类目和规矩");
     }
     if (!actor.hotel_id || !actor.hotel_owner_id) {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请先选择酒店");
     }
   }
 
-  /** 解析要操作的范围：经理只能操作自己的分店；老板可指定分店，不指定 = 全酒店通用 */
+  /** 解析要操作的范围：经理/副总限管辖分店；老板可指定分店，不指定 = 全酒店通用 */
   private resolveScope(actor: AuthPrincipal, requestedBranchId?: string | null): string | null {
     if (actor.role === AccountRole.BRANCH_ADMIN) {
       if (!actor.branch_id) {
@@ -50,6 +54,17 @@ export class ServicePolicyService {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能维护自己所在分店的设置");
       }
       return actor.branch_id;
+    }
+    if (actor.role === AccountRole.HOTEL_VP) {
+      const ids = actor.managed_branch_ids ?? [];
+      const branchId = requestedBranchId?.trim() || null;
+      if (!branchId) {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "副总请先选择管辖分店再维护设置");
+      }
+      if (!ids.includes(branchId)) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能维护管辖分店的设置");
+      }
+      return branchId;
     }
     return requestedBranchId?.trim() || null;
   }

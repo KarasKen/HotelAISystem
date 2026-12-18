@@ -144,6 +144,16 @@ export class TaskQueryService {
       where.hotelOwnerId = actor.hotel_owner_id ?? undefined;
       if (query.hotel_id) where.hotelId = query.hotel_id;
       if (query.branch_id) where.branchId = query.branch_id;
+    } else if (actor.role === AccountRole.HOTEL_VP) {
+      where.hotelOwnerId = actor.hotel_owner_id ?? undefined;
+      where.hotelId = actor.hotel_id ?? undefined;
+      const ids = actor.managed_branch_ids ?? [];
+      if (query.branch_id) {
+        where.branchId =
+          ids.includes(query.branch_id) ? query.branch_id : "__none__";
+      } else {
+        where.branchId = { in: ids.length > 0 ? ids : ["__none__"] };
+      }
     } else if (actor.role === AccountRole.BRANCH_ADMIN) {
       // AI 发布的任务：本分店全员可见（不按创建经理再隔离）
       where.branchId = actor.branch_id ?? undefined;

@@ -15,6 +15,7 @@ import { ChatConversationsService } from "../conversations/chat-conversations.se
 
 const HUMAN_ROLES = [
   AccountRole.HOTEL_OWNER,
+  AccountRole.HOTEL_VP,
   AccountRole.BRANCH_ADMIN,
   AccountRole.STAFF,
   AccountRole.FRONT_DESK,
@@ -287,7 +288,10 @@ export class ChatInboxService {
       role,
       kind,
       can_send:
-        me?.canSend ?? (frontDeskCanSendAi || actor.role === AccountRole.HOTEL_OWNER),
+        me?.canSend ??
+        (frontDeskCanSendAi ||
+          actor.role === AccountRole.HOTEL_OWNER ||
+          actor.role === AccountRole.HOTEL_VP),
       peer_account_id: peer?.id ?? null,
       peer_avatar_id: peerAvatarId,
       peer_ai_instance_id: aiInstanceId,
@@ -570,8 +574,16 @@ export class ChatInboxService {
 
   private canSeeAccount(actor: AuthPrincipal, account: Account): boolean {
     if (actor.role === AccountRole.HOTEL_OWNER) return account.hotelOwnerId === actor.hotel_owner_id;
-    if (actor.role === AccountRole.BRANCH_ADMIN) {
+    if (actor.role === AccountRole.HOTEL_VP) {
+      if (account.hotelOwnerId !== actor.hotel_owner_id) return false;
+      if (actor.hotel_id && account.hotelId && account.hotelId !== actor.hotel_id) return false;
+      // 无下属时也不能空：至少老板 + 平级副总；管辖分店内的经理/员工/前台/AI 另见
       if (account.role === AccountRole.HOTEL_OWNER) return true;
+      if (account.role === AccountRole.HOTEL_VP) return account.id !== actor.account_id;
+      return Boolean(account.branchId && (actor.managed_branch_ids ?? []).includes(account.branchId));
+    }
+    if (actor.role === AccountRole.BRANCH_ADMIN) {
+      if (account.role === AccountRole.HOTEL_OWNER || account.role === AccountRole.HOTEL_VP) return true;
       if (account.role === AccountRole.BRANCH_ADMIN) return account.hotelId === actor.hotel_id;
       return account.branchId === actor.branch_id && account.createdByAdminId === actor.account_id;
     }
@@ -580,7 +592,7 @@ export class ChatInboxService {
       actor.role === AccountRole.FRONT_DESK ||
       actor.role === AccountRole.AI
     ) {
-      if (account.role === AccountRole.HOTEL_OWNER) return true;
+      if (account.role === AccountRole.HOTEL_OWNER || account.role === AccountRole.HOTEL_VP) return true;
       if (account.role === AccountRole.BRANCH_ADMIN) return account.branchId === actor.branch_id;
       return account.branchId === actor.branch_id && account.role !== AccountRole.GUEST;
     }
@@ -592,6 +604,12 @@ export class ChatInboxService {
 
   private canSeeAi(actor: AuthPrincipal, instance: AIInstance): boolean {
     if (actor.role === AccountRole.HOTEL_OWNER) return instance.hotelOwnerId === actor.hotel_owner_id;
+    if (actor.role === AccountRole.HOTEL_VP) {
+      return (
+        instance.hotelOwnerId === actor.hotel_owner_id &&
+        (actor.managed_branch_ids ?? []).includes(instance.branchId)
+      );
+    }
     if (actor.role === AccountRole.BRANCH_ADMIN) {
       return instance.branchId === actor.branch_id && instance.createdByAdminId === actor.account_id;
     }
@@ -608,11 +626,16 @@ export class ChatInboxService {
 
   private async listBranches(actor: AuthPrincipal) {
     if (!actor.hotel_owner_id || !actor.hotel_id) return [];
+    const vpIds = actor.managed_branch_ids ?? [];
     const branches = await this.prisma.hotelBranch.findMany({
       where: {
         hotelOwnerId: actor.hotel_owner_id,
         hotelId: actor.hotel_id,
-        ...(actor.role === AccountRole.HOTEL_OWNER ? {} : { id: actor.branch_id ?? "__none__" }),
+        ...(actor.role === AccountRole.HOTEL_OWNER
+          ? {}
+          : actor.role === AccountRole.HOTEL_VP
+            ? { id: { in: vpIds.length > 0 ? vpIds : ["__none__"] } }
+            : { id: actor.branch_id ?? "__none__" }),
       },
       orderBy: { displayName: "asc" },
     });
@@ -640,12 +663,32 @@ export class ChatInboxService {
     });
     const anchor = branches[0]!;
     await this.ensureGroup("group_all", actor.hotel_owner_id, actor.hotel_id, anchor.id, humans.map((item) => item.id));
+    // 经理群：老板 + 全体副总 + 全体经理
     await this.ensureGroup(
       "group_managers",
       actor.hotel_owner_id,
       actor.hotel_id,
       anchor.id,
-      humans.filter((item) => item.role === AccountRole.HOTEL_OWNER || item.role === AccountRole.BRANCH_ADMIN).map((item) => item.id),
+      humans
+        .filter(
+          (item) =>
+            item.role === AccountRole.HOTEL_OWNER ||
+            item.role === AccountRole.HOTEL_VP ||
+            item.role === AccountRole.BRANCH_ADMIN,
+        )
+        .map((item) => item.id),
+    );
+    // 副总群：老板 + 全体副总（无下属时通讯录也不空）
+    await this.ensureGroup(
+      "group_vps",
+      actor.hotel_owner_id,
+      actor.hotel_id,
+      anchor.id,
+      humans
+        .filter(
+          (item) => item.role === AccountRole.HOTEL_OWNER || item.role === AccountRole.HOTEL_VP,
+        )
+        .map((item) => item.id),
     );
     for (const branch of branches) {
       const members = humans.filter((item) => item.role === AccountRole.HOTEL_OWNER || item.branchId === branch.id);
@@ -696,6 +739,11 @@ export class ChatInboxService {
     if (actor.role === AccountRole.HOTEL_OWNER) {
       where.hotelOwnerId = actor.hotel_owner_id ?? undefined;
       where.hotelId = actor.hotel_id ?? undefined;
+    } else if (actor.role === AccountRole.HOTEL_VP) {
+      where.hotelOwnerId = actor.hotel_owner_id ?? undefined;
+      where.hotelId = actor.hotel_id ?? undefined;
+      const ids = actor.managed_branch_ids ?? [];
+      where.branchId = { in: ids.length > 0 ? ids : ["__none__"] };
     } else if (
       actor.role === AccountRole.BRANCH_ADMIN ||
       actor.role === AccountRole.STAFF ||
@@ -1018,6 +1066,7 @@ export class ChatInboxService {
   private groupTitle(type: string, branchName: string | null) {
     if (type === "group_all") return "全员群";
     if (type === "group_managers") return "经理群";
+    if (type === "group_vps") return "副总群";
     if (type === "group_branch") return `${branchName ?? "分店"} · 分店群`;
     return "会话";
   }
@@ -1025,6 +1074,7 @@ export class ChatInboxService {
   private assertHotelActor(actor: AuthPrincipal) {
     if (
       actor.role === AccountRole.HOTEL_OWNER ||
+      actor.role === AccountRole.HOTEL_VP ||
       actor.role === AccountRole.BRANCH_ADMIN ||
       actor.role === AccountRole.STAFF ||
       actor.role === AccountRole.FRONT_DESK ||

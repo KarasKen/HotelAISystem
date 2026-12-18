@@ -10,6 +10,8 @@ export type Session = {
   hotelId: string | null;
   branchId: string | null;
   hotelOwnerId: string | null;
+  /** 副总管辖分店；登录/刷新时带上，服务端鉴权仍会热加载 */
+  managedBranchIds: string[];
   kind: "account" | "guest";
   stayId?: string;
   roomId?: string;
@@ -23,6 +25,7 @@ export type LoginResponse = {
     hotel_id: string | null;
     branch_id: string | null;
     role: string;
+    managed_branch_ids?: string[];
   };
   account: { id: string; display_name: string; role: string };
 };
@@ -47,6 +50,7 @@ export function sessionFromLogin(res: LoginResponse): Session {
     hotelId: res.principal.hotel_id,
     branchId: res.principal.branch_id,
     hotelOwnerId: res.principal.hotel_owner_id,
+    managedBranchIds: res.principal.managed_branch_ids ?? [],
     kind: "account",
   };
 }
@@ -61,6 +65,7 @@ export function sessionFromGuestBind(res: GuestBindResponse, label: string): Ses
     hotelId: res.hotel_id,
     branchId: res.branch_id,
     hotelOwnerId: null,
+    managedBranchIds: [],
     kind: "guest",
     stayId: res.stay_id,
     roomId: res.room_id,

@@ -417,6 +417,7 @@ export class StayBindingService {
         purpose: "guest",
         session_version: 0,
         capabilities: [],
+        managed_branch_ids: [],
       },
       action: AuditActions.REMOTE_BINDING_REVOKE,
       targetType: "guest_binding",

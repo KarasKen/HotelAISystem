@@ -5,6 +5,7 @@ import { accountRoleSchema } from "./enums.js";
 export const AuthPurpose = {
   OPS: "ops",
   HOTEL_OWNER: "hotel_owner",
+  HOTEL_VP: "hotel_vp",
   BRANCH_ADMIN: "branch_admin",
   STAFF: "staff",
   FRONT_DESK: "front_desk",
@@ -15,6 +16,7 @@ export const AuthPurpose = {
 export const authPurposeSchema = z.enum([
   AuthPurpose.OPS,
   AuthPurpose.HOTEL_OWNER,
+  AuthPurpose.HOTEL_VP,
   AuthPurpose.BRANCH_ADMIN,
   AuthPurpose.STAFF,
   AuthPurpose.FRONT_DESK,
@@ -79,6 +81,11 @@ export const authPrincipalSchema = z.object({
   purpose: authPurposeSchema,
   session_version: z.number().int().nonnegative(),
   capabilities: z.array(z.string()),
+  /**
+   * 副总当前管辖分店（每次鉴权从库热加载，移交后无需重新登录即生效）。
+   * 其他角色为空数组。
+   */
+  managed_branch_ids: z.array(idSchema).default([]),
 });
 
 export const loginResponseSchema = z.object({

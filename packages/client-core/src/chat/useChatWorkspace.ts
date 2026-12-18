@@ -166,7 +166,7 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
     /** 头像 id → 头像图地址（没有则 null，用文字头像） */
     avatarUrlOf,
     roleText: roleLabel(session.role),
-    isOwner: session.role === "hotel_owner",
+    isOwner: session.role === "hotel_owner" || session.role === "hotel_vp",
     chatOpen,
 
     // —— 区域 ——

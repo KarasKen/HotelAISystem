@@ -43,7 +43,14 @@ export class AuthController {
   </header>
   <main id="board" class="grid"></main>
   <script>
-    const roleLabel = { hotel_owner: "酒店老板", branch_admin: "酒店经理", front_desk: "前台", staff: "服务员", ai: "AI" };
+    const roleLabel = {
+      hotel_owner: "酒店老板",
+      hotel_vp: "副总",
+      branch_admin: "酒店经理",
+      front_desk: "前台",
+      staff: "服务员",
+      ai: "AI",
+    };
     const aiKindLabel = { room: "客房 AI", front_desk: "前台 AI", broadcast: "播报 AI" };
     const owner = new URLSearchParams(location.search).get("owner_login") || "jd01@qq.com";
     const board = document.getElementById("board");

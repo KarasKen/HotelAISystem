@@ -207,7 +207,7 @@ export function pageBlocks(role: string, page: string): PageBlock[] {
       return ["tasks"];
     case "workbench": {
       const blocks: PageBlock[] = ["home", "tasks"];
-      if (role === "hotel_owner" || role === "branch_admin") blocks.push("chat");
+      if (role === "hotel_owner" || role === "hotel_vp" || role === "branch_admin") blocks.push("chat");
       return blocks;
     }
     case "home":

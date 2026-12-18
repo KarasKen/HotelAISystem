@@ -218,7 +218,10 @@ export function useChatConversation(params: UseChatConversationParams) {
   // ---------- 客房开放 / 退房 ----------
 
   const canManageStay =
-    session.role === "hotel_owner" || session.role === "branch_admin" || session.role === "front_desk";
+    session.role === "hotel_owner" ||
+    session.role === "hotel_vp" ||
+    session.role === "branch_admin" ||
+    session.role === "front_desk";
 
   const openStay = useCallback(async () => {
     const aiInstanceId = chat?.peer_ai_instance_id;

@@ -7,15 +7,17 @@ import type { OrgAiVoice, OrgAiVoiceGender } from "./aiVoices";
 // 常量
 // ---------------------------------------------------------------------------
 
-export const ACCOUNT_PAGE_SIZE = 8;
+/** 账号列表每页大致人数预算（整组装页，不拆散顶层分组） */
+export const ACCOUNT_PAGE_SIZE = 20;
 
 /** 酒店账号排序权重：越小越靠前，未知角色垫底 */
 export const ACCOUNT_ROLE_RANK: Record<string, number> = {
   hotel_owner: 0,
-  branch_admin: 1,
-  front_desk: 2,
-  staff: 3,
-  ai: 4,
+  hotel_vp: 1,
+  branch_admin: 2,
+  front_desk: 3,
+  staff: 4,
+  ai: 5,
 };
 
 /** 新建密码最短位数（提示文案用；最终以服务端校验为准） */
@@ -172,10 +174,17 @@ export type OrgManagedAccount = {
   can_reset_password?: boolean;
   can_reset_credentials?: boolean;
   can_edit_ai?: boolean;
+  /** 老板编辑副总管辖 / 经理归属副总 */
+  can_edit_org?: boolean;
   can_delete?: boolean;
   cascade_delete?: boolean;
   /** 头像 id（真人上传 / AI 形象）；没有则为空 */
   avatar_id?: string | null;
+  /** 经理所属副总（分店 managed_by） */
+  managed_by_account_id?: string | null;
+  managed_by_display_name?: string | null;
+  /** 副总管辖的分店（可为空） */
+  managed_branches?: Array<{ branch_id: string; display_name: string }> | null;
   /** 仅 AI 账号：人设 / 房间号 / 音色 */
   ai?: OrgManagedAi | null;
 };
@@ -268,26 +277,31 @@ export type OrgScope = {
 export function resolveOrgScope(session: Session, activeRegion?: string): OrgScope {
   const region = activeRegion ?? "all";
   const isOwner = session.role === "hotel_owner";
-  const ownerInBranch = isOwner && region !== "all";
+  const isVp = session.role === "hotel_vp";
+  const elevated = isOwner || isVp;
+  const ownerInBranch = elevated && region !== "all";
   const isBranchAdmin = session.role === "branch_admin";
   const createHint =
     isBranchAdmin || ownerInBranch
       ? "生成服务员 / 前台 / AI"
       : isOwner
-        ? "生成酒店经理"
-        : "生成账号";
+        ? "生成副总 / 酒店经理"
+        : isVp
+          ? "生成酒店经理"
+          : "生成账号";
   const headline = `${session.displayName} · ${roleLabel(session.role)}${
-    ownerInBranch ? " · 分店模式" : isOwner ? " · 全局" : ""
+    ownerInBranch ? " · 分店模式" : elevated ? " · 全局" : ""
   }`;
   return {
     isPlatform: isPlatformRole(session.role),
     region,
     ownerInBranch,
     lockedBranchId: ownerInBranch ? region : undefined,
-    showHotelSetup: isOwner && !ownerInBranch,
+    showHotelSetup: elevated && !ownerInBranch,
     showBranchCreate: isBranchAdmin || ownerInBranch,
     headline,
-    listHint: ownerInBranch ? "本分店账号 · 删除 · 重置" : "删除 · 重置密码 · 重置账号",
+    // 账号列表始终全酒店；分店模式只影响「生成账号」目标分店
+    listHint: "删除 · 重置密码 · 重置账号",
     createHint,
   };
 }
@@ -300,6 +314,17 @@ export function accountGroupKey(item: OrgManagedAccount): string {
   return item.branch_display_name?.trim() || (item.role === "hotel_owner" ? "酒店本部" : "未分店");
 }
 
+/** 组内排序：角色权重 → 姓名 */
+export function sortAccountsInGroup(rows: OrgManagedAccount[]): OrgManagedAccount[] {
+  return rows.slice().sort((a, b) => {
+    const ra = ACCOUNT_ROLE_RANK[a.role] ?? 9;
+    const rb = ACCOUNT_ROLE_RANK[b.role] ?? 9;
+    if (ra !== rb) return ra - rb;
+    return a.display_name.localeCompare(b.display_name, "zh-CN");
+  });
+}
+
+/** @deprecated 保留给旧调用；新列表用 buildAccountOrgGroups */
 export function sortManagedAccounts(rows: OrgManagedAccount[]): OrgManagedAccount[] {
   return rows.slice().sort((a, b) => {
     const ga = accountGroupKey(a);
@@ -321,6 +346,8 @@ export function filterManagedAccounts(rows: OrgManagedAccount[], query: string):
       item.login_name ?? "",
       roleLabel(item.role),
       item.branch_display_name ?? "",
+      item.managed_by_display_name ?? "",
+      ...(item.managed_branches ?? []).map((b) => b.display_name),
       item.status,
     ]
       .join(" ")
@@ -366,6 +393,228 @@ export function groupAccountsByBranch(rows: OrgManagedAccount[]): Array<[string,
   return [...map.entries()];
 }
 
+/** 顶层分组下的分区子组：副总 → 分区 → 下属 */
+export type OrgAccountBranchGroupSpec = {
+  key: string;
+  title: string;
+  accounts: OrgManagedAccount[];
+};
+
+/**
+ * 顶层分组：
+ * 1. 无管辖副总
+ * 2. 各有管辖副总（其下再按分区挂下属）
+ * 3. 未归属副总（有分店但未划给副总）
+ * 4. 酒店本部（老板等）
+ */
+export type OrgAccountTopGroupSpec = {
+  key: string;
+  title: string;
+  accounts: OrgManagedAccount[];
+  children: OrgAccountBranchGroupSpec[];
+};
+
+export function countGroupAccounts(group: OrgAccountTopGroupSpec): number {
+  return group.accounts.length + group.children.reduce((sum, child) => sum + child.accounts.length, 0);
+}
+
+function vpHasScope(vp: OrgManagedAccount, rows: OrgManagedAccount[]): boolean {
+  if ((vp.managed_branches?.length ?? 0) > 0) return true;
+  return rows.some((row) => row.managed_by_account_id === vp.id);
+}
+
+/** 老板全酒店视角：无管辖副总优先，再 副总 → 分区 → 下属 */
+export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopGroupSpec[] {
+  const vps = rows.filter((row) => row.role === "hotel_vp");
+  const scopedVps = sortAccountsInGroup(vps.filter((vp) => vpHasScope(vp, rows)));
+  const unscopedVps = sortAccountsInGroup(vps.filter((vp) => !vpHasScope(vp, rows)));
+  const scopedVpIds = new Set(scopedVps.map((vp) => vp.id));
+
+  const placed = new Set<string>();
+  for (const vp of vps) placed.add(vp.id);
+
+  const groups: OrgAccountTopGroupSpec[] = [];
+
+  if (unscopedVps.length) {
+    groups.push({
+      key: "vp:unscoped",
+      title: "无管辖副总",
+      accounts: unscopedVps,
+      children: [],
+    });
+  }
+
+  for (const vp of scopedVps) {
+    const branchMap = new Map<string, OrgAccountBranchGroupSpec>();
+    for (const branch of vp.managed_branches ?? []) {
+      branchMap.set(branch.branch_id, {
+        key: `vp:${vp.id}:branch:${branch.branch_id}`,
+        title: branch.display_name,
+        accounts: [],
+      });
+    }
+    for (const row of rows) {
+      if (row.id === vp.id) continue;
+      if (row.role === "hotel_vp" || row.role === "hotel_owner") continue;
+      if (placed.has(row.id) || !row.branch_id) continue;
+      const listedOnVp =
+        row.managed_by_account_id === vp.id ||
+        (!row.managed_by_account_id &&
+          (vp.managed_branches ?? []).some((b) => b.branch_id === row.branch_id));
+      if (!listedOnVp) continue;
+      const title = row.branch_display_name?.trim() || "未命名分区";
+      const key = `vp:${vp.id}:branch:${row.branch_id}`;
+      const child = branchMap.get(row.branch_id) ?? {
+        key,
+        title,
+        accounts: [],
+      };
+      child.accounts.push(row);
+      branchMap.set(row.branch_id, child);
+      placed.add(row.id);
+    }
+    const children = [...branchMap.values()]
+      .map((child) => ({ ...child, accounts: sortAccountsInGroup(child.accounts) }))
+      .sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+    groups.push({
+      key: `vp:${vp.id}`,
+      title: `副总 · ${vp.display_name}`,
+      accounts: [vp],
+      children,
+    });
+  }
+
+  const orphanBranchMap = new Map<string, OrgAccountBranchGroupSpec>();
+  const headquarters: OrgManagedAccount[] = [];
+  const leftovers: OrgManagedAccount[] = [];
+  for (const row of rows) {
+    if (placed.has(row.id)) continue;
+    if (row.role === "hotel_owner" || !row.branch_id) {
+      headquarters.push(row);
+      placed.add(row.id);
+      continue;
+    }
+    // 已挂副总但前面没命中的：补进该副总分区，绝不丢弃
+    if (row.managed_by_account_id && scopedVpIds.has(row.managed_by_account_id)) {
+      const vpGroup = groups.find((g) => g.key === `vp:${row.managed_by_account_id}`);
+      if (vpGroup) {
+        const title = row.branch_display_name?.trim() || "未命名分区";
+        const key = `vp:${row.managed_by_account_id}:branch:${row.branch_id}`;
+        let child = vpGroup.children.find((c) => c.key === key);
+        if (!child) {
+          child = { key, title, accounts: [] };
+          vpGroup.children.push(child);
+        }
+        child.accounts.push(row);
+        child.accounts = sortAccountsInGroup(child.accounts);
+        placed.add(row.id);
+        continue;
+      }
+    }
+    const title = row.branch_display_name?.trim() || "未命名分区";
+    const key = `orphan:branch:${row.branch_id}`;
+    const child = orphanBranchMap.get(row.branch_id) ?? { key, title, accounts: [] };
+    child.accounts.push(row);
+    orphanBranchMap.set(row.branch_id, child);
+    placed.add(row.id);
+  }
+  if (orphanBranchMap.size) {
+    groups.push({
+      key: "vp:orphan",
+      title: "未划归副总的分区",
+      accounts: [],
+      children: [...orphanBranchMap.values()]
+        .map((child) => ({ ...child, accounts: sortAccountsInGroup(child.accounts) }))
+        .sort((a, b) => a.title.localeCompare(b.title, "zh-CN")),
+    });
+  }
+  if (headquarters.length) {
+    groups.push({
+      key: "hq",
+      title: "酒店本部",
+      accounts: sortAccountsInGroup(headquarters),
+      children: [],
+    });
+  }
+  for (const row of rows) {
+    if (!placed.has(row.id)) leftovers.push(row);
+  }
+  if (leftovers.length) {
+    groups.push({
+      key: "other",
+      title: "其他",
+      accounts: sortAccountsInGroup(leftovers),
+      children: [],
+    });
+  }
+
+  return groups;
+}
+
+/** 分店锁定模式：仍按分店名单层分组 */
+export function buildAccountBranchFlatGroups(rows: OrgManagedAccount[]): OrgAccountTopGroupSpec[] {
+  return groupAccountsByBranch(sortManagedAccounts(rows)).map(([key, accounts]) => ({
+    key: `branch:${key}`,
+    title: key,
+    accounts: sortAccountsInGroup(accounts),
+    children: [],
+  }));
+}
+
+/**
+ * 酒店经理视角：不套副总层级，写清「归谁」——本店经理名下的下属。
+ */
+export function buildAccountManagerGroups(
+  rows: OrgManagedAccount[],
+  manager: { displayName: string; branchName?: string | null },
+): OrgAccountTopGroupSpec[] {
+  if (!rows.length) return [];
+  const branchName =
+    manager.branchName?.trim() ||
+    rows.find((row) => row.branch_display_name?.trim())?.branch_display_name?.trim() ||
+    "本店";
+  return [
+    {
+      key: "manager:own",
+      title: `归 ${manager.displayName} · ${branchName}`,
+      accounts: sortAccountsInGroup(rows),
+      children: [],
+    },
+  ];
+}
+
+/** 按人数预算整组装页，避免一页只剩一个折叠标题、大片空白 */
+export function paginateAccountGroups(
+  groups: OrgAccountTopGroupSpec[],
+  page: number,
+  budget = ACCOUNT_PAGE_SIZE,
+): { pageGroups: OrgAccountTopGroupSpec[]; totalPages: number; currentPage: number; totalCount: number } {
+  const totalCount = groups.reduce((sum, group) => sum + countGroupAccounts(group), 0);
+  const pages: OrgAccountTopGroupSpec[][] = [];
+  let bucket: OrgAccountTopGroupSpec[] = [];
+  let used = 0;
+  for (const group of groups) {
+    const n = Math.max(1, countGroupAccounts(group));
+    if (bucket.length > 0 && used + n > budget) {
+      pages.push(bucket);
+      bucket = [];
+      used = 0;
+    }
+    bucket.push(group);
+    used += n;
+  }
+  if (bucket.length) pages.push(bucket);
+  if (!pages.length) pages.push([]);
+  const totalPages = pages.length;
+  const currentPage = Math.min(Math.max(1, page), totalPages);
+  return {
+    pageGroups: pages[currentPage - 1] ?? [],
+    totalPages,
+    currentPage,
+    totalCount,
+  };
+}
+
 /** 列表行渲染所需字段（UI 只读，不再自己做文案/权限判断） */
 export type AccountRowView = {
   id: string;
@@ -377,31 +626,46 @@ export type AccountRowView = {
   canResetPassword: boolean;
   canResetCredentials: boolean;
   canEditAi: boolean;
+  canEditOrg: boolean;
+  /** 列表行是否显示「编辑」（AI 或副总/经理组织编辑） */
+  canEdit: boolean;
   canDelete: boolean;
   /** AI 账号的人设摘要；非 AI 为 null */
   aiSummary: string | null;
   /** 没有任何可用操作 = 当前账号 / 上级账号 */
   noActions: boolean;
+  /** 副总/经理：重置与删除挪到编辑二级页，列表只留编辑 */
+  actionsInEditor: boolean;
 };
 
 export function toAccountRowView(item: OrgManagedAccount): AccountRowView {
   const canResetPassword = Boolean(item.can_reset_password);
   const canResetCredentials = Boolean(item.can_reset_credentials);
   const canEditAi = Boolean(item.can_edit_ai);
+  const canEditOrg = Boolean(item.can_edit_org);
+  const canEdit = canEditAi || canEditOrg;
   const canDelete = Boolean(item.can_delete);
+  const actionsInEditor = canEditOrg;
   return {
     id: item.id,
     account: item,
     title: `${item.display_name} · ${roleLabel(item.role)}`,
-    subtitle: `${item.login_name ?? "—"} · ${item.status}`,
+    subtitle: `${item.login_name ?? "—"} · ${item.status}${
+      item.role === "branch_admin" && item.managed_by_display_name
+        ? ` · 归属副总 ${item.managed_by_display_name}`
+        : ""
+    }`,
     avatar: avatarText(item.display_name, "账"),
     avatarId: item.avatar_id ?? item.ai?.avatar_id ?? null,
     canResetPassword,
     canResetCredentials,
     canEditAi,
+    canEditOrg,
+    canEdit,
     canDelete,
     aiSummary: item.role === "ai" ? orgAiSummary(item.ai) : null,
-    noActions: !canResetPassword && !canResetCredentials && !canEditAi && !canDelete,
+    noActions: !canResetPassword && !canResetCredentials && !canEdit && !canDelete,
+    actionsInEditor,
   };
 }
 
@@ -410,15 +674,21 @@ export function accountNeedsCascadeConfirm(row: OrgManagedAccount): boolean {
   return row.role === "branch_admin" || Boolean(row.cascade_delete);
 }
 
-export function orgAccountListDescription(branchLocked: boolean): string {
+export function orgAccountListDescription(
+  session: Session,
+  branchLocked: boolean,
+): string {
+  if (session.role === "branch_admin") {
+    return "本店下属按归属展示；可搜索、翻页，并管理由你创建的账号。";
+  }
   return branchLocked
-    ? "当前分店模式下仅显示本分店账号，可搜索、翻页并管理。"
-    : "按分店归类，可搜索、翻页，并管理下级账号。";
+    ? "当前仅显示本分店账号，可搜索、翻页并管理。"
+    : "无管辖副总优先；其余按 副总 → 分区 → 下属 展开。可搜索、翻页并管理。";
 }
 
 /** 酒店经理账号列表的额外提示 */
 export function orgAccountListExtraNote(session: Session): string | null {
-  return session.role === "branch_admin" ? "仅显示本分店且由当前管理员创建的账号。" : null;
+  return session.role === "branch_admin" ? "仅显示本分店且由你创建的账号。" : null;
 }
 
 // ---------------------------------------------------------------------------
