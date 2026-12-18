@@ -41,10 +41,14 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
           ))}
         </View>
       ) : null}
+      {ws.tab === "messages" && ws.chat ? (
+        <View style={styles.chatBody}>
+          {ws.error ? <Text style={styles.error}>{ws.error}</Text> : null}
+          <ChatPane ws={ws} />
+        </View>
+      ) : (
       <ScrollView contentContainerStyle={styles.body}>
         {ws.error ? <Text style={styles.error}>{ws.error}</Text> : null}
-
-        {ws.tab === "messages" && ws.chat ? <ChatPane ws={ws} /> : null}
 
         {ws.tab === "messages" && !ws.chat ? (
           <View style={styles.card}>
@@ -160,6 +164,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
             )}
           />
         ) : null}      </ScrollView>
+      )}
       <View style={styles.tabs}>
         {TABS.map((item) => (
           <Pressable key={item.id} style={styles.tab} onPress={() => ws.selectTab(item.id, { closeChat: true })}>

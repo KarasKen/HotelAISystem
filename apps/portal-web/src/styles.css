@@ -329,6 +329,21 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   flex-direction: column;
   gap: 10px;
 }
+.chat-stamp,
+.wx-chat-stamp {
+  align-self: center;
+  margin: 4px 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+  color: #6b7280;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+.wx-chat-stamp {
+  justify-self: center;
+}
 /* AI 的话靠右、尾巴朝向右侧的立绘；客人的话靠左、尾巴朝左 */
 .guest-ai-row { display: flex; gap: 8px; align-items: flex-start; justify-content: flex-end; }
 .guest-ai-row.mine { justify-content: flex-start; }
@@ -750,6 +765,7 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 .wx-back { display: none; border: 0; background: transparent; color: #1f3b57; }
 .wx-related { padding: 10px 16px; display: grid; gap: 8px; background: #fff; }
 .wx-messages { flex: 1; overflow: auto; padding: 16px; display: grid; gap: 12px; align-content: start; }
+.wx-messages .wx-chat-stamp { margin: 2px 0 6px; }
 .wx-bubble-row { display: flex; gap: 8px; align-items: flex-start; }
 .wx-bubble-row.mine { flex-direction: row-reverse; }
 .wx-bubble {

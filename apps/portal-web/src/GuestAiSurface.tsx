@@ -1,5 +1,12 @@
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Avatar } from "./Avatar";
-import { useAiAvatarImages, useGuestAi, type Session } from "@hotel/client-core";
+import {
+  buildChatTimelineRows,
+  useAiAvatarImages,
+  useChatMessageWindow,
+  useGuestAi,
+  type Session,
+} from "@hotel/client-core";
 
 /** 对客 AI 单页（网页）：逻辑全在 client-core 的 useGuestAi，这里只负责布局与渲染 */
 export function GuestAiSurface(props: {
@@ -19,6 +26,49 @@ export function GuestAiSurface(props: {
   });
   const notice = ai.currentNotice;
   const art = useAiAvatarImages(props.avatarId);
+  const listRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const threadKey = `${props.session.accountId}:${props.session.roomId ?? ""}:${props.stayOpen ? "open" : "closed"}`;
+  const windowed = useChatMessageWindow(ai.turns.length, threadKey);
+  const rows = useMemo(
+    () => buildChatTimelineRows(ai.turns, windowed.visibleStart),
+    [ai.turns, windowed.visibleStart],
+  );
+  const lastId = ai.turns[ai.turns.length - 1]?.id ?? "";
+
+  useLayoutEffect(() => {
+    if (!stickRef.current) return;
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [lastId, rows.length]);
+
+  useEffect(() => {
+    stickRef.current = true;
+    bottomRef.current?.scrollIntoView({ block: "end" });
+  }, [threadKey]);
+
+  function onScroll() {
+    const el = listRef.current;
+    if (!el) return;
+    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (el.scrollTop < 40 && windowed.hasOlder) {
+      const prevHeight = el.scrollHeight;
+      const prevTop = el.scrollTop;
+      windowed.expandOlder();
+      requestAnimationFrame(() => {
+        const node = listRef.current;
+        if (!node) return;
+        node.scrollTop = node.scrollHeight - prevHeight + prevTop;
+      });
+    }
+  }
+
+  function sendAndStick() {
+    stickRef.current = true;
+    void ai.send().then(() => {
+      requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: "end" }));
+    });
+  }
 
   return (
     <div className={`guest-ai-shell${ai.stayClosed ? " stay-closed" : ""}`} data-channel="web">
@@ -47,21 +97,29 @@ export function GuestAiSurface(props: {
       </header>
 
       <div className="guest-ai-stage">
-        <div className="guest-ai-messages">
-          {ai.turns.map((turn) => (
-            <div key={turn.id} className={`guest-ai-row ${turn.role === "guest" ? "mine" : ""}`}>
-              {turn.role === "ai" ? (
-                <Avatar
-                  className="guest-ai-avatar mini"
-                  url={art.iconUrl}
-                  text={ai.avatarLetter}
-                  gray={ai.stayClosed}
-                />
-              ) : null}
-              <div className={`guest-ai-bubble ${turn.role}`}>{turn.body}</div>
-            </div>
-          ))}
+        <div className="guest-ai-messages" ref={listRef} onScroll={onScroll}>
+          {windowed.hasOlder ? <p className="chat-stamp muted">上滑查看更早消息</p> : null}
+          {rows.map((row) =>
+            row.kind === "stamp" ? (
+              <div key={row.id} className="chat-stamp">
+                {row.label}
+              </div>
+            ) : (
+              <div key={row.id} className={`guest-ai-row ${row.item.role === "guest" ? "mine" : ""}`}>
+                {row.item.role === "ai" ? (
+                  <Avatar
+                    className="guest-ai-avatar mini"
+                    url={art.iconUrl}
+                    text={ai.avatarLetter}
+                    gray={ai.stayClosed}
+                  />
+                ) : null}
+                <div className={`guest-ai-bubble ${row.item.role}`}>{row.item.body}</div>
+              </div>
+            ),
+          )}
           {ai.error ? <p className="error">{ai.error}</p> : null}
+          <div ref={bottomRef} />
         </div>
         <aside
           className={`guest-ai-figure ${ai.speaking ? "speaking" : ""} ${ai.voiceInputOn ? "listening" : ""}`}
@@ -107,7 +165,7 @@ export function GuestAiSurface(props: {
           className="guest-ai-composer"
           onSubmit={(event) => {
             event.preventDefault();
-            void ai.send();
+            sendAndStick();
           }}
         >
           <textarea

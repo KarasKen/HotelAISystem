@@ -323,6 +323,7 @@ export function useChatConversation(params: UseChatConversationParams) {
           avatarId: mine ? (myAvatarId ?? null) : (message.sender_avatar_id ?? null),
           body: message.body,
           isTaskCard: message.action === "task_card",
+          createdAt: message.created_at || null,
         };
       }),
     [messages, session.accountId, session.displayName, myAvatarId],

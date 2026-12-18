@@ -83,6 +83,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       id: "welcome",
       role: "ai",
       body: stayClosed ? CLOSED_STAY_WELCOME : welcomeFor(aiKind, isGuest),
+      createdAt: new Date().toISOString(),
     },
   ]);
   const [tasks, setTasks] = useState<GuestTaskItem[]>([]);
@@ -355,17 +356,31 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   async function loadHistory(isCancelled: () => boolean) {
     const data = await api<{
       stay_id: string | null;
-      items: Array<{ id: string; role: "guest" | "ai"; body: string }>;
+      items: Array<{ id: string; role: "guest" | "ai"; body: string; created_at?: string }>;
     }>("/v1/ai/guest-history", {
       query: { room_id: session.roomId, stay_id: session.stayId },
     });
     if (isCancelled()) return;
     const items = data.items ?? [];
     if (!items.length) {
-      setTurns([{ id: "welcome", role: "ai", body: welcomeFor(aiKind, isGuest) }]);
+      setTurns([
+        {
+          id: "welcome",
+          role: "ai",
+          body: welcomeFor(aiKind, isGuest),
+          createdAt: new Date().toISOString(),
+        },
+      ]);
       return;
     }
-    setTurns(items.map((item) => ({ id: item.id, role: item.role, body: item.body })));
+    setTurns(
+      items.map((item) => ({
+        id: item.id,
+        role: item.role,
+        body: item.body,
+        ...(item.created_at ? { createdAt: item.created_at } : {}),
+      })),
+    );
   }
 
   async function loadTasks(isCancelled: () => boolean) {
@@ -387,14 +402,14 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   async function loadStaffReplies(isCancelled: () => boolean) {
     const data = await api<StaffReplyResponse>("/v1/ai/staff-replies");
     if (isCancelled()) return;
-    const fresh: Array<{ id: string; body: string }> = [];
+    const fresh: Array<{ id: string; body: string; createdAt: string }> = [];
     for (const item of data.items ?? []) {
       const id = item.guest_message_id || `staff-${item.message_id}`;
       if (seenStaffRef.current.has(id)) continue;
       seenStaffRef.current.add(id);
       const body = (item.paraphrase || item.body || "").trim();
       if (!body) continue;
-      fresh.push({ id, body });
+      fresh.push({ id, body, createdAt: item.created_at ?? new Date().toISOString() });
     }
     if (!fresh.length) return;
     // 历史里已有同 id 气泡（刷新后读到的落盘数据）则不再重复追加/朗读
@@ -405,7 +420,12 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       const present = new Set(rows.map((row) => row.id));
       const add = toAdd
         .filter((item) => !present.has(item.id))
-        .map((item) => ({ id: item.id, role: "ai" as const, body: item.body }));
+        .map((item) => ({
+          id: item.id,
+          role: "ai" as const,
+          body: item.body,
+          createdAt: item.createdAt,
+        }));
       return add.length ? [...rows, ...add] : rows;
     });
     if (voiceEnabledRef.current) {
@@ -490,7 +510,14 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   useEffect(() => {
     if (aiKind !== "room") return;
     if (stayClosed) {
-      setTurns([{ id: "welcome", role: "ai", body: CLOSED_STAY_WELCOME }]);
+      setTurns([
+        {
+          id: "welcome",
+          role: "ai",
+          body: CLOSED_STAY_WELCOME,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
       setText("");
       return;
     }
@@ -542,12 +569,13 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     setBusy(true);
     busyRef.current = true;
     setError(null);
+    const nowIso = new Date().toISOString();
     const thinkingId = `t-${Date.now()}`;
     activeTurnIdRef.current = thinkingId;
     setTurns((rows) => [
       ...rows,
-      { id: `g-${Date.now()}`, role: "guest", body: content },
-      { id: thinkingId, role: "ai", body: "稍等，正在安排…" },
+      { id: `g-${Date.now()}`, role: "guest", body: content, createdAt: nowIso },
+      { id: thinkingId, role: "ai", body: "稍等，正在安排…", createdAt: nowIso },
     ]);
     setText("");
     const abort = new AbortController();

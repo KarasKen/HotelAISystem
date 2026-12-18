@@ -2,7 +2,13 @@
 
 import { avatarText, OPEN_TASK_STATUS, serviceLabel } from "../labels";
 
-export type ChatTurn = { id: string; role: "guest" | "ai"; body: string };
+export type ChatTurn = {
+  id: string;
+  role: "guest" | "ai";
+  body: string;
+  /** ISO 时间；没有则不做时间条 */
+  createdAt?: string;
+};
 
 export type GuestTaskItem = {
   id: string;

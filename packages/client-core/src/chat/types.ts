@@ -155,6 +155,8 @@ export type ChatMessageView = {
   avatarId: string | null;
   body: string;
   isTaskCard: boolean;
+  /** ISO 时间；时间条与窗口裁剪用 */
+  createdAt: string | null;
 };
 
 export type ChatRelatedTaskView = {

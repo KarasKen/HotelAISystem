@@ -1,14 +1,55 @@
-import { Pressable, Text, TextInput, View } from "react-native";
-import type { ChatWorkspace } from "@hotel/client-core";
+import { useEffect, useMemo, useRef } from "react";
+import { NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import {
+  buildChatTimelineRows,
+  useChatMessageWindow,
+  type ChatWorkspace,
+} from "@hotel/client-core";
 import { Avatar } from "../Avatar";
 import { styles } from "./styles";
 
 export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   const header = ws.chatHeader;
   const stay = ws.stayCommands;
+  const listRef = useRef<ScrollView>(null);
+  const stickRef = useRef(true);
+  const threadKey = ws.chat?.conversation_id ?? "none";
+  const windowed = useChatMessageWindow(ws.messages.length, threadKey);
+  const rows = useMemo(
+    () => buildChatTimelineRows(ws.messages, windowed.visibleStart),
+    [ws.messages, windowed.visibleStart],
+  );
+  const lastId = ws.messages[ws.messages.length - 1]?.id ?? "";
+  const expandingRef = useRef(false);
+  const contentHeightRef = useRef(0);
+
+  useEffect(() => {
+    stickRef.current = true;
+    listRef.current?.scrollToEnd({ animated: false });
+  }, [threadKey]);
+
+  useEffect(() => {
+    if (!stickRef.current) return;
+    listRef.current?.scrollToEnd({ animated: true });
+  }, [lastId, rows.length]);
+
   if (!ws.chat || !header) return null;
+
+  function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    stickRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80;
+    if (contentOffset.y < 36 && windowed.hasOlder && !expandingRef.current) {
+      expandingRef.current = true;
+      contentHeightRef.current = contentSize.height;
+      windowed.expandOlder();
+      requestAnimationFrame(() => {
+        expandingRef.current = false;
+      });
+    }
+  }
+
   return (
-    <View style={styles.card}>
+    <View style={styles.chatPane}>
       <Pressable onPress={ws.closeChat}>
         <Text style={styles.link}>返回消息</Text>
       </Pressable>
@@ -51,20 +92,50 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
           ) : null}
         </View>
       ))}
-      {ws.messages.map((message) => (
-        <View key={message.id} style={[styles.msgRow, message.mine ? styles.msgRowMine : null]}>
-          <Avatar
-            url={ws.avatarUrlOf(message.avatarId)}
-            text={message.avatarText}
-            style={[styles.msgAvatar, { backgroundColor: message.mine ? "#3d6b8c" : "#5c6b7a" }]}
-          />
-          <View style={[styles.bubble, message.isTaskCard ? styles.bubbleTask : null, message.mine ? styles.mine : null]}>
-            {!message.mine ? <Text style={styles.muted}>{message.senderName}</Text> : null}
-            <Text>{message.body}</Text>
-          </View>
-        </View>
-      ))}
-      {ws.messages.length === 0 ? <Text style={styles.muted}>还没有消息。可以在这里沟通任务。</Text> : null}
+      <ScrollView
+        ref={listRef}
+        style={styles.chatMessages}
+        contentContainerStyle={styles.chatMessagesBody}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
+        onContentSizeChange={(_w, height) => {
+          if (expandingRef.current && contentHeightRef.current > 0) {
+            const delta = height - contentHeightRef.current;
+            if (delta > 0) listRef.current?.scrollTo({ y: delta, animated: false });
+            contentHeightRef.current = 0;
+            return;
+          }
+          if (stickRef.current) listRef.current?.scrollToEnd({ animated: false });
+        }}
+      >
+        {windowed.hasOlder ? <Text style={styles.chatStamp}>上滑查看更早消息</Text> : null}
+        {rows.map((row) =>
+          row.kind === "stamp" ? (
+            <Text key={row.id} style={styles.chatStamp}>
+              {row.label}
+            </Text>
+          ) : (
+            <View key={row.id} style={[styles.msgRow, row.item.mine ? styles.msgRowMine : null]}>
+              <Avatar
+                url={ws.avatarUrlOf(row.item.avatarId)}
+                text={row.item.avatarText}
+                style={[styles.msgAvatar, { backgroundColor: row.item.mine ? "#3d6b8c" : "#5c6b7a" }]}
+              />
+              <View
+                style={[
+                  styles.bubble,
+                  row.item.isTaskCard ? styles.bubbleTask : null,
+                  row.item.mine ? styles.mine : null,
+                ]}
+              >
+                {!row.item.mine ? <Text style={styles.muted}>{row.item.senderName}</Text> : null}
+                <Text>{row.item.body}</Text>
+              </View>
+            </View>
+          ),
+        )}
+        {ws.messages.length === 0 ? <Text style={styles.muted}>还没有消息。可以在这里沟通任务。</Text> : null}
+      </ScrollView>
       {header.canSend ? (
         <>
           <TextInput
@@ -76,7 +147,10 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
           <Pressable
             disabled={!ws.canSubmitDraft}
             style={[styles.button, ws.canSubmitDraft ? null : styles.buttonDisabled]}
-            onPress={() => void ws.submitDraft()}
+            onPress={() => {
+              stickRef.current = true;
+              void ws.submitDraft().then(() => listRef.current?.scrollToEnd({ animated: true }));
+            }}
           >
             <Text style={styles.buttonText}>发送</Text>
           </Pressable>

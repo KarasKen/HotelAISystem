@@ -1,6 +1,23 @@
-import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useEffect, useMemo, useRef } from "react";
+import {
+  Image,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { Avatar, avatarGrayStyle } from "./Avatar";
-import { useAiAvatarImages, useGuestAi, type Session } from "@hotel/client-core";
+import {
+  buildChatTimelineRows,
+  useAiAvatarImages,
+  useChatMessageWindow,
+  useGuestAi,
+  type Session,
+} from "@hotel/client-core";
 
 /** 对客 AI 单页（移动端）：逻辑全在 client-core 的 useGuestAi，这里只负责布局与渲染 */
 export function GuestAiSurface(props: {
@@ -20,6 +37,45 @@ export function GuestAiSurface(props: {
   });
   const notice = ai.currentNotice;
   const art = useAiAvatarImages(props.avatarId);
+  const listRef = useRef<ScrollView>(null);
+  const stickRef = useRef(true);
+  const expandingRef = useRef(false);
+  const contentHeightRef = useRef(0);
+  const threadKey = `${props.session.accountId}:${props.session.roomId ?? ""}:${props.stayOpen ? "open" : "closed"}`;
+  const windowed = useChatMessageWindow(ai.turns.length, threadKey);
+  const rows = useMemo(
+    () => buildChatTimelineRows(ai.turns, windowed.visibleStart),
+    [ai.turns, windowed.visibleStart],
+  );
+  const lastId = ai.turns[ai.turns.length - 1]?.id ?? "";
+
+  useEffect(() => {
+    stickRef.current = true;
+    listRef.current?.scrollToEnd({ animated: false });
+  }, [threadKey]);
+
+  useEffect(() => {
+    if (!stickRef.current) return;
+    listRef.current?.scrollToEnd({ animated: true });
+  }, [lastId, rows.length]);
+
+  function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    stickRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80;
+    if (contentOffset.y < 36 && windowed.hasOlder && !expandingRef.current) {
+      expandingRef.current = true;
+      contentHeightRef.current = contentSize.height;
+      windowed.expandOlder();
+      requestAnimationFrame(() => {
+        expandingRef.current = false;
+      });
+    }
+  }
+
+  function sendAndStick() {
+    stickRef.current = true;
+    void ai.send().then(() => listRef.current?.scrollToEnd({ animated: true }));
+  }
 
   return (
     <View style={styles.shell}>
@@ -37,24 +93,45 @@ export function GuestAiSurface(props: {
       </View>
 
       <View style={styles.stage}>
-        <ScrollView style={styles.messages} contentContainerStyle={styles.messagesBody}>
-          {ai.turns.map((turn) => (
-            <View key={turn.id} style={[styles.row, turn.role === "guest" ? styles.rowMine : null]}>
-              {turn.role === "ai" ? (
-                <Avatar
-                  url={art.iconUrl}
-                  text={ai.avatarLetter}
-                  style={[styles.avatar, styles.avatarMini]}
-                  gray={ai.stayClosed}
-                />
-              ) : null}
-              <View style={[styles.bubble, turn.role === "guest" ? styles.bubbleMine : styles.bubbleAi]}>
-                <Text>{turn.body}</Text>
-                {/* 气泡尾巴：AI 的朝右（对着立绘），客人的朝左 */}
-                <View style={[styles.tail, turn.role === "guest" ? styles.tailMine : styles.tailAi]} />
+        <ScrollView
+          ref={listRef}
+          style={styles.messages}
+          contentContainerStyle={styles.messagesBody}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          onContentSizeChange={(_w, height) => {
+            if (expandingRef.current && contentHeightRef.current > 0) {
+              const delta = height - contentHeightRef.current;
+              if (delta > 0) listRef.current?.scrollTo({ y: delta, animated: false });
+              contentHeightRef.current = 0;
+              return;
+            }
+            if (stickRef.current) listRef.current?.scrollToEnd({ animated: false });
+          }}
+        >
+          {windowed.hasOlder ? <Text style={styles.chatStamp}>上滑查看更早消息</Text> : null}
+          {rows.map((row) =>
+            row.kind === "stamp" ? (
+              <Text key={row.id} style={styles.chatStamp}>
+                {row.label}
+              </Text>
+            ) : (
+              <View key={row.id} style={[styles.row, row.item.role === "guest" ? styles.rowMine : null]}>
+                {row.item.role === "ai" ? (
+                  <Avatar
+                    url={art.iconUrl}
+                    text={ai.avatarLetter}
+                    style={[styles.avatar, styles.avatarMini]}
+                    gray={ai.stayClosed}
+                  />
+                ) : null}
+                <View style={[styles.bubble, row.item.role === "guest" ? styles.bubbleMine : styles.bubbleAi]}>
+                  <Text>{row.item.body}</Text>
+                  <View style={[styles.tail, row.item.role === "guest" ? styles.tailMine : styles.tailAi]} />
+                </View>
               </View>
-            </View>
-          ))}
+            ),
+          )}
           {ai.error ? <Text style={styles.error}>{ai.error}</Text> : null}
         </ScrollView>
         {art.portraitUrl ? (
@@ -115,7 +192,7 @@ export function GuestAiSurface(props: {
               <Text style={ai.voiceInputOn ? styles.micBtnOnText : styles.ghostText}>{ai.micButtonLabel}</Text>
             </Pressable>
           ) : null}
-          <Pressable style={styles.send} disabled={ai.sendDisabled} onPress={() => void ai.send()}>
+          <Pressable style={styles.send} disabled={ai.sendDisabled} onPress={sendAndStick}>
             <Text style={styles.sendText}>发送</Text>
           </Pressable>
         </View>
@@ -173,7 +250,17 @@ const styles = StyleSheet.create({
   stage: { flex: 1, flexDirection: "row", paddingTop: 12 },
   messages: { flex: 1 },
   messagesBody: { padding: 12, gap: 10 },
-  // AI 的话靠右（贴着右侧立绘），客人的话靠左
+  chatStamp: {
+    alignSelf: "center",
+    backgroundColor: "rgba(0,0,0,0.08)",
+    color: "#6b7280",
+    fontSize: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    borderRadius: 999,
+    overflow: "hidden",
+    marginVertical: 4,
+  },
   row: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 10, justifyContent: "flex-end" },
   rowMine: { justifyContent: "flex-start" },
   bubble: { maxWidth: "78%", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8 },
@@ -198,7 +285,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 6,
   },
-  // 立绘：透明底胸像，贴底、偏右
   portrait: { width: "38%", justifyContent: "flex-end", alignItems: "center", paddingRight: 4, overflow: "hidden" },
   portraitPic: { width: "100%", aspectRatio: 3 / 4, maxHeight: "100%" },
   portraitLabel: {
