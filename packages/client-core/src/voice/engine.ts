@@ -5,6 +5,7 @@
  */
 
 import { io, type Socket } from "socket.io-client";
+import { DUPLEX_FRAME_SAMPLES } from "./duplexGate";
 import { getVoiceEnv } from "./env";
 
 function voiceSocketOrigin(): string {
@@ -78,6 +79,20 @@ function downsampleTo16k(input: Float32Array, inputRate: number): Int16Array {
 let sharedSocket: Socket | null = null;
 let sharedToken: string | null = null;
 let sharedConnecting: Promise<Socket> | null = null;
+/**
+ * 播放代际。打断和新一轮开播各加一次。
+ * 晚到的 TTS 包世代对不上就丢掉，不等服务端确认取消。
+ */
+let ttsEpoch = 0;
+
+function advanceTtsEpoch(): number {
+  ttsEpoch += 1;
+  return ttsEpoch;
+}
+
+function ttsEpochCurrent(): number {
+  return ttsEpoch;
+}
 
 function createVoiceSocket(token: string): Socket {
   return io(`${voiceSocketOrigin()}/voice`, {
@@ -387,9 +402,12 @@ export class PcmMicStreamer {
   private dest: MediaStreamAudioDestinationNode | null = null;
   private stream: MediaStream | null = null;
   private pending = new Int16Array(0);
+  private gatePending = new Int16Array(0);
   private readonly frameSamples = 3200;
   private activeDeviceId = "";
   private onLevel: ((level01: number) => void) | null = null;
+  /** 32ms 帧，供播放期打断门控。和 200ms 识别包分开走 */
+  private onGateFrame: ((pcm: Int16Array) => void) | null = null;
   /** 未开麦时留下的帧，约 3 秒（15×200ms） */
   private ring: Int16Array[] = [];
   private hold: Int16Array[] = [];
@@ -410,12 +428,14 @@ export class PcmMicStreamer {
     onFrame?: ((pcm: Int16Array) => void) | null,
     onLevel?: (level01: number) => void,
     onDevice?: (label: string) => void,
+    onGateFrame?: (pcm: Int16Array) => void,
   ): Promise<void> {
     if (!canUseBrowserVoice()) throw new Error("当前环境不支持麦克风流式采集");
     this.stopped = false;
     this.liveFrame = onFrame ?? null;
     this.onLevel = onLevel ?? null;
     this.onDevice = onDevice ?? null;
+    this.onGateFrame = onGateFrame ?? null;
 
     const AudioCtx =
       window.AudioContext ||
@@ -498,6 +518,7 @@ export class PcmMicStreamer {
       this.onLevel?.(Math.min(1, Math.max(peak * 1.8, rms * 3)));
 
       const resampled = downsampleTo16k(input, this.context!.sampleRate);
+      this.emitGateFrames(resampled);
       const merged = new Int16Array(this.pending.length + resampled.length);
       merged.set(this.pending, 0);
       merged.set(resampled, this.pending.length);
@@ -518,6 +539,24 @@ export class PcmMicStreamer {
 
   get capturing(): boolean {
     return !this.stopped && Boolean(this.context);
+  }
+
+  /** 16 kHz 流上每 512 点回调一次，供打断门控，不替代识别用的 200ms 包 */
+  private emitGateFrames(resampled: Int16Array) {
+    if (!this.onGateFrame || !resampled.length) return;
+    const merged = new Int16Array(this.gatePending.length + resampled.length);
+    merged.set(this.gatePending, 0);
+    merged.set(resampled, this.gatePending.length);
+    let offset = 0;
+    while (offset + DUPLEX_FRAME_SAMPLES <= merged.length) {
+      const slice = new Int16Array(DUPLEX_FRAME_SAMPLES);
+      slice.set(merged.subarray(offset, offset + DUPLEX_FRAME_SAMPLES));
+      this.onGateFrame(slice);
+      offset += DUPLEX_FRAME_SAMPLES;
+    }
+    const rest = new Int16Array(merged.length - offset);
+    if (rest.length) rest.set(merged.subarray(offset));
+    this.gatePending = rest;
   }
 
   private noteFrame(frame: Int16Array) {
@@ -617,7 +656,9 @@ export class PcmMicStreamer {
     this.ring = [];
     this.hold = [];
     this.holding = false;
+    this.gatePending = new Int16Array(0);
     this.onLevel = null;
+    this.onGateFrame = null;
     this.onDevice = null;
     return leftover;
   }
@@ -637,8 +678,6 @@ const PCM_FRAME_SAMPLES = 3200; // 200ms @ 16kHz（官方最优分包）
 const UNSENT_CAP = 80;
 const SPEECH_RMS = 450;
 const END_SILENCE_FRAMES = 6; // ~1.2s，略拉长减少尾音再切一句
-/** 一句发出后的冷却：忽略尾包单字/标点再触发的自动发送 */
-const UTTERANCE_COOLDOWN_MS = 1400;
 
 /** 尾包常见「。」「嗯」单字或纯标点，不应当成新一句去打断上一轮 */
 function isTrivialUtterance(text: string): boolean {
@@ -672,7 +711,6 @@ export async function prepareAsrSession(opts: {
   let consumedText = "";
   let speechSeen = false;
   let silenceFrames = 0;
-  let emitCooldownUntil = 0;
   const ring: Int16Array[] = [];
   let upstreamReady = false;
   let armingPromise: Promise<void> | null = null;
@@ -816,10 +854,8 @@ export async function prepareAsrSession(opts: {
     }
     if (!text || text === lastEmittedUtterance) return;
     if (isTrivialUtterance(text)) return;
-    if (Date.now() < emitCooldownUntil) return;
     lastEmittedUtterance = text;
     consumedText = (finalText || raw).trim();
-    emitCooldownUntil = Date.now() + UTTERANCE_COOLDOWN_MS;
     opts.onUtterance?.(text);
     speechSeen = false;
     silenceFrames = 0;
@@ -953,21 +989,34 @@ export async function prepareAsrSession(opts: {
   };
 }
 
-/** 整段 TTS 回落（Socket 失败时用）。 */
-export async function speakTextStream(opts: { token: string; text: string }): Promise<void> {
+/** 整段 TTS 回落（Socket 失败时用）。signal 中止时立刻停播，不等这一段下完。 */
+export async function speakTextStream(opts: {
+  token: string;
+  text: string;
+  signal?: AbortSignal;
+  onAudible?: () => void;
+}): Promise<void> {
   if (typeof Audio === "undefined") return;
+  if (opts.signal?.aborted) return;
   const text = opts.text.trim();
   if (!text) return;
   const base = getVoiceEnv().httpBase() || voiceSocketOrigin();
   const chunks: Uint8Array[] = [];
-  const res = await fetch(`${base}/v1/ai/voice/tts/stream`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${opts.token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ text }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base}/v1/ai/voice/tts/stream`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${opts.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ text }),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+  } catch (error) {
+    if (opts.signal?.aborted) return;
+    throw error;
+  }
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
     throw new Error(detail || `TTS 失败（${res.status}）`);
@@ -977,6 +1026,10 @@ export async function speakTextStream(opts: { token: string; text: string }): Pr
   const decoder = new TextDecoder();
   let carry = "";
   while (true) {
+    if (opts.signal?.aborted) {
+      await reader.cancel().catch(() => undefined);
+      return;
+    }
     const { value, done } = await reader.read();
     if (done) break;
     carry += decoder.decode(value, { stream: true });
@@ -999,7 +1052,7 @@ export async function speakTextStream(opts: { token: string; text: string }): Pr
       }
     }
   }
-  if (!chunks.length) return;
+  if (!chunks.length || opts.signal?.aborted) return;
   const parts = chunks.map((c) => {
     const copy = new Uint8Array(c.byteLength);
     copy.set(c);
@@ -1008,13 +1061,39 @@ export async function speakTextStream(opts: { token: string; text: string }): Pr
   const blob = new Blob(parts, { type: "audio/mpeg" });
   const url = URL.createObjectURL(blob);
   const audio = new Audio(url);
-  await applySystemDefaultSink(audio);
-  await audio.play().catch(() => undefined);
-  await new Promise<void>((resolve) => {
-    audio.addEventListener("ended", () => resolve(), { once: true });
-    setTimeout(() => resolve(), 120_000);
+  let settle = () => {};
+  const donePlaying = new Promise<void>((resolve) => {
+    settle = resolve;
   });
-  URL.revokeObjectURL(url);
+  const stop = () => {
+    try {
+      audio.pause();
+    } catch {
+      /* ignore */
+    }
+    settle();
+  };
+  opts.signal?.addEventListener("abort", stop, { once: true });
+  audio.addEventListener("ended", () => settle(), { once: true });
+  audio.addEventListener(
+    "playing",
+    () => {
+      if (!opts.signal?.aborted) opts.onAudible?.();
+    },
+    { once: true },
+  );
+  try {
+    await applySystemDefaultSink(audio);
+    if (opts.signal?.aborted) return;
+    await audio.play().catch(() => undefined);
+    await Promise.race([
+      donePlaying,
+      new Promise<void>((resolve) => setTimeout(resolve, 120_000)),
+    ]);
+  } finally {
+    opts.signal?.removeEventListener("abort", stop);
+    URL.revokeObjectURL(url);
+  }
 }
 
 function concatUint8(chunks: Uint8Array[]): Uint8Array {
@@ -1033,7 +1112,21 @@ function concatUint8(chunks: Uint8Array[]): Uint8Array {
  * 连续播放流式 MP3：优先 MediaSource 无缝拼接。
  * 旧实现「每片 new Audio()」会在片缝产生卡顿/颤抖。
  */
-function createMp3StreamPlayer(): {
+function watchPlaybackStart(
+  audio: HTMLAudioElement,
+  allow: () => boolean,
+  onAudible?: () => void,
+) {
+  if (!onAudible) return;
+  let noted = false;
+  audio.addEventListener("playing", () => {
+    if (noted || !allow()) return;
+    noted = true;
+    onAudible();
+  });
+}
+
+function createMp3StreamPlayer(opts?: { onAudible?: () => void }): {
   push: (bytes: Uint8Array) => void;
   end: () => Promise<void>;
   abort: () => void;
@@ -1049,28 +1142,37 @@ function createMp3StreamPlayer(): {
     let coalescedBytes = 0;
     let playBusy = false;
     let finished = false;
+    let aborted = false;
+    let live: HTMLAudioElement | null = null;
+    let release: (() => void) | null = null;
     const MIN_BYTES = 16_384;
 
     const playNext = async () => {
-      if (playBusy) return;
+      if (playBusy || aborted) return;
       const next = pending.shift();
       if (!next) return;
       playBusy = true;
       const url = URL.createObjectURL(new Blob([next as BlobPart], { type: "audio/mpeg" }));
       const audio = new Audio(url);
+      live = audio;
+      watchPlaybackStart(audio, () => !aborted, opts?.onAudible);
       try {
         await applySystemDefaultSink(audio);
+        if (aborted) return;
         await audio.play();
         await new Promise<void>((resolve) => {
+          release = resolve;
           audio.addEventListener("ended", () => resolve(), { once: true });
           setTimeout(() => resolve(), 60_000);
         });
       } catch {
         /* ignore */
       } finally {
+        release = null;
+        if (live === audio) live = null;
         URL.revokeObjectURL(url);
         playBusy = false;
-        if (pending.length) void playNext();
+        if (!aborted && pending.length) void playNext();
       }
     };
 
@@ -1098,10 +1200,17 @@ function createMp3StreamPlayer(): {
         }
       },
       abort: () => {
+        aborted = true;
         finished = true;
         pending.length = 0;
         coalesced = [];
         coalescedBytes = 0;
+        try {
+          live?.pause();
+        } catch {
+          /* ignore */
+        }
+        release?.();
       },
     };
   }
@@ -1172,6 +1281,7 @@ function createMp3StreamPlayer(): {
   });
 
   audio.addEventListener("ended", () => resolveEnded?.(), { once: true });
+  watchPlaybackStart(audio, () => !closed, opts?.onAudible);
 
   const ensurePlaying = () => {
     if (audio.paused) {
@@ -1238,36 +1348,95 @@ function flushableTtsSuffix(pending: string): { flush: string; rest: string } {
   return { flush: "", rest: text };
 }
 
+type TtsEpochPacket = { epoch?: number; audio_base64?: string; message?: string };
+
 /**
  * 随 LLM reply delta 增量送入双向 TTS，边生成边播报。
+ * 每一轮有自己的 epoch：打断后晚到的音频对不上就丢，不等服务端回执。
  */
-export async function createStreamingSpeaker(opts: { token: string }): Promise<{
+export async function createStreamingSpeaker(opts: {
+  token: string;
+  signal?: AbortSignal;
+  onAudible?: () => void;
+}): Promise<{
   pushCumulativeText: (fullText: string) => void;
   finish: () => Promise<void>;
   abort: () => void;
 }> {
+  const epoch = advanceTtsEpoch();
   let spoken = "";
   let pendingText = "";
-  const player = createMp3StreamPlayer();
+  /** 用户打断。为 true 时不再走 HTTP 回落，避免取消之后又响一声。 */
+  let userStopped = false;
+  /** 这一代 socket 播报已作废（打断、超时或自然结束后不再收包）。 */
+  let retired = false;
+  const player = createMp3StreamPlayer(
+    opts.onAudible ? { onAudible: opts.onAudible } : undefined,
+  );
+  let failReady: (error: Error) => void = () => {};
+  let failDone: (error: Error) => void = () => {};
 
-  let socket: Socket;
-  try {
-    socket = await ensureSharedVoiceSocket(opts.token);
-  } catch {
+  const acceptPacket = (data?: TtsEpochPacket) => {
+    if (userStopped || retired || ttsEpochCurrent() !== epoch) return false;
+    return data?.epoch === epoch;
+  };
+
+  let socket: Socket | null = null;
+  let detachTts = () => {};
+
+  const retireSocket = () => {
+    if (retired) return;
+    retired = true;
+    advanceTtsEpoch();
+    player.abort();
+    try {
+      socket?.emit("tts.abort", {});
+    } catch {
+      /* ignore */
+    }
+    detachTts();
+  };
+
+  const halt = () => {
+    userStopped = true;
+    pendingText = "";
+    const err = new Error("TTS aborted");
+    failReady(err);
+    failDone(err);
+    retireSocket();
+  };
+
+  if (opts.signal?.aborted) halt();
+  else opts.signal?.addEventListener("abort", halt, { once: true });
+
+  const fallbackSpeaker = () => {
     let last = "";
     return {
-      pushCumulativeText: (fullText) => {
-        last = fullText.trim();
+      pushCumulativeText: (fullText: string) => {
+        if (!userStopped) last = fullText.trim();
       },
       finish: async () => {
-        if (last) await speakTextStream({ token: opts.token, text: last });
+        if (userStopped || !last) return;
+        await speakTextStream({
+          token: opts.token,
+          text: last,
+          ...(opts.signal ? { signal: opts.signal } : {}),
+          ...(opts.onAudible ? { onAudible: opts.onAudible } : {}),
+        });
       },
       abort: () => {
         last = "";
-        player.abort();
+        halt();
       },
     };
+  };
+
+  try {
+    socket = await ensureSharedVoiceSocket(opts.token);
+  } catch {
+    return fallbackSpeaker();
   }
+  if (userStopped) return fallbackSpeaker();
 
   let resolveDone!: () => void;
   let rejectDone!: (error: Error) => void;
@@ -1283,7 +1452,10 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
       doneSettled = true;
       reject(error);
     };
+    failDone = rejectDone;
   });
+  // 打断可能发生在 finish() 开始等待之前，先接住拒绝，避免变成未处理的 Promise
+  void done.catch(() => undefined);
 
   let resolveReady!: () => void;
   let rejectReady!: (error: Error) => void;
@@ -1299,40 +1471,45 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
       readySettled = true;
       reject(error);
     };
+    failReady = rejectReady;
   });
 
-  const onAudio = (data: { audio_base64?: string }) => {
-    if (!data.audio_base64) return;
+  const onAudio = (data: TtsEpochPacket) => {
+    if (!acceptPacket(data) || !data.audio_base64) return;
     player.push(base64ToBytes(data.audio_base64));
   };
-  const onDone = () => {
+  const onDone = (data?: TtsEpochPacket) => {
+    if (!acceptPacket(data)) return;
     resolveReady();
     resolveDone();
   };
-  const onError = (data: { message?: string }) => {
+  const onError = (data: TtsEpochPacket) => {
+    if (!acceptPacket(data)) return;
     const err = new Error(data.message ?? "TTS failed");
     rejectReady(err);
     rejectDone(err);
   };
-  const onReady = () => resolveReady();
+  const onReady = (data?: TtsEpochPacket) => {
+    if (!acceptPacket(data)) return;
+    resolveReady();
+  };
 
   socket.on("tts.ready", onReady);
   socket.on("tts.audio", onAudio);
   socket.on("tts.done", onDone);
   socket.on("tts.error", onError);
-  socket.emit("tts.start", {});
-
-  const detachTts = () => {
-    socket.off("tts.ready", onReady);
-    socket.off("tts.audio", onAudio);
-    socket.off("tts.done", onDone);
-    socket.off("tts.error", onError);
+  detachTts = () => {
+    socket?.off("tts.ready", onReady);
+    socket?.off("tts.audio", onAudio);
+    socket?.off("tts.done", onDone);
+    socket?.off("tts.error", onError);
   };
+  socket.emit("tts.start", { epoch });
 
   const emitTtsText = (text: string) => {
     const piece = text.trim();
-    if (!piece) return;
-    socket.emit("tts.text", { text: piece });
+    if (!piece || userStopped || retired) return;
+    socket?.emit("tts.text", { text: piece });
   };
 
   try {
@@ -1343,29 +1520,14 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
       }),
     ]);
   } catch {
-    detachTts();
-    player.abort();
-    try {
-      socket.emit("tts.abort", {});
-    } catch {
-      /* ignore */
-    }
-    let last = "";
-    return {
-      pushCumulativeText: (fullText) => {
-        last = fullText.trim();
-      },
-      finish: async () => {
-        if (last) await speakTextStream({ token: opts.token, text: last });
-      },
-      abort: () => {
-        last = "";
-      },
-    };
+    // 超时或上游报错：这一代 socket 作废，整段改走 HTTP。用户打断则不要再响。
+    if (!userStopped) retireSocket();
+    return fallbackSpeaker();
   }
 
   return {
     pushCumulativeText: (fullText) => {
+      if (userStopped) return;
       const next = fullText.trim();
       if (!next) return;
       let suffix = "";
@@ -1383,22 +1545,20 @@ export async function createStreamingSpeaker(opts: { token: string }): Promise<{
       if (flush) emitTtsText(flush);
     },
     finish: async () => {
+      if (userStopped) return;
       if (pendingText.trim()) {
         emitTtsText(pendingText);
         pendingText = "";
       }
-      socket.emit("tts.end", {});
+      socket?.emit("tts.end", {});
       setTimeout(() => resolveDone(), 8_000);
       await done.catch(() => undefined);
+      if (userStopped) return;
       await player.end().catch(() => undefined);
       detachTts();
     },
     abort: () => {
-      pendingText = "";
-      socket.emit("tts.abort", {});
-      player.abort();
-      rejectDone(new Error("TTS aborted"));
-      detachTts();
+      halt();
     },
   };
 }

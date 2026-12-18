@@ -21,6 +21,8 @@ type AuthedSocket = Socket & {
     asr?: AsrStreamSession | null;
     asrLastText?: string;
     tts?: TtsBidirectionalSession | null;
+    /** 当前允许出声的播放代际。打断或新一轮 start 会换掉它，旧回调就此失效。 */
+    ttsEpoch?: number | null;
   };
 };
 
@@ -170,26 +172,32 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   @SubscribeMessage("tts.start")
   async ttsStart(
     @ConnectedSocket() client: AuthedSocket,
-    @MessageBody() body: { speaker?: string },
+    @MessageBody() body: { speaker?: string; epoch?: number },
   ) {
     if (!client.principal) {
       client.emit("tts.error", { message: "未登录或登录已失效" });
       return { ok: false, error: "unauthenticated" };
     }
+    const epoch = typeof body?.epoch === "number" ? body.epoch : Date.now();
+    // 先换代际，再关旧会话。已经排进回调的旧音频对不上代际，不会再发出去。
+    client.data.ttsEpoch = epoch;
     try {
       client.data.tts?.close();
     } catch {
       /* ignore */
     }
+    client.data.tts = null;
     try {
       const session = await this.voice.openTtsStream({
         speaker: body?.speaker,
         principal: client.principal,
         onChunk: (chunk) => {
+          if (client.data.ttsEpoch !== epoch) return;
           if (chunk.final) {
             client.emit("tts.done", {
               format: chunk.format,
               sample_rate: chunk.sampleRate,
+              epoch,
             });
             client.data.tts = null;
             return;
@@ -199,20 +207,31 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
               audio_base64: chunk.audioBase64,
               format: chunk.format,
               sample_rate: chunk.sampleRate,
+              epoch,
             });
           }
         },
         onError: (error) => {
-          client.emit("tts.error", { message: error.message });
+          if (client.data.ttsEpoch !== epoch) return;
+          client.emit("tts.error", { message: error.message, epoch });
           client.data.tts = null;
         },
       });
+      if (client.data.ttsEpoch !== epoch) {
+        try {
+          session.close();
+        } catch {
+          /* ignore */
+        }
+        return { ok: false, error: "superseded" };
+      }
       client.data.tts = session;
-      client.emit("tts.ready", { ok: true });
+      client.emit("tts.ready", { ok: true, epoch });
       return { ok: true };
     } catch (error) {
+      if (client.data.ttsEpoch !== epoch) return { ok: false, error: "superseded" };
       const message = error instanceof Error ? error.message : "TTS start failed";
-      client.emit("tts.error", { message });
+      client.emit("tts.error", { message, epoch });
       return { ok: false, error: message };
     }
   }
@@ -230,7 +249,7 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   @SubscribeMessage("tts.end")
   ttsEnd(@ConnectedSocket() client: AuthedSocket) {
     if (!client.data.tts) {
-      client.emit("tts.done", {});
+      client.emit("tts.done", { epoch: client.data.ttsEpoch ?? undefined });
       return { ok: true };
     }
     client.data.tts.finish();
@@ -239,6 +258,7 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
 
   @SubscribeMessage("tts.abort")
   ttsAbort(@ConnectedSocket() client: AuthedSocket) {
+    client.data.ttsEpoch = null;
     try {
       client.data.tts?.close();
     } catch {

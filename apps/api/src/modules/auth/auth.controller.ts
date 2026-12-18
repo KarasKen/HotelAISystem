@@ -64,9 +64,10 @@ export class AuthController {
           title.textContent = account.display_name + " · " + roleText + " · " + account.login_name;
           const frame = document.createElement("iframe");
           frame.title = account.display_name + " " + account.login_name;
-          // 统一 App（8081）手机排版；麦克风交给 iframe + 快速登录 Chrome 预授权
+          // 统一 App（8081）手机排版；麦克风交给 iframe + 快速登录 Chrome 预授权。
+          // 用 127.0.0.1 不用 localhost：重启后 localhost 常走 ::1 / 代理，iframe 会一直转圈。
           frame.allow = "microphone; autoplay; clipboard-write";
-          frame.src = "http://localhost:8081/?quick_account=" + encodeURIComponent(account.account_id) + "&quick_view=settings&_=" + Date.now();
+          frame.src = "http://127.0.0.1:8081/?quick_account=" + encodeURIComponent(account.account_id) + "&quick_view=settings&_=" + Date.now();
           tile.appendChild(title);
           tile.appendChild(frame);
           board.appendChild(tile);
