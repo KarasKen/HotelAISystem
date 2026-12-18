@@ -3,10 +3,13 @@ import { errorMessage, useApi, usePlatform } from "../../client";
 import type { Session } from "../../session";
 
 export type PolicyKind = "service" | "forbidden" | "rule";
+export type PolicyScope = "branch" | "hotel" | "vp";
+export type PolicyView = "hotel_global" | "vp_global" | "branch";
 
-type PolicyItemDto = { id: string; title: string; note: string; scope: "branch" | "hotel" };
+type PolicyItemDto = { id: string; title: string; note: string; scope: PolicyScope };
 type PolicyResponse = {
   branch_id: string | null;
+  view?: PolicyView;
   scope_label: string;
   baseline_services: string[];
   services: PolicyItemDto[];
@@ -20,11 +23,11 @@ export type PolicyItemView = {
   note: string;
   /** 标签上显示的文字：有说明时为「名称（说明）」 */
   label: string;
-  /** 「全酒店通用」等来源标记；本分店自己的为空串 */
+  /** 「总部统一」「副总统一」等来源标记；本层可编的为空串 */
   scopeText: string;
-  /** 继承自总部的统一设置：分店模式下只读、不可删，界面用锁定样式 */
+  /** 继承自上级：只读、不可删，界面用锁定样式 */
   inherited: boolean;
-  /** 全酒店通用：删除会影响所有分店（老板全局模式下的标签都是） */
+  /** 全酒店 / 副总总设置：删除会影响下级 */
   hotelWide: boolean;
   canDelete: boolean;
 };
@@ -71,17 +74,21 @@ const SECTION_META: Record<
   },
 };
 
+function scopeLabelText(scope: PolicyScope): string {
+  if (scope === "hotel") return "总部统一";
+  if (scope === "vp") return "副总统一";
+  return "";
+}
+
 /**
- * 服务类目 / 禁止类目 / 酒店规矩（老板、经理维护）。
- * AI 回答客人和生成任务前会先对照这里：类目内 → 下任务；禁止 → 礼貌回绝；都不在 → 礼貌告知并转达，生成说明情况的任务。
- * activeRegion：老板当前选中的分店（"all" = 全酒店通用）；经理固定是自己所在分店。
+ * 服务类目 / 禁止类目 / 酒店规矩（老板、副总、经理维护）。
+ * 三层：老板总设置 → 副总总设置 → 分店补充；分店同时继承老板与所属副总。
+ * activeRegion：老板/副总当前选中的分店（"all" = 各自总设置）；经理固定本店。
  */
 export function useServicePolicy(session: Session, activeRegion = "all") {
   const api = useApi();
-  const isOwner = session.role === "hotel_owner" || session.role === "hotel_vp";
-  const branchId = isOwner && activeRegion !== "all" ? activeRegion : null;
-  /** 分店模式（老板切到某分店 / 经理）：总部统一设置只读继承；老板全局模式：改的就是总部统一设置 */
-  const inheritedMode = !isOwner || branchId !== null;
+  const isElevated = session.role === "hotel_owner" || session.role === "hotel_vp";
+  const branchId = isElevated && activeRegion !== "all" ? activeRegion : null;
   const [data, setData] = useState<PolicyResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -89,6 +96,16 @@ export function useServicePolicy(session: Session, activeRegion = "all") {
   const [busy, setBusy] = useState(false);
   const { ui } = usePlatform();
   const [drafts, setDrafts] = useState<Record<PolicyKind, string>>({ service: "", forbidden: "", rule: "" });
+
+  const view: PolicyView =
+    data?.view ??
+    (session.role === "branch_admin"
+      ? "branch"
+      : branchId
+        ? "branch"
+        : session.role === "hotel_vp"
+          ? "vp_global"
+          : "hotel_global");
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -142,7 +159,7 @@ export function useServicePolicy(session: Session, activeRegion = "all") {
   const remove = useCallback(
     async (item: PolicyItemView) => {
       const prompt = item.hotelWide
-        ? `「${item.label}」是全酒店通用的，删除后所有分店都会受影响，确定删除？`
+        ? `「${item.label}」是上级统一设置，删除后下级分店都会受影响，确定删除？`
         : `确定删除「${item.label}」？`;
       if (!(await ui.confirm(prompt))) return;
       setBusy(true);
@@ -162,18 +179,27 @@ export function useServicePolicy(session: Session, activeRegion = "all") {
 
   const toItems = useCallback(
     (rows: PolicyItemDto[]): PolicyItemView[] =>
-      rows.map((row) => ({
-        id: row.id,
-        title: row.title,
-        note: row.note,
-        label: row.note ? `${row.title}（${row.note}）` : row.title,
-        hotelWide: row.scope === "hotel",
-        inherited: row.scope === "hotel" && inheritedMode,
-        scopeText: row.scope === "hotel" && inheritedMode ? "总部统一" : "",
-        // 分店模式只能删本店自己的；总部统一设置只在老板的全局模式下可删
-        canDelete: row.scope === "branch" || (isOwner && !inheritedMode),
-      })),
-    [inheritedMode],
+      rows.map((row) => {
+        const inherited =
+          (view === "vp_global" && row.scope === "hotel") ||
+          (view === "branch" && (row.scope === "hotel" || row.scope === "vp"));
+        const canDelete =
+          !inherited &&
+          (row.scope === "branch" ||
+            (row.scope === "vp" && view === "vp_global") ||
+            (row.scope === "hotel" && view === "hotel_global" && session.role === "hotel_owner"));
+        return {
+          id: row.id,
+          title: row.title,
+          note: row.note,
+          label: row.note ? `${row.title}（${row.note}）` : row.title,
+          hotelWide: row.scope === "hotel" || row.scope === "vp",
+          inherited,
+          scopeText: inherited ? scopeLabelText(row.scope) : "",
+          canDelete,
+        };
+      }),
+    [view, session.role],
   );
 
   const sections = useMemo<PolicySectionView[]>(() => {
@@ -193,14 +219,22 @@ export function useServicePolicy(session: Session, activeRegion = "all") {
     }));
   }, [data, drafts, busy, toItems, setDraft, add]);
 
+  const scopeText = (() => {
+    if (!data) return "";
+    if (view === "vp_global") {
+      return "当前范围：副总总设置。带「总部统一」的是老板设置，只能看、不能改；你在这里补充的条目，管辖分店会自动继承。切到管辖分店可再补本店条目。";
+    }
+    if (view === "hotel_global") {
+      return "当前范围：全酒店总设置。所有分店与副总层自动继承；分店/副总只能查看、不能删除，但可以自行补充。要单独管某个分店，请在左上角切换到该分店。";
+    }
+    return `当前范围：${data.scope_label}（只对本店生效）。带「总部统一 / 副总统一」的标签是上级设置，这里只能看、不能删；本店可以在此基础上自行补充。`;
+  })();
+
   return {
     title: "服务类目与规矩",
-    description: "AI 回答客人、生成任务之前，会先对照这里：在服务类目里就下任务；是禁止类目就礼貌回绝；都不在，就礼貌告知并帮客人转达，同时生成一条说明情况的任务。",
-    scopeText: data
-      ? inheritedMode
-        ? `当前范围：${data.scope_label}（只对本店生效）。带「总部统一」的标签是总部设置，这里只能看、不能删；本店可以在此基础上自行补充。`
-        : "当前范围：全酒店统一设置。所有分店自动继承，分店只能查看、不能删除，但可以自行补充；要单独管某个分店，请在左上角切换到该分店。"
-      : "",
+    description:
+      "AI 回答客人、生成任务之前，会先对照这里：在服务类目里就下任务；是禁止类目就礼貌回绝；都不在，就礼貌告知并帮客人转达，同时生成一条说明情况的任务。",
+    scopeText,
     baselineText: data ? `系统默认已提供：${data.baseline_services.join("、")}` : "",
     sections,
     loading,

@@ -6,6 +6,7 @@ import { AuditActions, AuditService } from "../audit/audit.service";
 import { PrismaService } from "../../prisma/prisma.service";
 
 export type PolicyKind = "service" | "forbidden" | "rule";
+export type PolicyScope = "hotel" | "vp" | "branch";
 const KINDS: PolicyKind[] = ["service", "forbidden", "rule"];
 const MAX_PER_SCOPE = 100;
 
@@ -17,10 +18,24 @@ export const BASELINE_SERVICE_CATEGORIES = [
   "设施报修",
 ] as const;
 
+export type PolicyItem = {
+  id: string;
+  title: string;
+  note: string;
+  scope: PolicyScope;
+};
+
 export type BranchPolicy = {
-  services: Array<{ id: string; title: string; note: string; scope: "branch" | "hotel" }>;
-  forbidden: Array<{ id: string; title: string; note: string; scope: "branch" | "hotel" }>;
-  rules: Array<{ id: string; title: string; note: string; scope: "branch" | "hotel" }>;
+  services: PolicyItem[];
+  forbidden: PolicyItem[];
+  rules: PolicyItem[];
+};
+
+type WriteScope = {
+  branchId: string | null;
+  vpAccountId: string | null;
+  /** 管理端展示模式 */
+  view: "hotel_global" | "vp_global" | "branch";
 };
 
 /** 分店的服务类目 / 禁止类目 / 酒店规矩：增删查，以及给 AI 用的提示词与硬规则 */
@@ -44,8 +59,13 @@ export class ServicePolicyService {
     }
   }
 
-  /** 解析要操作的范围：经理/副总限管辖分店；老板可指定分店，不指定 = 全酒店通用 */
-  private resolveScope(actor: AuthPrincipal, requestedBranchId?: string | null): string | null {
+  /**
+   * 解析写入范围：
+   * - 老板全局 → hotel（branch/vp 皆空）
+   * - 副总全局 → vp（branch 空 + vpAccountId）
+   * - 老板/副总/经理指定分店 → branch
+   */
+  private resolveWriteScope(actor: AuthPrincipal, requestedBranchId?: string | null): WriteScope {
     if (actor.role === AccountRole.BRANCH_ADMIN) {
       if (!actor.branch_id) {
         throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "当前账号没有所属分店");
@@ -53,20 +73,23 @@ export class ServicePolicyService {
       if (requestedBranchId && requestedBranchId !== actor.branch_id) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能维护自己所在分店的设置");
       }
-      return actor.branch_id;
+      return { branchId: actor.branch_id, vpAccountId: null, view: "branch" };
     }
+    const branchId = requestedBranchId?.trim() || null;
     if (actor.role === AccountRole.HOTEL_VP) {
-      const ids = actor.managed_branch_ids ?? [];
-      const branchId = requestedBranchId?.trim() || null;
       if (!branchId) {
-        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "副总请先选择管辖分店再维护设置");
+        return { branchId: null, vpAccountId: actor.account_id, view: "vp_global" };
       }
-      if (!ids.includes(branchId)) {
+      if (!(actor.managed_branch_ids ?? []).includes(branchId)) {
         throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能维护管辖分店的设置");
       }
-      return branchId;
+      return { branchId, vpAccountId: null, view: "branch" };
     }
-    return requestedBranchId?.trim() || null;
+    // 老板
+    if (!branchId) {
+      return { branchId: null, vpAccountId: null, view: "hotel_global" };
+    }
+    return { branchId, vpAccountId: null, view: "branch" };
   }
 
   private async assertBranchInHotel(actor: AuthPrincipal, branchId: string | null) {
@@ -80,22 +103,29 @@ export class ServicePolicyService {
     }
   }
 
-  /** 读取一个范围的设置：分店自己的 + 全酒店通用的 */
-  async load(hotelId: string, branchId: string | null): Promise<BranchPolicy> {
-    const rows = await this.prisma.servicePolicy.findMany({
-      where: {
-        hotelId,
-        OR: branchId ? [{ branchId }, { branchId: null }] : [{ branchId: null }],
-      },
-      orderBy: { createdAt: "asc" },
+  private async vpIdForBranch(branchId: string | null): Promise<string | null> {
+    if (!branchId) return null;
+    const branch = await this.prisma.hotelBranch.findUnique({
+      where: { id: branchId },
+      select: { managedByAccountId: true },
     });
+    return branch?.managedByAccountId ?? null;
+  }
+
+  private rowScope(row: { branchId: string | null; vpAccountId: string | null }): PolicyScope {
+    if (row.branchId) return "branch";
+    if (row.vpAccountId) return "vp";
+    return "hotel";
+  }
+
+  private toPolicy(rows: Array<{ id: string; title: string; note: string; branchId: string | null; vpAccountId: string | null; kind: string }>): BranchPolicy {
     const out: BranchPolicy = { services: [], forbidden: [], rules: [] };
     for (const row of rows) {
-      const item = {
+      const item: PolicyItem = {
         id: row.id,
         title: row.title,
         note: row.note,
-        scope: row.branchId ? ("branch" as const) : ("hotel" as const),
+        scope: this.rowScope(row),
       };
       if (row.kind === "service") out.services.push(item);
       else if (row.kind === "forbidden") out.forbidden.push(item);
@@ -104,26 +134,110 @@ export class ServicePolicyService {
     return out;
   }
 
+  /**
+   * 读取生效设置：
+   * - 仅酒店：老板总设置
+   * - 分店：老板总设置 + 该店所属副总总设置 + 本店补充
+   */
+  async load(hotelId: string, branchId: string | null): Promise<BranchPolicy> {
+    const vpAccountId = await this.vpIdForBranch(branchId);
+    const or: Array<{ branchId: string | null; vpAccountId: string | null }> = [
+      { branchId: null, vpAccountId: null },
+    ];
+    if (branchId) {
+      or.push({ branchId, vpAccountId: null });
+      if (vpAccountId) {
+        or.push({ branchId: null, vpAccountId });
+      }
+    }
+    const rows = await this.prisma.servicePolicy.findMany({
+      where: { hotelId, OR: or },
+      orderBy: { createdAt: "asc" },
+    });
+    return this.toPolicy(rows);
+  }
+
+  /** 副总全局：老板总设置（只读）+ 本人副总总设置 */
+  private async loadVpGlobal(hotelId: string, vpAccountId: string): Promise<BranchPolicy> {
+    const rows = await this.prisma.servicePolicy.findMany({
+      where: {
+        hotelId,
+        OR: [
+          { branchId: null, vpAccountId: null },
+          { branchId: null, vpAccountId },
+        ],
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    return this.toPolicy(rows);
+  }
+
+  /** 老板全局：只看/改老板层（不含各副总层） */
+  private async loadHotelGlobal(hotelId: string): Promise<BranchPolicy> {
+    const rows = await this.prisma.servicePolicy.findMany({
+      where: { hotelId, branchId: null, vpAccountId: null },
+      orderBy: { createdAt: "asc" },
+    });
+    return this.toPolicy(rows);
+  }
+
   /** 管理端查看 */
   async list(actor: AuthPrincipal, requestedBranchId?: string | null) {
     this.assertCanManage(actor);
-    const branchId = this.resolveScope(actor, requestedBranchId);
-    await this.assertBranchInHotel(actor, branchId);
-    const policy = await this.load(actor.hotel_id as string, branchId);
-    let scopeLabel = "全酒店通用";
-    if (branchId) {
+    const scope = this.resolveWriteScope(actor, requestedBranchId);
+    await this.assertBranchInHotel(actor, scope.branchId);
+
+    let policy: BranchPolicy;
+    let scopeLabel: string;
+    if (scope.view === "hotel_global") {
+      policy = await this.loadHotelGlobal(actor.hotel_id as string);
+      scopeLabel = "全酒店总设置";
+    } else if (scope.view === "vp_global") {
+      policy = await this.loadVpGlobal(actor.hotel_id as string, actor.account_id);
+      scopeLabel = "副总总设置";
+    } else {
+      policy = await this.load(actor.hotel_id as string, scope.branchId);
       const branch = await this.prisma.hotelBranch.findUnique({
-        where: { id: branchId },
+        where: { id: scope.branchId as string },
         select: { displayName: true },
       });
       scopeLabel = branch?.displayName ?? "本分店";
     }
+
     return {
-      branch_id: branchId,
+      branch_id: scope.branchId,
+      view: scope.view,
       scope_label: scopeLabel,
       baseline_services: [...BASELINE_SERVICE_CATEGORIES],
       ...policy,
     };
+  }
+
+  private async loadAncestorRows(
+    hotelId: string,
+    scope: WriteScope,
+  ): Promise<Array<{ kind: string; title: string; scope: PolicyScope }>> {
+    if (scope.view === "hotel_global") return [];
+    if (scope.view === "vp_global") {
+      const hotel = await this.prisma.servicePolicy.findMany({
+        where: { hotelId, branchId: null, vpAccountId: null },
+        select: { kind: true, title: true },
+      });
+      return hotel.map((row) => ({ ...row, scope: "hotel" as const }));
+    }
+    // branch：老板 + 所属副总
+    const vpAccountId = await this.vpIdForBranch(scope.branchId);
+    const or: Array<{ branchId: null; vpAccountId: string | null }> = [{ branchId: null, vpAccountId: null }];
+    if (vpAccountId) or.push({ branchId: null, vpAccountId });
+    const rows = await this.prisma.servicePolicy.findMany({
+      where: { hotelId, OR: or },
+      select: { kind: true, title: true, vpAccountId: true },
+    });
+    return rows.map((row) => ({
+      kind: row.kind,
+      title: row.title,
+      scope: row.vpAccountId ? ("vp" as const) : ("hotel" as const),
+    }));
   }
 
   async add(
@@ -150,11 +264,16 @@ export class ServicePolicyService {
     if (note.length > 200) {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "补充说明不能超过 200 字");
     }
-    const branchId = this.resolveScope(actor, input.branch_id);
-    await this.assertBranchInHotel(actor, branchId);
+    const scope = this.resolveWriteScope(actor, input.branch_id);
+    await this.assertBranchInHotel(actor, scope.branchId);
+    const hotelId = actor.hotel_id as string;
 
     const same = await this.prisma.servicePolicy.findMany({
-      where: { hotelId: actor.hotel_id as string, branchId },
+      where: {
+        hotelId,
+        branchId: scope.branchId,
+        vpAccountId: scope.vpAccountId,
+      },
       select: { kind: true, title: true },
     });
     if (same.length >= MAX_PER_SCOPE) {
@@ -163,20 +282,20 @@ export class ServicePolicyService {
     if (same.some((row) => row.kind === kind && row.title === title)) {
       throw new PersistenceError(ErrorReasonCode.CONFLICT, "已经登记过了");
     }
-    // 分店要同时对照总部统一设置：分店继承它们，不能重复登记，也不能唱反调
-    const inherited = branchId
-      ? await this.prisma.servicePolicy.findMany({
-          where: { hotelId: actor.hotel_id as string, branchId: null },
-          select: { kind: true, title: true },
-        })
-      : [];
+
+    const inherited = await this.loadAncestorRows(hotelId, scope);
     if (inherited.some((row) => row.kind === kind && row.title === title)) {
-      throw new PersistenceError(ErrorReasonCode.CONFLICT, "总部已统一登记过了，本店自动继承，不用重复添加");
+      const from = inherited.find((row) => row.kind === kind && row.title === title)?.scope;
+      throw new PersistenceError(
+        ErrorReasonCode.CONFLICT,
+        from === "vp"
+          ? "副总总设置已登记过了，本店自动继承，不用重复添加"
+          : "总部已统一登记过了，下级自动继承，不用重复添加",
+      );
     }
     if (kind !== "rule" && inherited.some((row) => row.kind === "forbidden" && row.title === title)) {
-      throw new PersistenceError(ErrorReasonCode.CONFLICT, "总部已统一禁止这个类目，分店不能再登记为服务");
+      throw new PersistenceError(ErrorReasonCode.CONFLICT, "上级已禁止这个类目，不能再登记为服务");
     }
-    // 同一个名字不能既「提供」又「禁止」，避免 AI 无所适从
     if (kind !== "rule") {
       const opposite = kind === "service" ? "forbidden" : "service";
       if (same.some((row) => row.kind === opposite && row.title === title)) {
@@ -190,8 +309,9 @@ export class ServicePolicyService {
     const row = await this.prisma.servicePolicy.create({
       data: {
         hotelOwnerId: actor.hotel_owner_id as string,
-        hotelId: actor.hotel_id as string,
-        branchId,
+        hotelId,
+        branchId: scope.branchId,
+        vpAccountId: scope.vpAccountId,
         kind,
         title,
         note,
@@ -200,11 +320,17 @@ export class ServicePolicyService {
     });
     await this.audit.append({
       actor,
-      branchId,
+      branchId: scope.branchId,
       action: AuditActions.CONFIG_PUBLISH,
       targetType: "service_policy",
       targetId: row.id,
-      afterSummary: { op: "add", kind, title },
+      afterSummary: {
+        op: "add",
+        kind,
+        title,
+        view: scope.view,
+        vp_account_id: scope.vpAccountId,
+      },
     });
     return { id: row.id };
   }
@@ -215,10 +341,29 @@ export class ServicePolicyService {
     if (!row || row.hotelId !== actor.hotel_id) {
       throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "该条设置不存在");
     }
-    // 经理只能删自己分店的；全酒店通用的只有老板能删
-    if (actor.role === AccountRole.BRANCH_ADMIN && row.branchId !== actor.branch_id) {
-      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "全酒店通用的设置只能由老板修改");
+    const rowScope = this.rowScope(row);
+
+    if (actor.role === AccountRole.BRANCH_ADMIN) {
+      if (rowScope !== "branch" || row.branchId !== actor.branch_id) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "上级统一设置只能由老板或副总修改");
+      }
+    } else if (actor.role === AccountRole.HOTEL_VP) {
+      if (rowScope === "hotel") {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "老板总设置只能由老板修改");
+      }
+      if (rowScope === "vp" && row.vpAccountId !== actor.account_id) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能修改自己的副总总设置");
+      }
+      if (
+        rowScope === "branch" &&
+        row.branchId &&
+        !(actor.managed_branch_ids ?? []).includes(row.branchId)
+      ) {
+        throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只能删除管辖分店的设置");
+      }
     }
+    // 老板可删各层
+
     await this.prisma.servicePolicy.delete({ where: { id } });
     await this.audit.append({
       actor,
@@ -226,7 +371,7 @@ export class ServicePolicyService {
       action: AuditActions.CONFIG_PUBLISH,
       targetType: "service_policy",
       targetId: id,
-      beforeSummary: { kind: row.kind, title: row.title },
+      beforeSummary: { kind: row.kind, title: row.title, scope: rowScope },
       afterSummary: { op: "remove" },
     });
     return { ok: true };

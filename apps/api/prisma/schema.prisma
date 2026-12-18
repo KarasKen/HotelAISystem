@@ -868,14 +868,18 @@ model AiVoice {
   @@map("ai_voices")
 }
 
-/// 分店的服务类目 / 禁止类目 / 酒店规矩（经理、老板维护）。branch_id 为空 = 全酒店通用。
-/// AI 回答客人、生成任务前先对照这里：在「service」里 → 下任务；在「forbidden」里 → 礼貌回绝；
-/// 两边都不在 → 礼貌告知并转达，生成一条说明情况的任务。
+/// 服务类目 / 禁止类目 / 酒店规矩。三层：
+/// - branch_id 空 + vp_account_id 空 = 老板全酒店总设置
+/// - branch_id 空 + vp_account_id 有值 = 副总总设置（管辖分店继承）
+/// - branch_id 有值 = 分店补充（同时继承老板 + 所属副总）
+/// AI 对照：在「service」→ 下任务；在「forbidden」→ 礼貌回绝；都不在 → 转达说明任务。
 model ServicePolicy {
   id                 String   @id @default(cuid())
   hotelOwnerId       String   @map("hotel_owner_id")
   hotelId            String   @map("hotel_id")
   branchId           String?  @map("branch_id")
+  /// 副总总设置归属；与 branch_id 互斥（分店条此字段为空）
+  vpAccountId        String?  @map("vp_account_id")
   /// service | forbidden | rule
   kind               String
   /// 类目名 / 规矩正文（规矩没有标题时直接放正文）
@@ -887,5 +891,6 @@ model ServicePolicy {
   updatedAt          DateTime @updatedAt @map("updated_at")
 
   @@index([hotelId, branchId, kind])
+  @@index([hotelId, vpAccountId, kind])
   @@map("service_policies")
 }

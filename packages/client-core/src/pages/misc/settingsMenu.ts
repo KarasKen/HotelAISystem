@@ -43,7 +43,13 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
             : "账号列表 · 生成下级",
     });
     items.push({ id: "rooms", title: "房间与设备", subtitle: null });
-    items.push({ id: "policy", title: "服务类目与规矩", subtitle: "AI 接单前先看：服务类目 · 禁止类目 · 酒店规矩" });
+    items.push({
+      id: "policy",
+      title: "服务类目与规矩",
+      subtitle: isVp
+        ? "副总总设置（承老板）· 管辖分店继承 · 类目/禁止/规矩"
+        : "AI 接单前先看：服务类目 · 禁止类目 · 酒店规矩",
+    });
   }
   if (isOwner) items.push({ id: "finance", title: "积分与余额", subtitle: null });
   items.push({ id: "recycle", title: "回收站", subtitle: "退房归档 · 只读 · 满月清除" });

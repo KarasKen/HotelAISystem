@@ -21,7 +21,13 @@ export function ServicePolicyPage(props: { session: Session; activeRegion?: stri
               <span
                 key={item.id}
                 className={`policy-tag ${section.kind}${item.inherited ? " inherited" : ""}${section.kind === "rule" ? " block" : ""}`}
-                title={item.inherited ? "总部统一设置，分店只能查看；要修改请老板在全局模式下操作" : undefined}
+                title={
+                  item.inherited
+                    ? item.scopeText === "副总统一"
+                      ? "副总总设置，本店只能查看；要修改请副总在全局模式下操作"
+                      : "老板总设置，下级只能查看；要修改请老板在全局模式下操作"
+                    : undefined
+                }
               >
                 {item.inherited ? <em>🔒 {item.scopeText}</em> : null}
                 <span>{item.label}</span>
