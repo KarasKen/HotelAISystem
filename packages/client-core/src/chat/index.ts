@@ -14,3 +14,14 @@ export {
   useChatMessageWindow,
 } from "./timeline";
 export type { ChatTimelineRow } from "./timeline";
+export {
+  CHAT_VOICE_BITRATE,
+  CHAT_VOICE_MAX_MS,
+  CHAT_VOICE_MIN_MS,
+  ChatVoiceRecorder,
+  canRecordChatVoice,
+  formatVoiceDurationLabel,
+  pickVoiceMime,
+} from "./voiceMessage";
+export type { ChatVoiceCapture } from "./voiceMessage";
+export { useChatVoicePlayback } from "./useChatVoicePlayback";

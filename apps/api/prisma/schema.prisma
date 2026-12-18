@@ -511,6 +511,8 @@ model Message {
   clientMessageId    String   @map("client_message_id")
   action             String
   body               String
+  /// 语音等附件；文本消息为空
+  mediaId            String?  @map("media_id")
   createdAt          DateTime @default(now()) @map("created_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
@@ -523,7 +525,25 @@ model Message {
   @@unique([senderAccountId, clientMessageId])
   @@index([conversationId, createdAt])
   @@index([branchId, createdAt])
+  @@index([mediaId])
   @@map("messages")
+}
+
+/// 真人聊天语音消息存档。浏览器 Opus/WebM 低码率，约微信体积量级。
+model ChatVoiceMedia {
+  id                 String   @id @default(cuid())
+  hotelId            String   @map("hotel_id")
+  conversationId     String   @map("conversation_id")
+  createdByAccountId String   @map("created_by_account_id")
+  mime               String
+  data               Bytes
+  durationMs         Int      @map("duration_ms")
+  byteSize           Int      @map("byte_size")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@index([conversationId])
+  @@index([hotelId, createdAt])
+  @@map("chat_voice_media")
 }
 
 // ─── Config & services ──────────────────────────────────────────────────────

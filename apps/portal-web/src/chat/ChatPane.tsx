@@ -1,7 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  ChatVoiceRecorder,
+  CHAT_VOICE_MAX_MS,
   buildChatTimelineRows,
+  formatVoiceDurationLabel,
   useChatMessageWindow,
+  useChatVoicePlayback,
   type ChatWorkspace,
 } from "@hotel/client-core";
 import { Avatar } from "../Avatar";
@@ -12,6 +16,11 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
+  const recorderRef = useRef<ChatVoiceRecorder | null>(null);
+  const armingRef = useRef(false);
+  const [recording, setRecording] = useState(false);
+  const [recordMs, setRecordMs] = useState(0);
+  const voice = useChatVoicePlayback();
   const threadKey = ws.chat?.conversation_id ?? "none";
   const windowed = useChatMessageWindow(ws.messages.length, threadKey);
   const rows = useMemo(
@@ -30,6 +39,21 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [threadKey]);
 
+  useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(() => {
+      setRecordMs(recorderRef.current?.elapsedMs ?? 0);
+    }, 200);
+    return () => clearInterval(timer);
+  }, [recording]);
+
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+    };
+  }, []);
+
   if (!ws.chat || !header) return null;
 
   function onScroll() {
@@ -46,6 +70,54 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
         node.scrollTop = node.scrollHeight - prevHeight + prevTop;
       });
     }
+  }
+
+  function stickBottom() {
+    stickRef.current = true;
+    requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: "end" }));
+  }
+
+  async function beginRecord() {
+    if (!ws.canRecordVoice || recording || ws.busy || armingRef.current) return;
+    armingRef.current = true;
+    try {
+      const recorder = new ChatVoiceRecorder();
+      recorderRef.current = recorder;
+      await recorder.start();
+      if (recorderRef.current !== recorder) {
+        recorder.cancel();
+        return;
+      }
+      setRecording(true);
+      setRecordMs(0);
+    } catch (err) {
+      recorderRef.current = null;
+      setRecording(false);
+      window.alert(err instanceof Error ? err.message : "无法开始录音");
+    } finally {
+      armingRef.current = false;
+    }
+  }
+
+  async function endRecord(send: boolean) {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordMs(0);
+    if (!send) {
+      recorder.cancel();
+      return;
+    }
+    const capture = await recorder.stop();
+    if (!capture) return;
+    stickBottom();
+    await ws.sendVoice({
+      mime: capture.mime,
+      dataBase64: capture.dataBase64,
+      durationMs: capture.durationMs,
+    });
+    stickBottom();
   }
 
   return (
@@ -85,21 +157,6 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
           </div>
         </div>
       ) : null}
-      {ws.relatedTasks.length > 0 ? (
-        <div className="wx-related">
-          <strong>相关任务</strong>
-          {ws.relatedTasks.map((item) => (
-            <div key={item.id} className="wx-task-card">
-              <span>{item.text}</span>
-              {item.canSendCard ? (
-                <button type="button" onClick={() => void ws.sendTaskCard(item.task)}>
-                  发到会话
-                </button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-      ) : null}
       <div className="wx-messages" ref={listRef} onScroll={onScroll}>
         {windowed.hasOlder ? <p className="wx-chat-stamp muted">上滑查看更早消息</p> : null}
         {rows.map((row) =>
@@ -114,10 +171,24 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                 url={ws.avatarUrlOf(row.item.avatarId)}
                 text={row.item.avatarText}
               />
-              <div className={`wx-bubble ${row.item.isTaskCard ? "task" : ""}`}>
-                {!row.item.mine ? <em>{row.item.senderName}</em> : null}
-                <span>{row.item.body}</span>
-              </div>
+              {row.item.isVoice && row.item.mediaId ? (
+                <button
+                  type="button"
+                  className={`wx-bubble voice ${voice.playingId === row.item.mediaId ? "playing" : ""}`}
+                  style={{
+                    minWidth: `${Math.min(220, 72 + Math.round((row.item.voiceDurationMs / 1000) * 4))}px`,
+                  }}
+                  onClick={() => void voice.toggle(row.item.mediaId!)}
+                >
+                  <span className="wx-voice-icon">{voice.playingId === row.item.mediaId ? "暂停" : "播放"}</span>
+                  <span>{row.item.voiceDurationLabel}</span>
+                </button>
+              ) : (
+                <div className={`wx-bubble ${row.item.isTaskCard ? "task" : ""}`}>
+                  {!row.item.mine ? <em>{row.item.senderName}</em> : null}
+                  <span>{row.item.body}</span>
+                </div>
+              )}
             </div>
           ),
         )}
@@ -129,21 +200,43 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
           className="wx-composer"
           onSubmit={(event) => {
             event.preventDefault();
-            stickRef.current = true;
-            void ws.submitDraft().then(() => {
-              requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: "end" }));
-            });
+            stickBottom();
+            void ws.submitDraft().then(() => stickBottom());
           }}
         >
           <textarea
             value={ws.draft}
             onChange={(event) => ws.setDraft(event.target.value)}
             rows={3}
-            placeholder="输入消息，沟通工作或任务"
+            placeholder={recording ? `正在录音 ${formatVoiceDurationLabel(recordMs)} / 60″` : "输入消息，沟通工作或任务"}
+            disabled={recording}
           />
-          <button type="submit" className="primary" disabled={!ws.canSubmitDraft}>
-            发送
-          </button>
+          <div className="wx-composer-actions">
+            {ws.canRecordVoice ? (
+              <button
+                type="button"
+                className={`ghost wx-voice-btn${recording ? " recording" : ""}`}
+                disabled={ws.busy}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  void beginRecord();
+                }}
+                onPointerUp={() => void endRecord(true)}
+                onPointerLeave={() => {
+                  if (recording) void endRecord(true);
+                }}
+                onPointerCancel={() => void endRecord(false)}
+                onContextMenu={(event) => event.preventDefault()}
+              >
+                {recording
+                  ? `松开发送 ${formatVoiceDurationLabel(Math.min(recordMs, CHAT_VOICE_MAX_MS))}`
+                  : "按住说话"}
+              </button>
+            ) : null}
+            <button type="submit" className="primary" disabled={!ws.canSubmitDraft || recording}>
+              发送
+            </button>
+          </div>
         </form>
       ) : (
         <p className="muted wx-readonly">{header.readonlyHint}</p>

@@ -65,6 +65,7 @@ export type MessageSenderType = (typeof MessageSenderType)[keyof typeof MessageS
 
 export const MessageAction = {
   TEXT: "text",
+  VOICE: "voice",
   SERVICE_INTENT: "service_intent",
   TASK_CARD: "task_card",
   SYSTEM_NOTICE: "system_notice",

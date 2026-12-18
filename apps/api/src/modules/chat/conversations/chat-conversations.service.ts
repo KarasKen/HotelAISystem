@@ -175,19 +175,35 @@ export class ChatConversationsService {
       take: Math.min(limit, 100),
       include: { sender: { select: { displayName: true, role: true, avatarId: true } } },
     });
-    return rows.map((m) => ({
-      message_id: m.id,
-      conversation_id: m.conversationId,
-      sender_type: m.senderType,
-      sender_account_id: m.senderAccountId,
-      sender_display_name: m.sender?.displayName ?? m.senderType,
-      sender_avatar_id: m.sender?.avatarId ?? null,
-      sender_role: m.sender?.role ?? m.senderType,
-      body: m.body,
-      action: m.action,
-      client_message_id: m.clientMessageId,
-      created_at: m.createdAt.toISOString(),
-    }));
+    const mediaIds = rows.map((m) => m.mediaId).filter((id): id is string => Boolean(id));
+    const mediaRows =
+      mediaIds.length === 0
+        ? []
+        : await this.prisma.chatVoiceMedia.findMany({
+            where: { id: { in: mediaIds } },
+            select: { id: true, durationMs: true, mime: true, byteSize: true },
+          });
+    const mediaMap = new Map(mediaRows.map((row) => [row.id, row]));
+    return rows.map((m) => {
+      const media = m.mediaId ? mediaMap.get(m.mediaId) : undefined;
+      return {
+        message_id: m.id,
+        conversation_id: m.conversationId,
+        sender_type: m.senderType,
+        sender_account_id: m.senderAccountId,
+        sender_display_name: m.sender?.displayName ?? m.senderType,
+        sender_avatar_id: m.sender?.avatarId ?? null,
+        sender_role: m.sender?.role ?? m.senderType,
+        body: m.body,
+        action: m.action,
+        media_id: m.mediaId,
+        media_duration_ms: media?.durationMs ?? null,
+        media_mime: media?.mime ?? null,
+        media_byte_size: media?.byteSize ?? null,
+        client_message_id: m.clientMessageId,
+        created_at: m.createdAt.toISOString(),
+      };
+    });
   }
 
   async requireMember(actor: AuthPrincipal, conversationId: string) {

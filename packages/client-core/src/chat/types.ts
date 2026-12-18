@@ -53,6 +53,10 @@ export type ChatThreadMessage = {
   sender_avatar_id?: string | null;
   body: string;
   action: string;
+  media_id?: string | null;
+  media_duration_ms?: number | null;
+  media_mime?: string | null;
+  media_byte_size?: number | null;
   created_at: string;
 };
 
@@ -155,9 +159,19 @@ export type ChatMessageView = {
   avatarId: string | null;
   body: string;
   isTaskCard: boolean;
+  isVoice: boolean;
+  mediaId: string | null;
+  voiceDurationMs: number;
+  voiceDurationLabel: string;
   /** ISO 时间；时间条与窗口裁剪用 */
   createdAt: string | null;
 };
+
+/** 统一发出去的消息：文本 / 语音 / 任务卡 */
+export type OutgoingChatMessage =
+  | { kind: "text"; text: string }
+  | { kind: "voice"; mime: string; dataBase64: string; durationMs: number }
+  | { kind: "task_card"; text: string };
 
 export type ChatRelatedTaskView = {
   id: string;

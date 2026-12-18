@@ -191,6 +191,8 @@ export interface Message {
   client_message_id: string;
   action: MessageAction;
   body: string;
+  /** 语音等附件 id；纯文本为空 */
+  media_id?: string | null;
   created_at: IsoDateTime;
 }
 

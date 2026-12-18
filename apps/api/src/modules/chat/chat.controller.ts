@@ -86,12 +86,18 @@ export class ChatController {
     body: {
       conversation_id: string;
       client_message_id: string;
-      body: string;
+      body?: string;
       action?: string;
       receiver_account_id?: string;
+      voice?: { mime: string; data_base64: string; duration_ms: number };
     },
   ) {
     return this.messages.send(principal, body);
+  }
+
+  @Get("voice-media/:id")
+  voiceMedia(@CurrentPrincipal() principal: AuthPrincipal, @Param("id") id: string) {
+    return this.messages.getVoiceMedia(principal, id);
   }
 
   @Post("conversations/:id/read")

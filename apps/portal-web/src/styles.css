@@ -631,6 +631,7 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   padding: 10px 16px;
   background: #fff;
   border-bottom: 1px solid #e8edf2;
+  flex-shrink: 0;
 }
 .wx-stay-status {
   display: flex;
@@ -751,9 +752,23 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 .wx-group-title { padding: 8px 12px 4px; color: #8a8a8a; font-size: 12px; }
 .wx-contact > span:nth-child(2) { flex: 1; min-width: 0; display: grid; }
 .wx-empty, .wx-error { padding: 8px 12px; }
-.wx-main { min-height: 100vh; background: #f3f3f3; overflow: auto; }
-.wx-placeholder, .wx-board, .wx-settings { padding: 24px; }
-.wx-chat { min-height: 100vh; display: flex; flex-direction: column; }
+.wx-main {
+  min-height: 100vh;
+  height: 100vh;
+  background: #f3f3f3;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wx-placeholder, .wx-board, .wx-settings { padding: 24px; overflow: auto; flex: 1; min-height: 0; }
+.wx-chat {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .wx-chat-head {
   display: flex;
   gap: 12px;
@@ -761,10 +776,18 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   padding: 14px 16px;
   background: #f7f7f7;
   border-bottom: 1px solid #e3e3e3;
+  flex-shrink: 0;
 }
 .wx-back { display: none; border: 0; background: transparent; color: #1f3b57; }
-.wx-related { padding: 10px 16px; display: grid; gap: 8px; background: #fff; }
-.wx-messages { flex: 1; overflow: auto; padding: 16px; display: grid; gap: 12px; align-content: start; }
+.wx-messages {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
 .wx-messages .wx-chat-stamp { margin: 2px 0 6px; }
 .wx-bubble-row { display: flex; gap: 8px; align-items: flex-start; }
 .wx-bubble-row.mine { flex-direction: row-reverse; }
@@ -782,11 +805,39 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 .wx-bubble em { font-style: normal; color: #8a8a8a; font-size: 12px; }
 .wx-composer {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr;
   gap: 8px;
   padding: 12px;
   background: #f7f7f7;
   border-top: 1px solid #e3e3e3;
+  flex-shrink: 0;
+}
+.wx-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wx-voice-btn.recording {
+  background: #d9ebe0;
+  color: #0f7b4a;
+  border-color: #7bb892;
+}
+.wx-bubble.voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+}
+.wx-bubble.voice.playing {
+  outline: 1px solid #7bb892;
+}
+.wx-voice-icon {
+  font-size: 12px;
+  color: #5c6b7a;
 }
 .wx-composer textarea {
   border: 1px solid #d5dbe3;

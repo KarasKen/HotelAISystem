@@ -1,8 +1,21 @@
-import { useEffect, useMemo, useRef } from "react";
-import { NativeScrollEvent, NativeSyntheticEvent, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import {
+  ChatVoiceRecorder,
+  CHAT_VOICE_MAX_MS,
   buildChatTimelineRows,
+  formatVoiceDurationLabel,
   useChatMessageWindow,
+  useChatVoicePlayback,
   type ChatWorkspace,
 } from "@hotel/client-core";
 import { Avatar } from "../Avatar";
@@ -13,6 +26,11 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   const stay = ws.stayCommands;
   const listRef = useRef<ScrollView>(null);
   const stickRef = useRef(true);
+  const recorderRef = useRef<ChatVoiceRecorder | null>(null);
+  const armingRef = useRef(false);
+  const [recording, setRecording] = useState(false);
+  const [recordMs, setRecordMs] = useState(0);
+  const voice = useChatVoicePlayback();
   const threadKey = ws.chat?.conversation_id ?? "none";
   const windowed = useChatMessageWindow(ws.messages.length, threadKey);
   const rows = useMemo(
@@ -33,6 +51,19 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     listRef.current?.scrollToEnd({ animated: true });
   }, [lastId, rows.length]);
 
+  useEffect(() => {
+    if (!recording) return;
+    const timer = setInterval(() => setRecordMs(recorderRef.current?.elapsedMs ?? 0), 200);
+    return () => clearInterval(timer);
+  }, [recording]);
+
+  useEffect(() => {
+    return () => {
+      recorderRef.current?.cancel();
+      recorderRef.current = null;
+    };
+  }, []);
+
   if (!ws.chat || !header) return null;
 
   function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
@@ -48,50 +79,105 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     }
   }
 
+  function stickBottom() {
+    stickRef.current = true;
+    listRef.current?.scrollToEnd({ animated: true });
+  }
+
+  async function beginRecord() {
+    if (!ws.canRecordVoice || recording || ws.busy || armingRef.current) return;
+    armingRef.current = true;
+    try {
+      const recorder = new ChatVoiceRecorder();
+      recorderRef.current = recorder;
+      await recorder.start();
+      if (recorderRef.current !== recorder) {
+        recorder.cancel();
+        return;
+      }
+      setRecording(true);
+      setRecordMs(0);
+    } catch {
+      recorderRef.current = null;
+      setRecording(false);
+    } finally {
+      armingRef.current = false;
+    }
+  }
+
+  async function endRecord(send: boolean) {
+    const recorder = recorderRef.current;
+    if (!recorder) return;
+    recorderRef.current = null;
+    setRecording(false);
+    setRecordMs(0);
+    if (!send) {
+      recorder.cancel();
+      return;
+    }
+    const capture = await recorder.stop();
+    if (!capture) return;
+    stickBottom();
+    await ws.sendVoice({
+      mime: capture.mime,
+      dataBase64: capture.dataBase64,
+      durationMs: capture.durationMs,
+    });
+    stickBottom();
+  }
+
+  const voiceHandlers =
+    Platform.OS === "web"
+      ? {
+          // Expo Web / iframe：跟网页版同一套指针事件，避免 pressIn/Out 抢跑录成静音
+          onPointerDown: (event: { preventDefault?: () => void }) => {
+            event.preventDefault?.();
+            void beginRecord();
+          },
+          onPointerUp: () => void endRecord(true),
+          onPointerCancel: () => void endRecord(false),
+        }
+      : {
+          onPressIn: () => void beginRecord(),
+          onPressOut: () => void endRecord(true),
+        };
+
   return (
     <View style={styles.chatPane}>
-      <Pressable onPress={ws.closeChat}>
-        <Text style={styles.link}>返回消息</Text>
-      </Pressable>
-      <Text style={styles.cardTitle}>{header.title}</Text>
-      <Text style={styles.muted}>{header.subtitle}</Text>
-      {stay ? (
-        <View style={styles.stayCommands}>
-          <Text style={styles.muted}>客房指令</Text>
-          <Text style={stay.stayOpen ? styles.stayOpen : styles.stayClosed}>{stay.statusText}</Text>
-          <Pressable
-            disabled={stay.busy}
-            onPress={() => void ws.openStay()}
-            style={[styles.stayBtn, stay.stayOpen ? styles.stayBtnDisabled : styles.stayBtnPrimary]}
-          >
-            <Text style={stay.stayOpen ? styles.stayBtnDisabledText : styles.stayBtnPrimaryText}>{stay.openLabel}</Text>
-          </Pressable>
-          <Pressable
-            disabled={stay.busy}
-            onPress={() => void ws.checkoutStay()}
-            style={[styles.stayBtn, stay.stayOpen === false ? styles.stayBtnDisabled : styles.stayBtnDanger]}
-          >
-            <Text style={stay.stayOpen === false ? styles.stayBtnDisabledText : styles.stayBtnDangerText}>
-              {stay.checkoutLabel}
-            </Text>
-          </Pressable>
-          {stay.checkoutArmed ? (
-            <Pressable disabled={stay.busy} onPress={ws.cancelCheckout} style={[styles.stayBtn, styles.stayBtnPlain]}>
-              <Text style={styles.stayBtnPlainText}>取消</Text>
+      <View style={styles.chatPaneHead}>
+        <Pressable onPress={ws.closeChat}>
+          <Text style={styles.link}>返回消息</Text>
+        </Pressable>
+        <Text style={styles.cardTitle}>{header.title}</Text>
+        <Text style={styles.muted}>{header.subtitle}</Text>
+        {stay ? (
+          <View style={styles.stayCommands}>
+            <Text style={styles.muted}>客房指令</Text>
+            <Text style={stay.stayOpen ? styles.stayOpen : styles.stayClosed}>{stay.statusText}</Text>
+            <Pressable
+              disabled={stay.busy}
+              onPress={() => void ws.openStay()}
+              style={[styles.stayBtn, stay.stayOpen ? styles.stayBtnDisabled : styles.stayBtnPrimary]}
+            >
+              <Text style={stay.stayOpen ? styles.stayBtnDisabledText : styles.stayBtnPrimaryText}>{stay.openLabel}</Text>
             </Pressable>
-          ) : null}
-        </View>
-      ) : null}
-      {ws.relatedTasks.map((item) => (
-        <View key={item.id} style={styles.task}>
-          <Text>{item.text}</Text>
-          {item.canSendCard ? (
-            <Pressable onPress={() => void ws.sendTaskCard(item.task)}>
-              <Text style={styles.link}>发到会话</Text>
+            <Pressable
+              disabled={stay.busy}
+              onPress={() => void ws.checkoutStay()}
+              style={[styles.stayBtn, stay.stayOpen === false ? styles.stayBtnDisabled : styles.stayBtnDanger]}
+            >
+              <Text style={stay.stayOpen === false ? styles.stayBtnDisabledText : styles.stayBtnDangerText}>
+                {stay.checkoutLabel}
+              </Text>
             </Pressable>
-          ) : null}
-        </View>
-      ))}
+            {stay.checkoutArmed ? (
+              <Pressable disabled={stay.busy} onPress={ws.cancelCheckout} style={[styles.stayBtn, styles.stayBtnPlain]}>
+                <Text style={styles.stayBtnPlainText}>取消</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
       <ScrollView
         ref={listRef}
         style={styles.chatMessages}
@@ -121,43 +207,81 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                 text={row.item.avatarText}
                 style={[styles.msgAvatar, { backgroundColor: row.item.mine ? "#3d6b8c" : "#5c6b7a" }]}
               />
-              <View
-                style={[
-                  styles.bubble,
-                  row.item.isTaskCard ? styles.bubbleTask : null,
-                  row.item.mine ? styles.mine : null,
-                ]}
-              >
-                {!row.item.mine ? <Text style={styles.muted}>{row.item.senderName}</Text> : null}
-                <Text>{row.item.body}</Text>
-              </View>
+              {row.item.isVoice && row.item.mediaId ? (
+                <Pressable
+                  onPress={() => void voice.toggle(row.item.mediaId!)}
+                  style={[
+                    styles.bubble,
+                    styles.voiceBubble,
+                    row.item.mine ? styles.mine : null,
+                    voice.playingId === row.item.mediaId ? styles.voiceBubblePlaying : null,
+                    {
+                      minWidth: Math.min(220, 72 + Math.round((row.item.voiceDurationMs / 1000) * 4)),
+                    },
+                  ]}
+                >
+                  <Text style={styles.muted}>{voice.playingId === row.item.mediaId ? "暂停" : "播放"}</Text>
+                  <Text>{row.item.voiceDurationLabel}</Text>
+                </Pressable>
+              ) : (
+                <View
+                  style={[
+                    styles.bubble,
+                    row.item.isTaskCard ? styles.bubbleTask : null,
+                    row.item.mine ? styles.mine : null,
+                  ]}
+                >
+                  {!row.item.mine ? <Text style={styles.muted}>{row.item.senderName}</Text> : null}
+                  <Text>{row.item.body}</Text>
+                </View>
+              )}
             </View>
           ),
         )}
         {ws.messages.length === 0 ? <Text style={styles.muted}>还没有消息。可以在这里沟通任务。</Text> : null}
       </ScrollView>
-      {header.canSend ? (
-        <>
-          <TextInput
-            style={styles.input}
-            placeholder="输入消息，沟通工作或任务"
-            value={ws.draft}
-            onChangeText={ws.setDraft}
-          />
-          <Pressable
-            disabled={!ws.canSubmitDraft}
-            style={[styles.button, ws.canSubmitDraft ? null : styles.buttonDisabled]}
-            onPress={() => {
-              stickRef.current = true;
-              void ws.submitDraft().then(() => listRef.current?.scrollToEnd({ animated: true }));
-            }}
-          >
-            <Text style={styles.buttonText}>发送</Text>
-          </Pressable>
-        </>
-      ) : (
-        <Text style={styles.muted}>{header.readonlyHint}</Text>
-      )}
+      <View style={styles.composerDock}>
+        {header.canSend ? (
+          <>
+            <TextInput
+              style={styles.input}
+              placeholder={
+                recording ? `正在录音 ${formatVoiceDurationLabel(recordMs)} / 60″` : "输入消息，沟通工作或任务"
+              }
+              value={ws.draft}
+              onChangeText={ws.setDraft}
+              editable={!recording}
+            />
+            <View style={styles.composerActions}>
+              {ws.canRecordVoice ? (
+                <Pressable
+                  disabled={ws.busy}
+                  {...voiceHandlers}
+                  style={[styles.button, styles.voiceBtn, recording ? styles.voiceBtnOn : null]}
+                >
+                  <Text style={recording ? styles.voiceBtnOnText : styles.buttonText}>
+                    {recording
+                      ? `松开发送 ${formatVoiceDurationLabel(Math.min(recordMs, CHAT_VOICE_MAX_MS))}`
+                      : "按住说话"}
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                disabled={!ws.canSubmitDraft || recording}
+                style={[styles.button, ws.canSubmitDraft && !recording ? null : styles.buttonDisabled]}
+                onPress={() => {
+                  stickBottom();
+                  void ws.submitDraft().then(() => stickBottom());
+                }}
+              >
+                <Text style={styles.buttonText}>发送</Text>
+              </Pressable>
+            </View>
+          </>
+        ) : (
+          <Text style={styles.muted}>{header.readonlyHint}</Text>
+        )}
+      </View>
     </View>
   );
 }

@@ -14,7 +14,9 @@ import type {
   ChatOpenConversation,
   ChatRelatedTaskView,
   ChatStayCommandsView,
+  OutgoingChatMessage,
 } from "./types";
+import { canRecordChatVoice, formatVoiceDurationLabel } from "./voiceMessage";
 
 type LockStay = { aiInstanceId: string; stay_open: boolean };
 
@@ -154,22 +156,34 @@ export function useChatConversation(params: UseChatConversationParams) {
     [people, openPerson, openConversation, setError],
   );
 
-  const send = useCallback(
-    async (body: string, action = "text") => {
-      if (!chat || !body.trim()) return;
+  /** 文本 / 语音 / 任务卡共用这一条发送链路 */
+  const sendMessage = useCallback(
+    async (outgoing: OutgoingChatMessage) => {
+      if (!chat) return;
+      if (outgoing.kind !== "voice" && !outgoing.text.trim()) return;
       setBusy(true);
       setError(null);
       try {
-        await api("/v1/chat/messages", {
-          method: "POST",
-          body: {
-            conversation_id: chat.conversation_id,
-            client_message_id: newId(),
-            body: body.trim(),
-            action,
-          },
-        });
-        setDraft("");
+        const payload =
+          outgoing.kind === "voice"
+            ? {
+                conversation_id: chat.conversation_id,
+                client_message_id: newId(),
+                action: "voice",
+                voice: {
+                  mime: outgoing.mime,
+                  data_base64: outgoing.dataBase64,
+                  duration_ms: outgoing.durationMs,
+                },
+              }
+            : {
+                conversation_id: chat.conversation_id,
+                client_message_id: newId(),
+                body: outgoing.text.trim(),
+                action: outgoing.kind === "task_card" ? "task_card" : "text",
+              };
+        await api("/v1/chat/messages", { method: "POST", body: payload });
+        if (outgoing.kind === "text") setDraft("");
         await refreshMessages(chat.conversation_id);
         await refreshInbox();
       } catch (err) {
@@ -181,12 +195,24 @@ export function useChatConversation(params: UseChatConversationParams) {
     [api, chat, refreshMessages, refreshInbox, setBusy, setError],
   );
 
-  const submitDraft = useCallback(() => send(draft), [send, draft]);
+  const submitDraft = useCallback(
+    () => sendMessage({ kind: "text", text: draft }),
+    [sendMessage, draft],
+  );
 
   const sendTaskCard = useCallback(
     (task: ChatTask) =>
-      send(`任务：${serviceLabel(task.service_code)}，状态 ${statusLabel(task.status)}`, "task_card"),
-    [send],
+      sendMessage({
+        kind: "task_card",
+        text: `任务：${serviceLabel(task.service_code)}，状态 ${statusLabel(task.status)}`,
+      }),
+    [sendMessage],
+  );
+
+  const sendVoice = useCallback(
+    (voice: { mime: string; dataBase64: string; durationMs: number }) =>
+      sendMessage({ kind: "voice", ...voice }),
+    [sendMessage],
   );
 
   // ---------- 客房开放 / 退房 ----------
@@ -315,6 +341,8 @@ export function useChatConversation(params: UseChatConversationParams) {
       messages.map((message) => {
         const mine = message.sender_account_id === session.accountId;
         const senderName = message.sender_display_name ?? "";
+        const isVoice = message.action === "voice" || Boolean(message.media_id);
+        const voiceDurationMs = message.media_duration_ms ?? 0;
         return {
           id: message.message_id,
           mine,
@@ -323,6 +351,10 @@ export function useChatConversation(params: UseChatConversationParams) {
           avatarId: mine ? (myAvatarId ?? null) : (message.sender_avatar_id ?? null),
           body: message.body,
           isTaskCard: message.action === "task_card",
+          isVoice,
+          mediaId: message.media_id ?? null,
+          voiceDurationMs,
+          voiceDurationLabel: isVoice ? formatVoiceDurationLabel(voiceDurationMs || 1000) : "",
           createdAt: message.created_at || null,
         };
       }),
@@ -343,9 +375,11 @@ export function useChatConversation(params: UseChatConversationParams) {
     openSession,
     openPerson,
     closeChat,
-    send,
+    sendMessage,
     submitDraft,
     canSubmitDraft: !busy && draft.trim() !== "",
+    canRecordVoice: canRecordChatVoice() && Boolean(header?.canSend),
+    sendVoice,
     sendTaskCard,
     openStay,
     checkoutStay,
