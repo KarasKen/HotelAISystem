@@ -44,4 +44,8 @@ export class MockLlmProvider implements LlmProvider {
     if (parsed.data.reply_text) input.onReplyDelta?.(parsed.data.reply_text);
     return parsed.data;
   }
+
+  async replyNeedsStaffTask(): Promise<boolean> {
+    return false;
+  }
 }

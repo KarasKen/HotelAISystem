@@ -38,6 +38,12 @@ export interface LlmProvider {
     timeoutMs?: number;
     onReplyDelta?: (text: string) => void;
   }): Promise<LlmIntentResult>;
+  /** 同一接入点上的小判断：这句已经说出口的回复要不要工作人员接手。 */
+  replyNeedsStaffTask(input: {
+    guestText: string;
+    reply: string;
+    timeoutMs?: number;
+  }): Promise<boolean>;
 }
 
 export class LlmRecoverableError extends Error {

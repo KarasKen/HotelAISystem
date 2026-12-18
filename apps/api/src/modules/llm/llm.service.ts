@@ -70,6 +70,23 @@ export class LlmService {
     }
   }
 
+  /**
+   * 回复落成之后的小判断。走当前对话接入点，不另开 endpoint。
+   * 失败向上抛，由调用方决定不下任务。
+   */
+  async replyNeedsStaffTask(input: { guestText: string; reply: string; timeoutMs?: number }) {
+    const timeoutMs = input.timeoutMs ?? 4_000;
+    const provider = await this.resolveProvider();
+    return this.withTimeout(
+      provider.replyNeedsStaffTask({
+        guestText: input.guestText,
+        reply: input.reply,
+        timeoutMs,
+      }),
+      timeoutMs,
+    );
+  }
+
   private async resolveProvider(): Promise<LlmProvider> {
     if (this.overrideProvider) return this.overrideProvider;
     try {

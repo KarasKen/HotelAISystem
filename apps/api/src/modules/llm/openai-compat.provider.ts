@@ -19,6 +19,26 @@ coverage 只能是：listed（属于本分店可提供的服务类目）/ unlist
 紧急/安全/医疗放入 risk_flags，route 用 relay。
 reply_text=对客自然短句、语气礼貌；staff_summary=给经理看的一句话摘要。禁止输出固定菜单式话术。`;
 
+/** 只看已经说出口的回复，不带服务政策，避免和第一轮抢同一套提示词。 */
+const STAFF_JUDGE_SYSTEM = `你只判断酒店 AI 已经说出口的这句话，是否在承诺让酒店工作人员接手。
+只输出 JSON：{"task":true} 或 {"task":false}。
+task=true：这句话是在替客人去问、去转告、去安排酒店的人，或承诺工作人员稍后回复。任何语言都按语义判断。
+task=false：没有这层承诺。提到通知、安排、工作人员，但不是酒店去办，也算 false。例如等政府通知、介绍天气、建议客人自己去问。`;
+
+function parseStaffTask(content: string): boolean {
+  let json: unknown;
+  try {
+    json = JSON.parse(content);
+  } catch {
+    const match = content.match(/\{[\s\S]*\}/);
+    if (!match) throw new LlmRecoverableError("staff judge non-JSON");
+    json = JSON.parse(match[0]);
+  }
+  if (!json || typeof json !== "object") throw new LlmRecoverableError("staff judge not object");
+  const task = (json as { task?: unknown }).task;
+  return task === true || task === "true";
+}
+
 function extractPartialReplyText(buffer: string): string | null {
   const key = buffer.indexOf('"reply_text"');
   if (key < 0) return null;
@@ -134,6 +154,39 @@ export class OpenAiCompatProvider implements LlmProvider {
     }
   }
 
+  async replyNeedsStaffTask(input: {
+    guestText: string;
+    reply: string;
+    timeoutMs?: number;
+  }): Promise<boolean> {
+    if (!this.opts.apiKey) {
+      throw new LlmRecoverableError(`${this.name} API key not configured`);
+    }
+    if (!this.opts.model) {
+      throw new LlmRecoverableError(`${this.name} model / endpoint not configured`);
+    }
+    const base = this.opts.baseUrl.replace(/\/$/, "");
+    const url = `${base}/chat/completions`;
+    const timeoutMs = input.timeoutMs ?? 4_000;
+    const messages: LlmChatMessage[] = [
+      {
+        role: "user",
+        content: `客人原话：${input.guestText.slice(0, 400)}\nAI回复：${input.reply.slice(0, 400)}`,
+      },
+    ];
+    try {
+      const content = await this.requestContent(url, messages, timeoutMs, 60, STAFF_JUDGE_SYSTEM, "think_off");
+      return parseStaffTask(content);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (/thinking|service_tier|ModelNotOpen|fast mode|unknown field|invalid/i.test(msg)) {
+        const content = await this.requestContent(url, messages, timeoutMs, 60, STAFF_JUDGE_SYSTEM, "plain");
+        return parseStaffTask(content);
+      }
+      throw error;
+    }
+  }
+
   private async requestIntent(
     url: string,
     messages: LlmChatMessage[],
@@ -189,6 +242,7 @@ export class OpenAiCompatProvider implements LlmProvider {
     maxTokens: number,
     stream: boolean,
     mode: "think_off" | "plain" = "think_off",
+    system = INTENT_SYSTEM,
   ) {
     const body: Record<string, unknown> = {
       model: this.opts.model,
@@ -197,7 +251,7 @@ export class OpenAiCompatProvider implements LlmProvider {
       stream,
       response_format: { type: "json_object" },
       messages: [
-        { role: "system", content: INTENT_SYSTEM },
+        { role: "system", content: system },
         ...messages.map((m) => ({ role: m.role, content: m.content })),
       ],
     };
@@ -209,6 +263,39 @@ export class OpenAiCompatProvider implements LlmProvider {
       body.service_tier = "fast";
     }
     return body;
+  }
+
+  private async requestContent(
+    url: string,
+    messages: LlmChatMessage[],
+    timeoutMs: number,
+    maxTokens: number,
+    system: string,
+    mode: "think_off" | "plain",
+  ): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await arkFetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.opts.apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "text/event-stream",
+        },
+        body: JSON.stringify(this.buildBody(messages, maxTokens, true, mode, system)),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new LlmRecoverableError(`${this.name} HTTP ${res.status}: ${text.slice(0, 240)}`);
+      }
+      const content = await this.readSseContent(res, () => undefined);
+      if (!content.trim()) throw new LlmRecoverableError(`${this.name} empty completion`);
+      return content;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async drainBody(res: Response) {

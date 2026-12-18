@@ -408,12 +408,12 @@ export class PcmMicStreamer {
   private onLevel: ((level01: number) => void) | null = null;
   /** 32ms 帧，供播放期打断门控。和 200ms 识别包分开走 */
   private onGateFrame: ((pcm: Int16Array) => void) | null = null;
-  /** 未开麦时留下的帧，约 3 秒（15×200ms） */
+  /** 未开麦时留下的帧，约 0.5 秒（3×200ms）。只够盖住按开麦到开口的反应延迟 */
   private ring: Int16Array[] = [];
   private hold: Int16Array[] = [];
   private holding = false;
   private liveFrame: ((pcm: Int16Array) => void) | null = null;
-  private readonly ringFrames = 15;
+  private readonly ringFrames = 3;
   private onDevice: ((label: string) => void) | null = null;
   private followTimer: ReturnType<typeof setInterval> | null = null;
   private swapping = false;
@@ -572,7 +572,7 @@ export class PcmMicStreamer {
     while (this.ring.length > this.ringFrames) this.ring.shift();
   }
 
-  /** 开麦：先拿走约 3 秒缓存。此间新帧暂存，避免和缓存前后颠倒 */
+  /** 开麦：先拿走约 0.5 秒缓存。此间新帧暂存，避免和缓存前后颠倒 */
   beginForward(): Int16Array[] {
     this.holding = true;
     this.liveFrame = null;
@@ -587,11 +587,13 @@ export class PcmMicStreamer {
     for (const frame of extra) onFrame(frame);
   }
 
-  /** 关麦：停发送，采集和缓存继续 */
+  /** 关麦：停发送，并清掉所有未发出去的 PCM，避免下次开麦把关麦期间的话灌进识别 */
   endForward() {
     this.holding = false;
     this.liveFrame = null;
     this.hold = [];
+    this.ring = [];
+    this.pending = new Int16Array(0);
   }
 
   private async syncToSystemMic() {
@@ -688,6 +690,26 @@ function isTrivialUtterance(text: string): boolean {
   return false;
 }
 
+/** 剥掉上一轮已丢掉的前缀。标点差一点也算同一句，避免旧句粘在新句前面。 */
+function stripDiscardedPrefix(text: string, discarded: string): string {
+  const raw = text.trim();
+  const base = discarded.trim();
+  if (!raw || !base) return raw;
+  if (raw.startsWith(base)) return raw.slice(base.length).trim();
+  const punct = /[，。！？、,.!?\s]/;
+  const norm = (s: string) => s.replace(new RegExp(punct.source, "g"), "");
+  const nb = norm(base);
+  const nr = norm(raw);
+  if (!nb || !nr.startsWith(nb)) return raw;
+  let i = 0;
+  let seen = 0;
+  while (i < raw.length && seen < nb.length) {
+    if (!punct.test(raw[i] ?? "")) seen += 1;
+    i += 1;
+  }
+  return raw.slice(i).trim();
+}
+
 /**
  * 开房即拉起火山识别会话，未开麦时用静音帧保活。
  * 开麦只开始推真实声音，不再在按钮里 asr.start。
@@ -708,6 +730,7 @@ export async function prepareAsrSession(opts: {
   /** buffering=只本地缓；arming=正在 asr.start；streaming=已推上游 */
   let phase: "buffering" | "arming" | "streaming" = "buffering";
   let lastEmittedUtterance = "";
+  /** 已经处理过的识别前缀：发给过大模型，或关麦时丢掉。重连不清。 */
   let consumedText = "";
   let speechSeen = false;
   let silenceFrames = 0;
@@ -822,8 +845,9 @@ export async function prepareAsrSession(opts: {
       stopUpstreamSession();
       ready = resetReadyGate();
       finalText = "";
-      consumedText = "";
       lastEmittedUtterance = "";
+      // consumedText 是「上一轮已丢掉、不能再发给大模型」的前缀。
+      // 重连不能清掉它，否则火山把旧句加新句一起返回时会整段送出去。
       socket.emit("asr.start", { sample_rate: 16000 }, (ack?: { ok?: boolean; error?: string }) => {
         if (ack && ack.ok === false) {
           rejectReady(new Error(ack.error || "无法启动语音识别"));
@@ -846,12 +870,9 @@ export async function prepareAsrSession(opts: {
   };
 
   const emitUtterance = (raw: string) => {
+    // 关麦后不再往大模型送字；晚到的识别结果直接丢
     if (!acceptingMic) return;
-    let text = raw.trim();
-    if (!text) return;
-    if (consumedText && text.startsWith(consumedText)) {
-      text = text.slice(consumedText.length).trim();
-    }
+    let text = stripDiscardedPrefix(raw, consumedText);
     if (!text || text === lastEmittedUtterance) return;
     if (isTrivialUtterance(text)) return;
     lastEmittedUtterance = text;
@@ -879,21 +900,28 @@ export async function prepareAsrSession(opts: {
     opts.onLost?.(error);
   };
 
+  /** 关麦后 / 开麦前：当前识别到的字都当作「未发送已丢弃」，下次只认这之后的新字 */
+  const discardRecognizedText = () => {
+    if (finalText.trim()) consumedText = finalText.trim();
+    lastEmittedUtterance = "";
+    opts.onPartial("");
+  };
+
   const onDelta = (data: {
     text?: string;
     definite?: boolean;
     definite_utterance?: string;
   }) => {
     const text = data.text ?? "";
-    if (text) {
-      finalText = text;
-      if (acceptingMic && phase === "streaming") {
-        const display =
-          consumedText && text.startsWith(consumedText)
-            ? text.slice(consumedText.length).trim() || text
-            : text;
-        opts.onPartial(display);
-      }
+    if (text) finalText = text;
+    if (!acceptingMic) {
+      // 关麦后才传回来的字：没送给大模型，直接丢弃标记
+      discardRecognizedText();
+      return;
+    }
+    if (text && phase === "streaming") {
+      const display = stripDiscardedPrefix(text, consumedText);
+      opts.onPartial(display);
     }
     if (data.definite) {
       emitUtterance(data.definite_utterance || text);
@@ -902,8 +930,10 @@ export async function prepareAsrSession(opts: {
   const onDone = (data?: { text?: string }) => {
     upstreamReady = false;
     if (data?.text?.trim()) finalText = data.text.trim();
-    // 上游一包结束时常只给 done、不给 definite；这里必须落成一句，否则只转写不发送
-    if (acceptingMic && (phase === "streaming" || phase === "arming") && finalText.trim()) {
+    if (!acceptingMic) {
+      discardRecognizedText();
+    } else if ((phase === "streaming" || phase === "arming") && finalText.trim()) {
+      // 上游一包结束时常只给 done、不给 definite；这里必须落成一句
       emitUtterance(finalText);
     }
     if (phase === "streaming" || phase === "arming") {
@@ -975,7 +1005,15 @@ export async function prepareAsrSession(opts: {
       speechSeen = false;
       silenceFrames = 0;
       micAudioLive = false;
-      if (!on) opts.onPartial("");
+      // 还没送给 ASR 的音频 → 删掉，不要再传
+      ring.splice(0, ring.length);
+      if (on) {
+        // 开麦：此刻已有的识别结果都是上一轮没发送的，整段丢弃
+        discardRecognizedText();
+      } else {
+        // 关麦：已识别、没送给大模型的字 → 丢弃
+        discardRecognizedText();
+      }
       if (!closed) startKeepalive();
     },
     close: () => {

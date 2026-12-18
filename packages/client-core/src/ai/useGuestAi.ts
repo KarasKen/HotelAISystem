@@ -11,7 +11,8 @@ import {
   speakTextStream,
   type PreparedAsrSession,
 } from "../voice";
-import { DuplexGate, DUPLEX_HANDOVER_MS, mergeUtterance } from "../voice/duplexGate";
+import { DuplexGate, DUPLEX_HANDOVER_MS } from "../voice/duplexGate";
+import { UnsentVoice } from "../voice/unsentVoice";
 import {
   avatarLetter,
   buildNotices,
@@ -92,7 +93,6 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const heardEnergyRef = useRef(false);
   const busyRef = useRef(false);
   const lastAutoSentRef = useRef("");
-  const pendingUtteranceRef = useRef<string | null>(null);
   const asrBootGenRef = useRef(0);
   const speakerRef = useRef<SpeakerHandle | null>(null);
   const turnAbortRef = useRef<AbortController | null>(null);
@@ -100,8 +100,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const activeTurnIdRef = useRef<string | null>(null);
   const gateRef = useRef<DuplexGate | null>(null);
   const playbackAbortRef = useRef<AbortController | null>(null);
-  const holdTextRef = useRef("");
-  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** 还没发给大模型的字。唯一一份。 */
+  const unsentRef = useRef(new UnsentVoice());
   const voiceEnabledRef = useRef(true);
   const tokenRef = useRef(session.accessToken);
   const turnsRef = useRef<ChatTurn[]>(turns);
@@ -146,34 +146,25 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     return gateRef.current;
   }
 
-  function cancelHandover() {
-    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-    holdTimerRef.current = null;
-    holdTextRef.current = "";
+  /** 清掉还没发给大模型的字。关麦、开麦、发送前都走这里。 */
+  function dropUnsentText() {
+    unsentRef.current.clear();
+    gate().discardStash();
     gate().noteSubmitted(Date.now());
-  }
-
-  function flushHandover() {
-    holdTimerRef.current = null;
-    const text = holdTextRef.current.trim();
-    holdTextRef.current = "";
-    gate().noteSubmitted(Date.now());
-    if (!text || !voiceInputOnRef.current || isTrivialUtterance(text)) return;
-    if (text === lastAutoSentRef.current) return;
-    lastAutoSentRef.current = text;
-    void sendText(text).finally(() => {
-      if (lastAutoSentRef.current === text) lastAutoSentRef.current = "";
-    });
   }
 
   /** 句末先挂起。挂起期间又有后续，并进同一句，到点才发给对话。 */
   function scheduleHandover(piece: string) {
-    const next = mergeUtterance(holdTextRef.current, piece);
-    const grew = next !== holdTextRef.current;
-    holdTextRef.current = next;
-    if (!grew && holdTimerRef.current) return;
-    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
-    holdTimerRef.current = setTimeout(flushHandover, DUPLEX_HANDOVER_MS);
+    if (!voiceInputOnRef.current) return;
+    unsentRef.current.append(piece, DUPLEX_HANDOVER_MS, (ready) => {
+      gate().noteSubmitted(Date.now());
+      if (!ready || !voiceInputOnRef.current || isTrivialUtterance(ready)) return;
+      if (ready === lastAutoSentRef.current) return;
+      lastAutoSentRef.current = ready;
+      void sendText(ready).finally(() => {
+        if (lastAutoSentRef.current === ready) lastAutoSentRef.current = "";
+      });
+    });
   }
 
   function onWarmLevel(level01: number) {
@@ -226,7 +217,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       void (async () => {
         voiceInputOnRef.current = false;
         setVoiceInputOn(false);
-        pendingUtteranceRef.current = null;
+        dropUnsentText();
         lastAutoSentRef.current = "";
         if (asrBootGenRef.current !== gen) return;
         asrRef.current?.setAcceptingMic(false);
@@ -273,6 +264,11 @@ export function useGuestAi(opts: UseGuestAiOptions) {
           onLost: (lostErr) => {
             if (cancelled || asrBootGenRef.current !== bootGen) return;
             setAsrReady(false);
+            try {
+              asrRef.current?.close();
+            } catch {
+              /* ignore */
+            }
             asrRef.current = null;
             if (voiceInputOnRef.current) {
               setError(lostErr.message || "语音识别中断，正在重连…");
@@ -338,10 +334,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       asrRef.current = null;
       void micRef.current?.stop();
       micRef.current = null;
-      if (holdTimerRef.current) {
-        clearTimeout(holdTimerRef.current);
-        holdTimerRef.current = null;
-      }
+      unsentRef.current.clear();
       releaseSharedVoiceSocket();
     };
   }, [api, session.accountId, voiceSupported, stayClosed]);
@@ -474,11 +467,11 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   function resetMicOff() {
     voiceInputOnRef.current = false;
     setVoiceInputOn(false);
-    pendingUtteranceRef.current = null;
     lastAutoSentRef.current = "";
-    cancelHandover();
+    dropUnsentText();
     asrRef.current?.setAcceptingMic(false);
     micRef.current?.endForward();
+    setText("");
     setMicLevel(0);
   }
 
@@ -526,7 +519,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   async function sendText(contentRaw: string) {
     const content = contentRaw.trim();
     if (!content || stayClosed) return;
-    cancelHandover();
+    dropUnsentText();
     if (busyRef.current) {
       // 用户又开口：打断当前 AI 播报/模型流，再处理新一句
       interruptAi("barge");
@@ -652,11 +645,6 @@ export function useGuestAi(opts: UseGuestAiOptions) {
           aiSpeakingRef.current = false;
           setSpeaking(false);
         }
-        const pending = pendingUtteranceRef.current;
-        pendingUtteranceRef.current = null;
-        if (pending && voiceInputOnRef.current) {
-          void autoSendUtterance(pending);
-        }
       }
     }
   }
@@ -666,7 +654,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     if (!content || !voiceInputOnRef.current) return;
     // 尾包单字/纯标点不自动发送，避免打断正在播的回复
     if (isTrivialUtterance(content)) return;
-    if (content === lastAutoSentRef.current && !holdTextRef.current) return;
+    if (content === lastAutoSentRef.current && !unsentRef.current.text) return;
     // 扬声器正在出声，或刚播完的冷却里：这句先藏着，不当成用户开口
     if (gate().observeUtterance(content, Date.now()) === "stash") return;
     setText("");
@@ -687,7 +675,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     if (stayClosed || !voiceSupported || voiceInputOnRef.current) return;
     setError(null);
     lastAutoSentRef.current = "";
-    pendingUtteranceRef.current = null;
+    dropUnsentText();
+    setText("");
 
     const asr = asrRef.current;
     if (!asr || !asrReady) {
@@ -695,10 +684,11 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       return;
     }
 
-    // 设备在开房时已打开。这里只开始发送：先把约 3 秒缓存补上，再接实时流
+    // 设备在开房时已打开。这里只开始发送：先把约 0.5 秒缓存补上，再接实时流
     setVoiceInputOn(true);
     voiceInputOnRef.current = true;
     setMicLevel(0);
+    // 先开接受，内部会把开麦前已有的识别结果标成已丢弃
     asr.setAcceptingMic(true);
 
     let mic = micRef.current;
@@ -749,12 +739,14 @@ export function useGuestAi(opts: UseGuestAiOptions) {
 
   function stopMicOnly() {
     if (!voiceInputOnRef.current && !micRef.current) return;
-    setVoiceInputOn(false);
+    // 先关接受，阻止识别回调再写入 hang 起队列
     voiceInputOnRef.current = false;
-    pendingUtteranceRef.current = null;
-    cancelHandover();
+    setVoiceInputOn(false);
     asrRef.current?.setAcceptingMic(false);
+    lastAutoSentRef.current = "";
+    dropUnsentText();
     micRef.current?.endForward();
+    setText("");
     setMicLevel(0);
   }
 

@@ -62,7 +62,6 @@ export class DuplexGate {
   private deferCooldown = false;
   private latched = false;
   private hot = false;
-  private stash = "";
   private bargeEnergy = BARGE_ENERGY_DEFAULT;
   private ema = 0;
   private residualPeak = 0;
@@ -79,7 +78,6 @@ export class DuplexGate {
     this.latched = false;
     this.hot = false;
     this.deferCooldown = false;
-    this.stash = "";
     this.recent = [];
     this.streak = 0;
     this.calib = [];
@@ -112,7 +110,6 @@ export class DuplexGate {
       this.deferCooldown = true;
       return;
     }
-    this.stash = "";
     this.hot = false;
     this.cooldownUntil = now + DUPLEX_COOLDOWN_MS;
   }
@@ -161,20 +158,18 @@ export class DuplexGate {
    * 打断确认之后放行，交给句末挂起。
    */
   observeUtterance(text: string, now: number): UtteranceVerdict {
+    void text;
     if (!this.playing && this.cooldownUntil > 0 && now >= this.cooldownUntil) {
-      this.stash = "";
       this.cooldownUntil = 0;
     }
-    if (this.blocks(now)) {
-      this.stash = mergeUtterance(this.stash, text);
-      return "stash";
-    }
+    // 回声不另存一份。挡住就丢掉，不会并进待发送草稿。
+    if (this.blocks(now)) return "stash";
     return "forward";
   }
 
-  /** 打断确认前收到的转写多半是回声，丢掉，不要并进用户这句话。 */
+  /** 兼容旧调用。回声句已经直接丢弃，这里没有第二份文字。 */
   discardStash(): void {
-    this.stash = "";
+    /* 回声句直接丢弃，没有第二份草稿 */
   }
 
   /** 播报已出声或处于播后冷却：转写先不要显示成用户正在说的话。 */
