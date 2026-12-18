@@ -76,6 +76,7 @@ export const styles = StyleSheet.create({
   rowMainPress: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10 },
   rowMain: { flex: 1 },
   name: { fontWeight: "600", color: "#1c2430" },
+  taskBranch: { fontWeight: "800", fontSize: 15, color: "#c2410c" },
   avatar: { width: 40, height: 40, borderRadius: 8, alignItems: "center", justifyContent: "center" },
   avatarText: { color: "white", fontWeight: "700" },
   nameClosed: { color: "#8a929c" },

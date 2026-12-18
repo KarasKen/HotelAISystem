@@ -29,12 +29,12 @@ export function TaskRow(props: {
       <TaskIdentity row={row} avatarUrl={props.avatarUrl ?? null} />
       <div className="wx-task-main">
         <div className="wx-task-title">
-          <strong>{row.serviceName}</strong>
+          <strong className="wx-task-branch">{row.branchName || "未分店"}</strong>
           <span className="wx-task-status">{row.statusName}</span>
         </div>
         <div className="wx-task-meta">
           {row.createdLabel ? <span>{row.createdLabel}</span> : null}
-          {row.branchName ? <span>{row.branchName}</span> : null}
+          {row.serviceName ? <span>{row.serviceName}</span> : null}
           {props.showPriority ? <span>{row.priority}</span> : null}
         </div>
         {row.summary ? <p className="wx-task-summary">{row.summary}</p> : null}

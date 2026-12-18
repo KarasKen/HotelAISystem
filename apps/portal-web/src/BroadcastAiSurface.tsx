@@ -44,7 +44,7 @@ export function BroadcastAiSurface(props: { session: Session; onLogout: () => vo
             </span>
             <div className="wx-task-main">
               <div className="wx-task-title">
-                <strong>{row.serviceText}</strong>
+                <strong className="wx-task-branch">{row.branchText}</strong>
                 <span className="wx-task-status">{row.statusText}</span>
               </div>
               <div className="wx-task-meta">

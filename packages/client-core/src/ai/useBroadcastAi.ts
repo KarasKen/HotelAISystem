@@ -31,9 +31,11 @@ export type BroadcastRow = {
   /** 房号；未绑房为 null */
   room: string | null;
   roomLabel: string;
+  /** 分店名（主标题）；空则「未分店」 */
+  branchText: string;
   serviceText: string;
   statusText: string;
-  /** 时间 · 分店 · 优先级（已去空） */
+  /** 时间 · 服务类目 · 优先级（已去空） */
   metaParts: string[];
   summary: string | null;
 };
@@ -55,6 +57,7 @@ function buildAnnouncement(task: BroadcastTask): string {
 function toRow(task: BroadcastTask): BroadcastRow {
   const aiName = task.source_ai_name?.trim() || "";
   const room = task.room_number?.trim() || null;
+  const serviceText = serviceLabel(task.service_code);
   return {
     id: task.id,
     aiName,
@@ -63,11 +66,12 @@ function toRow(task: BroadcastTask): BroadcastRow {
     aiHint: aiName ? `来源 ${aiName}` : "未记录来源 AI",
     room,
     roomLabel: room ? "房间" : "未绑房",
-    serviceText: serviceLabel(task.service_code),
+    branchText: task.branch_name?.trim() || "未分店",
+    serviceText,
     statusText: statusLabel(task.status),
     metaParts: [
       task.created_at ? formatDateTime(task.created_at) : null,
-      task.branch_name ?? null,
+      serviceText,
       task.priority || null,
     ].filter((part): part is string => Boolean(part)),
     summary: task.summary ? task.summary : null,

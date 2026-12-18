@@ -53,7 +53,7 @@ export function BroadcastAiSurface(props: { session: Session; onLogout: () => vo
             </View>
             <View style={styles.taskMain}>
               <View style={styles.taskTitle}>
-                <Text style={styles.name}>{row.serviceText}</Text>
+                <Text style={styles.branch}>{row.branchText}</Text>
                 <Text style={styles.taskStatus}>{row.statusText}</Text>
               </View>
               <Text style={styles.meta} numberOfLines={2}>
@@ -145,6 +145,7 @@ const styles = StyleSheet.create({
   taskMain: { flex: 1, gap: 4, minWidth: 0 },
   taskTitle: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
   name: { fontSize: 16, fontWeight: "600", color: "#111827" },
+  branch: { fontSize: 16, fontWeight: "800", color: "#c2410c" },
   taskStatus: {
     fontSize: 12,
     color: "#1d4ed8",

@@ -11,7 +11,7 @@ export function TaskRow(props: {
   onAct?: (action: "accept" | "complete") => void;
 }) {
   const { row } = props;
-  const meta = [row.createdLabel, row.branchName, props.showPriority ? row.priority : ""].filter(Boolean).join(" · ");
+  const meta = [row.createdLabel, row.serviceName, props.showPriority ? row.priority : ""].filter(Boolean).join(" · ");
   return (
     <View style={styles.taskRow}>
       <View style={styles.taskIdentity}>
@@ -26,7 +26,7 @@ export function TaskRow(props: {
       </View>
       <View style={styles.taskMain}>
         <View style={styles.taskTitle}>
-          <Text style={styles.name}>{row.serviceName}</Text>
+          <Text style={styles.taskBranch}>{row.branchName || "未分店"}</Text>
           <Text style={styles.taskStatus}>{row.statusName}</Text>
         </View>
         {meta ? (
