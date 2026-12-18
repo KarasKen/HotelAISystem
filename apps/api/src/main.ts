@@ -29,7 +29,7 @@ async function bootstrap() {
 
   app.use(
     json({
-      limit: "2mb",
+      limit: "12mb",
       type: (req) => {
         if (isVoiceDuplexPath(req as Request)) return false;
         const contentType = req.headers["content-type"] ?? "";

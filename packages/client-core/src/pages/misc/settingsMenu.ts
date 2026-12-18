@@ -45,10 +45,10 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
     items.push({ id: "rooms", title: "房间与设备", subtitle: null });
     items.push({
       id: "policy",
-      title: "服务类目与规矩",
+      title: "本店特色",
       subtitle: isVp
-        ? "副总总设置（承老板）· 管辖分店继承 · 类目/禁止/规矩"
-        : "AI 接单前先看：服务类目 · 禁止类目 · 酒店规矩",
+        ? "类目与规矩 · 副总知识库（承老板，管下级）"
+        : "服务类目 · 禁止类目 · 酒店规矩 · 本店信息知识库",
     });
   }
   if (isOwner) items.push({ id: "finance", title: "积分与余额", subtitle: null });
@@ -67,7 +67,7 @@ export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> 
   home: "工作台概览",
   org: "组织与账号",
   rooms: "房间与设备",
-  policy: "服务类目与规矩",
+  policy: "本店特色",
   finance: "积分与余额",
   recycle: "回收站",
   completed: "已完成内容库",

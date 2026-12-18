@@ -87,6 +87,17 @@ export class LlmService {
     );
   }
 
+  async completeJson(input: {
+    system: string;
+    user: string;
+    images?: string[];
+    timeoutMs?: number;
+    maxTokens?: number;
+  }) {
+    const provider = await this.resolveProvider();
+    return this.withTimeout(provider.completeJson(input), input.timeoutMs ?? 40_000);
+  }
+
   private async resolveProvider(): Promise<LlmProvider> {
     if (this.overrideProvider) return this.overrideProvider;
     try {

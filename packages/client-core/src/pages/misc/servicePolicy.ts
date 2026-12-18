@@ -231,9 +231,9 @@ export function useServicePolicy(session: Session, activeRegion = "all") {
   })();
 
   return {
-    title: "服务类目与规矩",
+    title: "本店特色",
     description:
-      "AI 回答客人、生成任务之前，会先对照这里：在服务类目里就下任务；是禁止类目就礼貌回绝；都不在，就礼貌告知并帮客人转达，同时生成一条说明情况的任务。",
+      "本店特色包含服务类目、禁止类目、酒店规矩，以及本店信息知识库。AI 回答客人、生成任务之前会先对照类目与规矩；问到酒店介绍和常问问题时，再按上级链调用知识库。",
     scopeText,
     baselineText: data ? `系统默认已提供：${data.baseline_services.join("、")}` : "",
     sections,

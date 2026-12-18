@@ -1,5 +1,5 @@
 import { Pressable, Text, TextInput, View } from "react-native";
-import { useServicePolicy, type Session } from "@hotel/client-core";
+import { KNOWLEDGE_FILE_ACCEPT, useHotelKnowledge, useServicePolicy, type Session } from "@hotel/client-core";
 import { miscStyles as s } from "./miscStyles";
 
 const KIND_COLOR = {
@@ -8,7 +8,121 @@ const KIND_COLOR = {
   rule: { bg: "#eef1f6", fg: "#33415c" },
 } as const;
 
-/** 服务类目 / 禁止类目 / 酒店规矩（老板、经理维护），标签方式管理：输入回车添加，点 × 删除 */
+function pickKnowledgeFile(onReady: (name: string, dataUrl: string) => void, onError: (message: string) => void) {
+  if (typeof document === "undefined") {
+    onError("当前环境请先用粘贴文本或网页链接");
+    return;
+  }
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = KNOWLEDGE_FILE_ACCEPT;
+  input.onchange = () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.size > 6 * 1024 * 1024) {
+      onError("文件请小于 6MB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      if (!result) onError("文件读取失败");
+      else onReady(file.name, result);
+    };
+    reader.onerror = () => onError("文件读取失败");
+    reader.readAsDataURL(file);
+  };
+  input.click();
+}
+
+function HotelKnowledgePanel(props: { session: Session; activeRegion?: string | undefined }) {
+  const kb = useHotelKnowledge(props.session, props.activeRegion);
+  return (
+    <View style={{ gap: 8, marginTop: 16 }}>
+      <Text style={s.sectionTitle}>{kb.title}</Text>
+      <Text style={s.muted}>{kb.hint}</Text>
+      {kb.canCompose ? (
+        <Text style={s.muted}>每次整理生成一条记录。可上传文本、图片、PDF、Word、Excel、PPT、思维导图，或填网页链接。</Text>
+      ) : null}
+      {kb.canCompose ? (
+        <Pressable
+          style={s.buttonGhost}
+          onPress={() => pickKnowledgeFile(kb.setFile, () => undefined)}
+        >
+          <Text style={s.buttonGhostText}>{kb.fileName ? `已选 ${kb.fileName}` : "上传文件"}</Text>
+        </Pressable>
+      ) : null}
+      {kb.error ? <Text style={s.error}>{kb.error}</Text> : null}
+      {kb.notice ? <Text style={s.muted}>{kb.notice}</Text> : null}
+      {kb.canCompose ? (
+      <>
+      <TextInput
+        style={[s.input, { minHeight: 96 }]}
+        multiline
+        value={kb.text}
+        placeholder="粘贴酒店介绍、特色，或客人常问问题的答案"
+        onChangeText={kb.setText}
+      />
+      <TextInput
+        style={s.input}
+        value={kb.url}
+        placeholder="网页链接 https://"
+        autoCapitalize="none"
+        onChangeText={kb.setUrl}
+      />
+      <Pressable
+        style={[s.buttonGhost, kb.canSubmit ? null : s.buttonDisabled]}
+        disabled={!kb.canSubmit}
+        onPress={() => void kb.submit()}
+      >
+        <Text style={s.buttonGhostText}>{kb.busy ? "整理中…" : "整理进知识库"}</Text>
+      </Pressable>
+      </>
+      ) : null}
+      <Text style={s.sectionTitle}>生成记录</Text>
+      {kb.records.length === 0 ? <Text style={s.muted}>还没有生成记录。</Text> : null}
+      {kb.records.map((record) => (
+        <View key={record.id} style={{ gap: 4 }}>
+          <Pressable onPress={() => void kb.openSource(record.id)}>
+            <Text style={s.settingsItemTitle}>{record.timeText}</Text>
+            <Text style={s.muted}>
+              {record.scopeText ? `${record.scopeText} · ` : ""}
+              {record.fileLabel ? `文件：${record.fileLabel}` : record.title}
+            </Text>
+            <Text style={s.muted}>{record.summary}</Text>
+          </Pressable>
+          {record.can_delete ? (
+            <Pressable onPress={() => void kb.removeSource(record.id)}>
+              <Text style={s.link}>删除</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ))}
+      {kb.preview ? (
+        <View style={{ gap: 6 }}>
+          <Pressable onPress={kb.closePreview}>
+            <Text style={s.link}>← 返回记录列表</Text>
+          </Pressable>
+          <Text style={s.sectionTitle}>{kb.preview.timeText}</Text>
+          {kb.preview.fileName ? <Text style={s.muted}>文件：{kb.preview.fileName}</Text> : null}
+          {kb.preview.text ? <Text style={s.muted}>{kb.preview.text}</Text> : null}
+          <Text style={s.sectionTitle}>这次产出的知识点</Text>
+          {kb.preview.facts.length === 0 ? <Text style={s.muted}>这条记录没有留下知识点。</Text> : null}
+          {kb.preview.facts.map((fact) => (
+            <Text key={fact.id} style={s.muted}>{fact.line}</Text>
+          ))}
+          {kb.preview.canDelete ? (
+            <Pressable onPress={() => void kb.removeSource(kb.preview!.id)}>
+              <Text style={s.link}>删除这条记录</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** 本店特色：服务类目 / 禁止类目 / 酒店规矩 / 本店信息知识库 */
 export function ServicePolicyPage(props: { session: Session; activeRegion?: string | undefined }) {
   const state = useServicePolicy(props.session, props.activeRegion);
   return (
@@ -78,6 +192,7 @@ export function ServicePolicyPage(props: { session: Session; activeRegion?: stri
           </View>
         );
       })}
+      <HotelKnowledgePanel session={props.session} activeRegion={props.activeRegion} />
     </View>
   );
 }

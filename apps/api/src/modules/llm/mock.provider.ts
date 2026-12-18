@@ -48,4 +48,18 @@ export class MockLlmProvider implements LlmProvider {
   async replyNeedsStaffTask(): Promise<boolean> {
     return false;
   }
+
+  async completeJson(input: { user: string; images?: string[] }): Promise<string> {
+    const bits = input.user
+      .split(/[。！？\n]/)
+      .map((line) => line.replace(/^请整理下面的酒店资料：/, "").trim())
+      .filter((line) => line.length >= 4)
+      .slice(0, 8);
+    const facts = bits.length
+      ? bits.map((line) => ({ subject: "本店", predicate: "资料", object: line.slice(0, 180), note: "" }))
+      : input.images?.length
+        ? [{ subject: "本店", predicate: "图片资料", object: "已收到图片，待接入视觉模型后细化", note: "" }]
+        : [];
+    return JSON.stringify({ facts });
+  }
 }

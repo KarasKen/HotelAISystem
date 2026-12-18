@@ -14,7 +14,7 @@ route 只能是三选一：
 - chitchat：闲聊/问候/玩笑，不通知任何人，你直接自然回复。
 - room_service：客人需要客房侧履约（送水、清扫、送餐、报修、换用品等），系统会通知经理并生成任务。
 - relay：客人有问题/诉求要转达给酒店工作人员（问政策、投诉、找人、本店没提供过的服务等），系统会把原话发给经理，由经理聊天回复后你再转述。
-coverage 只能是：listed（属于本分店可提供的服务类目）/ unlisted（本店没登记过的服务）/ forbidden（明令禁止或违反酒店规矩）/ na（与服务无关）。系统消息里会给出「本分店服务设置」，必须先对照再判断。
+coverage 只能是：listed（属于本分店可提供的服务类目）/ unlisted（本店没登记过的服务）/ forbidden（明令禁止或违反酒店规矩）/ na（与服务无关）。系统消息里会给出「本分店服务设置」，必须先对照再判断。若同时给出「本店信息知识库」，客人问特色、介绍、设施或常见问题时，优先依据知识库回答，不要编造清单里没有的细节。
 客人提出任何要你办的事，都不能当闲聊：凡是你回答“已安排/马上送/已通知”，route 必须是 room_service 或 relay。
 紧急/安全/医疗放入 risk_flags，route 用 relay。
 reply_text=对客自然短句、语气礼貌；staff_summary=给经理看的一句话摘要。禁止输出固定菜单式话术。`;
@@ -151,6 +151,62 @@ export class OpenAiCompatProvider implements LlmProvider {
         );
       }
       throw new LlmRecoverableError(`${this.name} request failed`, error);
+    }
+  }
+
+  async completeJson(input: {
+    system: string;
+    user: string;
+    images?: string[];
+    timeoutMs?: number;
+    maxTokens?: number;
+  }): Promise<string> {
+    if (!this.opts.apiKey || !this.opts.model) {
+      throw new LlmRecoverableError(`${this.name} model not configured`);
+    }
+    const base = this.opts.baseUrl.replace(/\/$/, "");
+    const url = `${base}/chat/completions`;
+    const timeoutMs = input.timeoutMs ?? 40_000;
+    const userContent = input.images?.length
+      ? [
+          { type: "text", text: input.user || "请阅读图片中的酒店资料。" },
+          ...input.images.slice(0, 2).map((image) => ({ type: "image_url", image_url: { url: image } })),
+        ]
+      : input.user;
+    const body: Record<string, unknown> = {
+      model: this.opts.model,
+      temperature: 0.1,
+      max_tokens: input.maxTokens ?? 1800,
+      stream: false,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: input.system },
+        { role: "user", content: userContent },
+      ],
+    };
+    if (this.opts.disableThinking !== false) body.thinking = { type: "disabled" };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await arkFetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.opts.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new LlmRecoverableError(`${this.name} HTTP ${res.status}: ${text.slice(0, 240)}`);
+      }
+      const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const content = json.choices?.[0]?.message?.content ?? "";
+      if (!content.trim()) throw new LlmRecoverableError(`${this.name} empty completion`);
+      return content;
+    } finally {
+      clearTimeout(timer);
     }
   }
 

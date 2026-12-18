@@ -44,6 +44,14 @@ export interface LlmProvider {
     reply: string;
     timeoutMs?: number;
   }): Promise<boolean>;
+  /** 通用 JSON 补全（知识图谱等）。images 为 data URL。 */
+  completeJson(input: {
+    system: string;
+    user: string;
+    images?: string[];
+    timeoutMs?: number;
+    maxTokens?: number;
+  }): Promise<string>;
 }
 
 export class LlmRecoverableError extends Error {

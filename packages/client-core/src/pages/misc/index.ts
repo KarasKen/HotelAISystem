@@ -9,3 +9,4 @@ export * from "./tasks";
 export * from "./chatList";
 export * from "./settingsMenu";
 export * from "./servicePolicy";
+export * from "./hotelKnowledge";

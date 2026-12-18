@@ -18,6 +18,7 @@ import { LlmModule } from "./modules/llm/llm.module";
 import { SystemSettingsModule } from "./modules/system-settings/system-settings.module";
 import { NotificationModule } from "./modules/notification/notification.module";
 import { RealtimeModule } from "./modules/realtime/realtime.module";
+import { HotelKnowledgeModule } from "./modules/hotel-knowledge/hotel-knowledge.module";
 import { ServicePolicyModule } from "./modules/service-policy/service-policy.module";
 import { ServiceCatalogModule } from "./modules/service-catalog/service-catalog.module";
 import { SlaModule } from "./modules/sla/sla.module";
@@ -50,6 +51,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     SystemSettingsModule,
     AiAvatarModule,
     ServicePolicyModule,
+    HotelKnowledgeModule,
     ConversationModule,
     AiOrchestrationModule,
     NotificationModule,

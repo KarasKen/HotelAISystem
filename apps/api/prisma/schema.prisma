@@ -894,3 +894,66 @@ model ServicePolicy {
   @@index([hotelId, vpAccountId, kind])
   @@map("service_policies")
 }
+
+/// 本店信息知识库原始资料。三层分开存：老板（branch/vp 皆空）、副总（vp_account_id）、经理分店（branch_id）。
+model HotelKnowledgeSource {
+  id                 String   @id @default(cuid())
+  hotelOwnerId       String   @map("hotel_owner_id")
+  hotelId            String   @map("hotel_id")
+  branchId           String?  @map("branch_id")
+  vpAccountId        String?  @map("vp_account_id")
+  /// text | file | image | pdf | url
+  sourceKind         String   @map("source_kind")
+  title              String
+  /// supplement | replace
+  mode               String
+  /// ready | failed
+  status             String   @default("ready")
+  error              String   @default("")
+  rawExcerpt         String   @default("") @map("raw_excerpt") @db.Text
+  originalName       String   @default("") @map("original_name")
+  mime               String   @default("")
+  originalData       Bytes?   @map("original_data")
+  createdByAccountId String   @map("created_by_account_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@index([hotelId, branchId, vpAccountId, createdAt])
+  @@map("hotel_knowledge_sources")
+}
+
+/// 二次整理后的知识图谱三元组。同层 subject+predicate 冲突时，补充上传用新事实替换旧事实。
+model HotelKnowledgeFact {
+  id           String   @id @default(cuid())
+  hotelOwnerId String   @map("hotel_owner_id")
+  hotelId      String   @map("hotel_id")
+  branchId     String?  @map("branch_id")
+  vpAccountId  String?  @map("vp_account_id")
+  sourceId     String?  @map("source_id")
+  subject      String
+  predicate    String
+  objectText   String   @map("object_text") @db.Text
+  note         String   @default("")
+  fingerprint  String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([hotelId, branchId, vpAccountId, active])
+  @@index([hotelId, fingerprint, active])
+  @@map("hotel_knowledge_facts")
+}
+
+/// 由某次上传产出的向量。删除原文件时连同对应知识图谱一起删掉。
+model HotelKnowledgeVector {
+  id        String   @id @default(cuid())
+  hotelId   String   @map("hotel_id")
+  sourceId  String   @map("source_id")
+  factId    String?  @map("fact_id")
+  chunk     String   @db.Text
+  embedding Json
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([sourceId])
+  @@index([factId])
+  @@index([hotelId, sourceId])
+  @@map("hotel_knowledge_vectors")
+}

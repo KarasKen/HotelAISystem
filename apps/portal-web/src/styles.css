@@ -1291,3 +1291,17 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 .policy-tag button:hover { background: rgba(0, 0, 0, 0.1); }
 .policy-add { display: flex; gap: 8px; }
 .policy-add input { flex: 1; min-width: 0; }
+.kb-upload {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0;
+  font-weight: 600;
+}
+.kb-upload input[type="file"] {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  border: 1px dashed #1f3b57;
+  border-radius: 10px;
+  background: #f7f9fc;
+}

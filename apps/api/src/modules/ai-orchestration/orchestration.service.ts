@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AccountRole, AiKind } from "@hotel/domain";
 import { PrismaService } from "../../prisma/prisma.service";
+import { HotelKnowledgeService } from "../hotel-knowledge/hotel-knowledge.service";
 import { ServicePolicyService, type BranchPolicy } from "../service-policy/service-policy.service";
 import { GuestStayChatService } from "./guest-stay-chat.service";
 import { IntentPipeline } from "./intent.pipeline";
@@ -24,6 +25,7 @@ export class OrchestrationService {
     private readonly guestStayChat: GuestStayChatService,
     private readonly prisma: PrismaService,
     private readonly policies: ServicePolicyService,
+    private readonly hotelKnowledge: HotelKnowledgeService,
     private readonly llm: LlmService,
   ) {}
 
@@ -171,13 +173,25 @@ export class OrchestrationService {
       };
     }
 
+    const knowledgeContext =
+      aiProfile?.kind === AiKind.BROADCAST
+        ? ""
+        : await this.hotelKnowledge.promptForBranch(input.hotel_id, input.branch_id).catch((error: unknown) => {
+            this.logger.warn(
+              `load hotel knowledge failed: ${error instanceof Error ? error.message : "unknown"}`,
+            );
+            return "";
+          });
+    const policyContext =
+      aiProfile?.kind === AiKind.FRONT_DESK || aiProfile?.kind === AiKind.BROADCAST
+        ? ""
+        : this.policies.buildPromptContext(policy);
+    const modelContext = [policyContext, knowledgeContext].filter(Boolean).join("\n\n");
     const intent = await this.intent.recognize({
       hotel_id: input.hotel_id,
       text: input.text,
       prior_slots: input.prior_slots,
-      ...(aiProfile?.kind === AiKind.FRONT_DESK || aiProfile?.kind === AiKind.BROADCAST
-        ? {}
-        : { policy_context: this.policies.buildPromptContext(policy) }),
+      ...(modelContext ? { policy_context: modelContext } : {}),
       onReplyDelta: input.onReplyDelta,
     });
     const { timing: intentTiming, route: rawRoute, staff_summary, coverage, ...intentBody } = intent;
