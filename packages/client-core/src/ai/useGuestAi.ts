@@ -39,6 +39,15 @@ export type UseGuestAiOptions = {
 
 type SpeakerHandle = Awaited<ReturnType<typeof createStreamingSpeaker>>;
 
+/** 听到的字就是正在播的那句，不当成客人开口。 */
+function isPlaybackEcho(heard: string, spoken: string): boolean {
+  const a = heard.replace(/[\s，。！？、,.!?]/g, "");
+  const b = spoken.replace(/[\s，。！？、,.!?]/g, "");
+  if (a.length < 4 || b.length < 4) return false;
+  if (b.includes(a)) return true;
+  return a.length >= 6 && b.startsWith(a.slice(0, 6));
+}
+
 type StaffReplyResponse = {
   items?: Array<{
     message_id: string;
@@ -97,6 +106,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const speakerRef = useRef<SpeakerHandle | null>(null);
   const turnAbortRef = useRef<AbortController | null>(null);
   const aiSpeakingRef = useRef(false);
+  /** 正在播的原文，用来分辨回声和客人新说的话 */
+  const speakingTextRef = useRef("");
   const activeTurnIdRef = useRef<string | null>(null);
   const gateRef = useRef<DuplexGate | null>(null);
   const playbackAbortRef = useRef<AbortController | null>(null);
@@ -402,6 +413,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
         staffSpeakChainRef.current = staffSpeakChainRef.current
           .then(async () => {
             if (!voiceEnabledRef.current) return undefined;
+            speakingTextRef.current = item.body;
             const ac = playbackCtlRef.current.start();
             try {
               return await speakTextStream({
@@ -504,6 +516,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     }
     speakerRef.current = null;
     aiSpeakingRef.current = false;
+    speakingTextRef.current = "";
     setSpeaking(false);
     if (reason === "barge" && turnId) {
       setTurns((rows) =>
@@ -576,6 +589,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
           if (event.event === "delta") {
             const replyText = (event.data as { reply_text?: string } | null)?.reply_text;
             if (!replyText || abort.signal.aborted) return;
+            speakingTextRef.current = replyText;
             setTurns((rows) =>
               rows.map((row) => (row.id === thinkingId ? { ...row, body: replyText } : row)),
             );
@@ -591,6 +605,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       if (outcome.error) throw new Error(outcome.error);
       if (!outcome.done) throw new Error("流式响应未完成");
       const reply = replyFromDone(outcome.done);
+      speakingTextRef.current = reply;
       setTurns((rows) =>
         rows.map((row) => (row.id === thinkingId ? { ...row, body: reply } : row)),
       );
@@ -655,8 +670,11 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     // 尾包单字/纯标点不自动发送，避免打断正在播的回复
     if (isTrivialUtterance(content)) return;
     if (content === lastAutoSentRef.current && !unsentRef.current.text) return;
-    // 扬声器正在出声，或刚播完的冷却里：这句先藏着，不当成用户开口
-    if (gate().observeUtterance(content, Date.now()) === "stash") return;
+    if (gate().observeUtterance(content, Date.now()) === "stash") {
+      // 播报中的回声丢掉。客人新说的一句则马上停播，再交给发送。
+      if (isPlaybackEcho(content, speakingTextRef.current)) return;
+      interruptAi("barge");
+    }
     setText("");
     scheduleHandover(content);
   }
