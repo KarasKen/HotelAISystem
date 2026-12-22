@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
   Image,
   NativeScrollEvent,
@@ -15,9 +15,11 @@ import {
   buildChatTimelineRows,
   useAiAvatarImages,
   useChatMessageWindow,
+  useChatStickState,
   useGuestAi,
   type Session,
 } from "@hotel/client-core";
+import { chatListNearBottom, pinChatScrollView, readChatScrollMetrics } from "./chat/pinScroll";
 
 /** 对客 AI 单页（移动端）：逻辑全在 client-core 的 useGuestAi，这里只负责布局与渲染 */
 export function GuestAiSurface(props: {
@@ -38,7 +40,7 @@ export function GuestAiSurface(props: {
   const notice = ai.currentNotice;
   const art = useAiAvatarImages(props.avatarId);
   const listRef = useRef<ScrollView>(null);
-  const stickRef = useRef(true);
+  const stick = useChatStickState();
   const expandingRef = useRef(false);
   const contentHeightRef = useRef(0);
   const threadKey = `${props.session.accountId}:${props.session.roomId ?? ""}:${props.stayOpen ? "open" : "closed"}`;
@@ -48,20 +50,57 @@ export function GuestAiSurface(props: {
     [ai.turns, windowed.visibleStart],
   );
   const lastId = ai.turns[ai.turns.length - 1]?.id ?? "";
+  const lastBody = ai.turns[ai.turns.length - 1]?.body ?? "";
+
+  function pinBottom(animated: boolean) {
+    const height = pinChatScrollView(listRef.current, animated);
+    if (height > 0) stick.noteHeight(height);
+  }
+
+  function pinBottomSoon() {
+    pinBottom(false);
+    requestAnimationFrame(() => pinBottom(false));
+    setTimeout(() => {
+      if (stick.stickRef.current || chatListNearBottom(listRef.current)) pinBottom(false);
+    }, 80);
+  }
+
+  function keepStickIfNearBottom() {
+    if (stick.stickRef.current) return true;
+    if (!chatListNearBottom(listRef.current)) return false;
+    stick.forceStick();
+    return true;
+  }
 
   useEffect(() => {
-    stickRef.current = true;
-    listRef.current?.scrollToEnd({ animated: false });
+    stick.resetStick();
+    pinBottom(false);
   }, [threadKey]);
 
+  useLayoutEffect(() => {
+    if (!keepStickIfNearBottom()) return;
+    pinBottomSoon();
+  }, [lastId, lastBody, rows.length]);
+
   useEffect(() => {
-    if (!stickRef.current) return;
-    listRef.current?.scrollToEnd({ animated: true });
-  }, [lastId, rows.length]);
+    const node = (listRef.current as unknown as { getScrollableNode?: () => Element } | null)?.getScrollableNode?.();
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (keepStickIfNearBottom()) pinBottom(false);
+    });
+    ro.observe(node);
+    if (node.firstElementChild) ro.observe(node.firstElementChild);
+    return () => ro.disconnect();
+  }, [threadKey, lastId, lastBody, rows.length]);
 
   function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    stickRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80;
+    const metrics = readChatScrollMetrics(listRef.current, {
+      scrollTop: contentOffset.y,
+      scrollHeight: contentSize.height,
+      clientHeight: layoutMeasurement.height,
+    });
+    stick.onScrollMetrics(metrics.scrollTop, metrics.scrollHeight, metrics.clientHeight);
     if (contentOffset.y < 36 && windowed.hasOlder && !expandingRef.current) {
       expandingRef.current = true;
       contentHeightRef.current = contentSize.height;
@@ -73,8 +112,8 @@ export function GuestAiSurface(props: {
   }
 
   function sendAndStick() {
-    stickRef.current = true;
-    void ai.send().then(() => listRef.current?.scrollToEnd({ animated: true }));
+    stick.forceStick();
+    void ai.send().then(() => pinBottom(true));
   }
 
   return (
@@ -106,7 +145,10 @@ export function GuestAiSurface(props: {
               contentHeightRef.current = 0;
               return;
             }
-            if (stickRef.current) listRef.current?.scrollToEnd({ animated: false });
+            // 先贴底再记高度。若先记下新高度，随后的滚动事件会以为没长高，
+            // 气泡又高于 80px 时，就会把“正在看最新消息”误判成已经离开底部。
+            if (keepStickIfNearBottom()) pinBottom(false);
+            else stick.noteHeight(height);
           }}
         >
           {windowed.hasOlder ? <Text style={styles.chatStamp}>上滑查看更早消息</Text> : null}

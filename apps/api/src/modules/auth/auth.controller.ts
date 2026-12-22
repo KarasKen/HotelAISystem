@@ -38,8 +38,8 @@ export class AuthController {
 </head>
 <body>
   <header>
-    <h1>酒店账号测试</h1>
-    <p id="summary">正在登录这个酒店的全部账号…</p>
+    <h1 id="heading">酒店账号测试</h1>
+    <p id="summary">正在登录这个酒店的账号…</p>
   </header>
   <main id="board" class="grid"></main>
   <script>
@@ -52,15 +52,31 @@ export class AuthController {
       ai: "AI",
     };
     const aiKindLabel = { room: "客房 AI", front_desk: "前台 AI", broadcast: "播报 AI" };
-    const owner = new URLSearchParams(location.search).get("owner_login") || "jd01@qq.com";
+    const params = new URLSearchParams(location.search);
+    const owner = params.get("owner_login") || "jd01@qq.com";
+    const group = params.get("group") || "all";
+    const groupLabel = group === "human" ? "真人账号" : group === "ai" ? "AI 账号" : "全部账号";
     const board = document.getElementById("board");
     const summary = document.getElementById("summary");
+    const heading = document.getElementById("heading");
+    heading.textContent = groupLabel + "测试";
     fetch("/v1/auth/quick-accounts?owner_login=" + encodeURIComponent(owner))
       .then((res) => { if (!res.ok) throw new Error("账号列表读取失败"); return res.json(); })
       .then((data) => {
-        const accounts = data.accounts || [];
-        summary.textContent = owner + " 下共 " + accounts.length + " 个账号，已在同一窗口平铺。";
-        document.title = owner + " 酒店账号";
+        const accounts = (data.accounts || []).filter((account) => {
+          if (group === "human") return account.role !== "ai";
+          if (group === "ai") return account.role === "ai";
+          return true;
+        });
+        summary.textContent = owner + " 下 " + groupLabel + " 共 " + accounts.length + " 个，已在本窗口平铺。";
+        document.title = owner + " " + groupLabel;
+        if (accounts.length === 0) {
+          const box = document.createElement("p");
+          box.className = "error";
+          box.textContent = "这个分组下没有可登录账号。";
+          board.appendChild(box);
+          return;
+        }
         for (const account of accounts) {
           const tile = document.createElement("section");
           tile.className = "tile";
@@ -71,7 +87,7 @@ export class AuthController {
           title.textContent = account.display_name + " · " + roleText + " · " + account.login_name;
           const frame = document.createElement("iframe");
           frame.title = account.display_name + " " + account.login_name;
-          // 统一 App（8081）手机排版；麦克风交给 iframe + 快速登录 Chrome 预授权。
+          // 统一 App（8081）手机排版；麦克风交给 iframe + 快速登录浏览器预授权。
           // 用 127.0.0.1 不用 localhost：重启后 localhost 常走 ::1 / 代理，iframe 会一直转圈。
           frame.allow = "microphone; autoplay; clipboard-write";
           frame.src = "http://127.0.0.1:8081/?quick_account=" + encodeURIComponent(account.account_id) + "&quick_view=settings&_=" + Date.now();

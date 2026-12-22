@@ -142,6 +142,7 @@ export class ChatMessagesService {
         branch_id: conv.branchId,
         created_by_admin_id: conv.createdByAdminId,
         conversation_id: conv.id,
+        account_ids: [...new Set(conv.members.map((member) => member.accountId).filter(Boolean))],
         payload: {
           conversation_id: conv.id,
           message_id: created.id,

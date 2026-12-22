@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { ChatModule } from "../chat/chat.module";
+import { RealtimeModule } from "../realtime/realtime.module";
 import { KnowledgeModule } from "../knowledge/knowledge.module";
 import { ServiceCatalogModule } from "../service-catalog/service-catalog.module";
 import { HotelKnowledgeModule } from "../hotel-knowledge/hotel-knowledge.module";
@@ -14,7 +15,14 @@ import { StaffBridgeService } from "./staff-bridge.service";
 import { TaskDraftService } from "./task-draft/task-draft.service";
 
 @Module({
-  imports: [ServiceCatalogModule, ServicePolicyModule, HotelKnowledgeModule, KnowledgeModule, ChatModule],
+  imports: [
+    ServiceCatalogModule,
+    ServicePolicyModule,
+    HotelKnowledgeModule,
+    KnowledgeModule,
+    ChatModule,
+    RealtimeModule,
+  ],
   controllers: [OrchestrationController],
   providers: [
     IntentPipeline,

@@ -5,6 +5,7 @@ import {
   buildChatTimelineRows,
   formatVoiceDurationLabel,
   useChatMessageWindow,
+  useChatStickState,
   useChatVoicePlayback,
   type ChatWorkspace,
 } from "@hotel/client-core";
@@ -14,8 +15,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   const header = ws.chatHeader;
   const stay = ws.stayCommands;
   const listRef = useRef<HTMLDivElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const stickRef = useRef(true);
+  const stick = useChatStickState();
   const recorderRef = useRef<ChatVoiceRecorder | null>(null);
   const armingRef = useRef(false);
   const [recording, setRecording] = useState(false);
@@ -28,16 +28,37 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     [ws.messages, windowed.visibleStart],
   );
   const lastId = ws.messages[ws.messages.length - 1]?.id ?? "";
+  const lastBody = ws.messages[ws.messages.length - 1]?.body ?? "";
+
+  function pinBottom() {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    stick.noteHeight(el.scrollHeight);
+  }
 
   useLayoutEffect(() => {
-    if (!stickRef.current) return;
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [lastId, rows.length]);
+    if (!stick.stickRef.current) return;
+    pinBottom();
+    requestAnimationFrame(pinBottom);
+  }, [lastId, lastBody, rows.length]);
 
   useEffect(() => {
-    stickRef.current = true;
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    stick.resetStick();
+    pinBottom();
+    requestAnimationFrame(pinBottom);
   }, [threadKey]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (stick.stickRef.current) pinBottom();
+    });
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    return () => ro.disconnect();
+  }, [threadKey, lastId, lastBody, rows.length]);
 
   useEffect(() => {
     if (!recording) return;
@@ -59,7 +80,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   function onScroll() {
     const el = listRef.current;
     if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stick.onScrollMetrics(el.scrollTop, el.scrollHeight, el.clientHeight);
     if (el.scrollTop < 40 && windowed.hasOlder) {
       const prevHeight = el.scrollHeight;
       const prevTop = el.scrollTop;
@@ -73,8 +94,8 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   }
 
   function stickBottom() {
-    stickRef.current = true;
-    requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: "end" }));
+    stick.forceStick();
+    requestAnimationFrame(pinBottom);
   }
 
   async function beginRecord() {
@@ -193,7 +214,6 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
           ),
         )}
         {ws.messages.length === 0 ? <p className="muted">还没有消息。可以在这里沟通任务。</p> : null}
-        <div ref={bottomRef} />
       </div>
       {header.canSend ? (
         <form

@@ -11,6 +11,7 @@ import {
 } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { PrismaService } from "../../prisma/prisma.service";
+import { RealtimeGateway } from "../realtime/realtime.gateway";
 
 export type StayContext = {
   /** 有绑房住次时为 stay id；仅「开放服务」无住次时为 null */
@@ -35,7 +36,10 @@ function guestAiPeerKey(ctx: StayContext): string {
  */
 @Injectable()
 export class GuestStayChatService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeGateway,
+  ) {}
 
   async resolveRoomId(actor: AuthPrincipal, roomId?: string | null): Promise<string | null> {
     if (roomId) return roomId;
@@ -264,7 +268,55 @@ export class GuestStayChatService {
       where: { id: conversationId },
       data: { lastMessageAt: message.createdAt },
     });
+    await this.publishChatUpdated(ctx, conversationId, message.id, [aiAccountId]);
     return message;
+  }
+
+  /** 客人刚开口就落盘并推给同一账号的其他登录端，不必等整段 AI 回复写完 */
+  async persistGuestUtterance(
+    actor: AuthPrincipal,
+    input: {
+      hotel_id: string;
+      branch_id: string;
+      room_id?: string | null;
+      guest_text: string;
+      client_message_id?: string;
+    },
+  ): Promise<{ conversation_id: string; stay_id: string | null; guest_message_id: string } | null> {
+    const ctx = await this.resolveActiveStay(actor, input.room_id);
+    if (!ctx) return null;
+
+    const aiAccountId =
+      actor.role === AccountRole.AI || actor.role === AccountRole.GUEST
+        ? await this.resolveAiAccountId(actor, ctx)
+        : actor.account_id;
+    if (!aiAccountId) return null;
+
+    const conversation = await this.ensureGuestAiConversation(ctx, aiAccountId);
+    const baseId = input.client_message_id?.trim() || randomUUID();
+    const guestMessage = await this.createMessageIdempotent({
+      conversationId: conversation.id,
+      hotelOwnerId: ctx.hotel_owner_id,
+      hotelId: ctx.hotel_id,
+      branchId: ctx.branch_id,
+      senderType: MessageSenderType.GUEST,
+      senderAccountId: actor.role === AccountRole.GUEST ? actor.account_id : null,
+      clientMessageId: `${baseId}:guest`,
+      body: input.guest_text,
+    });
+    await this.prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { lastMessageAt: guestMessage.createdAt },
+    });
+    await this.publishChatUpdated(ctx, conversation.id, guestMessage.id, [
+      aiAccountId,
+      actor.account_id,
+    ]);
+    return {
+      conversation_id: conversation.id,
+      stay_id: ctx.stay_id,
+      guest_message_id: guestMessage.id,
+    };
   }
 
   async persistTurn(
@@ -323,12 +375,50 @@ export class GuestStayChatService {
       data: { lastMessageAt: aiMessage.createdAt },
     });
 
+    await this.publishChatUpdated(ctx, conversation.id, aiMessage.id, [
+      aiAccountId,
+      actor.account_id,
+    ]);
+
     return {
       conversation_id: conversation.id,
       stay_id: ctx.stay_id,
       guest_message_id: guestMessage.id,
       ai_message_id: aiMessage.id,
     };
+  }
+
+  private async publishChatUpdated(
+    ctx: StayContext,
+    conversationId: string,
+    messageId: string,
+    extraAccountIds: Array<string | null | undefined>,
+  ) {
+    const members = await this.prisma.conversationMember.findMany({
+      where: { conversationId },
+      select: { accountId: true },
+    });
+    const accountIds = [
+      ...new Set(
+        [...members.map((row) => row.accountId), ...extraAccountIds].filter(
+          (id): id is string => Boolean(id),
+        ),
+      ),
+    ];
+    this.realtime.publish({
+      event_id: `guest_msg_${messageId}`,
+      type: "chat.message.created",
+      occurred_at: new Date().toISOString(),
+      hotel_id: ctx.hotel_id,
+      branch_id: ctx.branch_id,
+      conversation_id: conversationId,
+      account_ids: accountIds,
+      payload: {
+        conversation_id: conversationId,
+        message_id: messageId,
+        branch_id: ctx.branch_id,
+      },
+    });
   }
 
   async listActiveHistory(
@@ -475,6 +565,15 @@ export class GuestStayChatService {
         },
       });
       if (existing) return existing;
+    } else {
+      // 客房气泡 sender 可为空，库唯一键挡不住重复，按会话+客户端 id 幂等
+      const existing = await this.prisma.message.findFirst({
+        where: {
+          conversationId: input.conversationId,
+          clientMessageId: input.clientMessageId,
+        },
+      });
+      if (existing) return existing;
     }
 
     try {
@@ -493,6 +592,13 @@ export class GuestStayChatService {
       });
     } catch {
       if (!input.senderAccountId) {
+        const again = await this.prisma.message.findFirst({
+          where: {
+            conversationId: input.conversationId,
+            clientMessageId: input.clientMessageId,
+          },
+        });
+        if (again) return again;
         throw new PersistenceError(ErrorReasonCode.CONFLICT, "Message create failed");
       }
       const again = await this.prisma.message.findUnique({

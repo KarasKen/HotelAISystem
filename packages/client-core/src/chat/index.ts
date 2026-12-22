@@ -15,6 +15,12 @@ export {
 } from "./timeline";
 export type { ChatTimelineRow } from "./timeline";
 export {
+  CHAT_NEAR_BOTTOM_PX,
+  chatNearBottom,
+  nextChatStick,
+  useChatStickState,
+} from "./stickBottom";
+export {
   CHAT_VOICE_BITRATE,
   CHAT_VOICE_MAX_MS,
   CHAT_VOICE_MIN_MS,

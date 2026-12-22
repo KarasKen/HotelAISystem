@@ -4,6 +4,7 @@ import {
   buildChatTimelineRows,
   useAiAvatarImages,
   useChatMessageWindow,
+  useChatStickState,
   useGuestAi,
   type Session,
 } from "@hotel/client-core";
@@ -27,8 +28,7 @@ export function GuestAiSurface(props: {
   const notice = ai.currentNotice;
   const art = useAiAvatarImages(props.avatarId);
   const listRef = useRef<HTMLDivElement>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
-  const stickRef = useRef(true);
+  const stick = useChatStickState();
   const threadKey = `${props.session.accountId}:${props.session.roomId ?? ""}:${props.stayOpen ? "open" : "closed"}`;
   const windowed = useChatMessageWindow(ai.turns.length, threadKey);
   const rows = useMemo(
@@ -36,21 +36,60 @@ export function GuestAiSurface(props: {
     [ai.turns, windowed.visibleStart],
   );
   const lastId = ai.turns[ai.turns.length - 1]?.id ?? "";
+  const lastBody = ai.turns[ai.turns.length - 1]?.body ?? "";
+
+  function pinBottom() {
+    const el = listRef.current;
+    if (el && el.scrollHeight > el.clientHeight + 1) {
+      el.scrollTop = el.scrollHeight;
+      stick.noteHeight(el.scrollHeight);
+    }
+    const doc = document.documentElement;
+    if (doc.scrollHeight > window.innerHeight + 1) {
+      window.scrollTo(0, doc.scrollHeight);
+      stick.noteHeight(doc.scrollHeight);
+    }
+  }
 
   useLayoutEffect(() => {
-    if (!stickRef.current) return;
-    bottomRef.current?.scrollIntoView({ block: "end" });
-  }, [lastId, rows.length]);
+    if (!stick.stickRef.current) return;
+    pinBottom();
+    requestAnimationFrame(pinBottom);
+  }, [lastId, lastBody, rows.length]);
 
   useEffect(() => {
-    stickRef.current = true;
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    stick.resetStick();
+    pinBottom();
+    requestAnimationFrame(pinBottom);
   }, [threadKey]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (stick.stickRef.current) pinBottom();
+    });
+    ro.observe(el);
+    for (const child of Array.from(el.children)) ro.observe(child);
+    return () => ro.disconnect();
+  }, [threadKey, lastId, lastBody, rows.length]);
+
+  useEffect(() => {
+    function onWinScroll() {
+      const el = listRef.current;
+      if (el && el.scrollHeight > el.clientHeight + 1) return;
+      stick.onScrollMetrics(window.scrollY, document.documentElement.scrollHeight, window.innerHeight);
+    }
+    window.addEventListener("scroll", onWinScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onWinScroll);
+  }, []);
 
   function onScroll() {
     const el = listRef.current;
     if (!el) return;
-    stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (el.scrollHeight > el.clientHeight + 1) {
+      stick.onScrollMetrics(el.scrollTop, el.scrollHeight, el.clientHeight);
+    }
     if (el.scrollTop < 40 && windowed.hasOlder) {
       const prevHeight = el.scrollHeight;
       const prevTop = el.scrollTop;
@@ -64,9 +103,9 @@ export function GuestAiSurface(props: {
   }
 
   function sendAndStick() {
-    stickRef.current = true;
+    stick.forceStick();
     void ai.send().then(() => {
-      requestAnimationFrame(() => bottomRef.current?.scrollIntoView({ block: "end" }));
+      requestAnimationFrame(pinBottom);
     });
   }
 
@@ -119,7 +158,6 @@ export function GuestAiSurface(props: {
             ),
           )}
           {ai.error ? <p className="error">{ai.error}</p> : null}
-          <div ref={bottomRef} />
         </div>
         <aside
           className={`guest-ai-figure ${ai.speaking ? "speaking" : ""} ${ai.voiceInputOn ? "listening" : ""}`}

@@ -55,6 +55,22 @@ export class OrchestrationService {
     const stayCtx = await this.guestStayChat.resolveActiveStay(actor, input.room_id ?? aiProfile?.room_id);
     const roomId = input.room_id ?? stayCtx?.room_id ?? aiProfile?.room_id ?? null;
 
+    const persistGuestNow = async () => {
+      try {
+        await this.guestStayChat.persistGuestUtterance(actor, {
+          hotel_id: input.hotel_id,
+          branch_id: input.branch_id,
+          room_id: roomId,
+          guest_text: input.text,
+          client_message_id: input.client_message_id,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `guest utterance persist failed: ${error instanceof Error ? error.message : "unknown"}`,
+        );
+      }
+    };
+
     // 客房 AI：未「开放」服务时不连大模型（与是否绑房无关）
     const isRoomAi =
       actor.role === AccountRole.AI &&
@@ -101,6 +117,9 @@ export class OrchestrationService {
         },
       };
     }
+
+    // 同一账号另一登录端要立刻看到这句话，先落客人气泡再跑模型
+    await persistGuestNow();
 
     const safety = this.safety.evaluate({
       text: input.text,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -15,17 +15,19 @@ import {
   buildChatTimelineRows,
   formatVoiceDurationLabel,
   useChatMessageWindow,
+  useChatStickState,
   useChatVoicePlayback,
   type ChatWorkspace,
 } from "@hotel/client-core";
 import { Avatar } from "../Avatar";
+import { chatListNearBottom, pinChatScrollView, readChatScrollMetrics } from "./pinScroll";
 import { styles } from "./styles";
 
 export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   const header = ws.chatHeader;
   const stay = ws.stayCommands;
   const listRef = useRef<ScrollView>(null);
-  const stickRef = useRef(true);
+  const stick = useChatStickState();
   const recorderRef = useRef<ChatVoiceRecorder | null>(null);
   const armingRef = useRef(false);
   const [recording, setRecording] = useState(false);
@@ -38,18 +40,50 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     [ws.messages, windowed.visibleStart],
   );
   const lastId = ws.messages[ws.messages.length - 1]?.id ?? "";
+  const lastBody = ws.messages[ws.messages.length - 1]?.body ?? "";
   const expandingRef = useRef(false);
   const contentHeightRef = useRef(0);
 
-  useEffect(() => {
-    stickRef.current = true;
-    listRef.current?.scrollToEnd({ animated: false });
-  }, [threadKey]);
+  function pinBottom(animated: boolean) {
+    const height = pinChatScrollView(listRef.current, animated);
+    if (height > 0) stick.noteHeight(height);
+  }
+
+  function pinBottomSoon() {
+    pinBottom(false);
+    requestAnimationFrame(() => pinBottom(false));
+    setTimeout(() => {
+      if (stick.stickRef.current || chatListNearBottom(listRef.current)) pinBottom(false);
+    }, 80);
+  }
+
+  function keepStickIfNearBottom() {
+    if (stick.stickRef.current) return true;
+    if (!chatListNearBottom(listRef.current)) return false;
+    stick.forceStick();
+    return true;
+  }
 
   useEffect(() => {
-    if (!stickRef.current) return;
-    listRef.current?.scrollToEnd({ animated: true });
-  }, [lastId, rows.length]);
+    stick.resetStick();
+    pinBottom(false);
+  }, [threadKey]);
+
+  useLayoutEffect(() => {
+    if (!keepStickIfNearBottom()) return;
+    pinBottomSoon();
+  }, [lastId, lastBody, rows.length]);
+
+  useEffect(() => {
+    const node = (listRef.current as unknown as { getScrollableNode?: () => Element } | null)?.getScrollableNode?.();
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (keepStickIfNearBottom()) pinBottom(false);
+    });
+    ro.observe(node);
+    if (node.firstElementChild) ro.observe(node.firstElementChild);
+    return () => ro.disconnect();
+  }, [threadKey, lastId, lastBody, rows.length]);
 
   useEffect(() => {
     if (!recording) return;
@@ -68,7 +102,12 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
 
   function onScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    stickRef.current = contentSize.height - contentOffset.y - layoutMeasurement.height < 80;
+    const metrics = readChatScrollMetrics(listRef.current, {
+      scrollTop: contentOffset.y,
+      scrollHeight: contentSize.height,
+      clientHeight: layoutMeasurement.height,
+    });
+    stick.onScrollMetrics(metrics.scrollTop, metrics.scrollHeight, metrics.clientHeight);
     if (contentOffset.y < 36 && windowed.hasOlder && !expandingRef.current) {
       expandingRef.current = true;
       contentHeightRef.current = contentSize.height;
@@ -80,8 +119,8 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   }
 
   function stickBottom() {
-    stickRef.current = true;
-    listRef.current?.scrollToEnd({ animated: true });
+    stick.forceStick();
+    pinBottom(true);
   }
 
   async function beginRecord() {
@@ -191,7 +230,9 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
             contentHeightRef.current = 0;
             return;
           }
-          if (stickRef.current) listRef.current?.scrollToEnd({ animated: false });
+          // 先贴底再记高度，避免新气泡撑高后被误判成离开底部
+          if (keepStickIfNearBottom()) pinBottom(false);
+          else stick.noteHeight(height);
         }}
       >
         {windowed.hasOlder ? <Text style={styles.chatStamp}>上滑查看更早消息</Text> : null}

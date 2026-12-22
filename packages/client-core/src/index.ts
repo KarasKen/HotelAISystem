@@ -6,6 +6,7 @@ export * from "./labels";
 export * from "./voice";
 export * from "./ai";
 export * from "./chat";
+export { useAccountRealtime, type ChatRealtimeEvent } from "./realtime";
 export * from "./pages/org";
 export * from "./pages/misc";
 export * from "./auth";

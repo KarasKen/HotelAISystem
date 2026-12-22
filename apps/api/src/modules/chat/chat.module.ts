@@ -26,6 +26,7 @@ import { ChatInboxService } from "./inbox/chat-inbox.service";
     ChatMessagesService,
     ChatUnreadService,
     ChatInboxService,
+    RealtimeModule,
   ],
 })
 export class ChatModule {}

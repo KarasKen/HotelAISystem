@@ -23,6 +23,8 @@ export interface RealtimeEvent {
   task_version?: number;
   conversation_id?: string;
   department_id?: string | null;
+  /** 需要立刻收到这条事件的账号（含发送者自己的其他登录端） */
+  account_ids?: string[];
   payload: Record<string, unknown>;
 }
 
@@ -46,6 +48,12 @@ export class RealtimeGateway implements OnGatewayConnection {
       client.principal = await this.auth.resolveAccessToken(header);
       client.join(`account:${client.principal.account_id}`);
       this.logger.log(`realtime connected account=${client.principal.account_id}`);
+      client.emit("event", {
+        event_id: `realtime_connected_${client.principal.account_id}_${Date.now()}`,
+        type: "realtime.connected",
+        occurred_at: new Date().toISOString(),
+        payload: {},
+      });
     } catch {
       client.disconnect(true);
     }
@@ -123,6 +131,10 @@ export class RealtimeGateway implements OnGatewayConnection {
     }
     if (event.department_id) {
       this.server.to(`department:${event.department_id}`).emit("event", event);
+    }
+    // 同一账号多端登录：连接时已加入 account 房间，这里按成员推过去
+    for (const accountId of event.account_ids ?? []) {
+      if (accountId) this.server.to(`account:${accountId}`).emit("event", event);
     }
   }
 }

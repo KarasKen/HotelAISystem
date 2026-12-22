@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, isAbortError, useApi, useHotelClient } from "../client";
+import { useAccountRealtime } from "../realtime";
 import type { Session } from "../session";
 import {
   canUseBrowserVoice,
@@ -102,6 +103,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const voiceInputOnRef = useRef(false);
   const heardEnergyRef = useRef(false);
   const busyRef = useRef(false);
+  /** 只在流式回合进行中挡住历史覆盖；播报未结束时另一登录端仍要能刷出新消息 */
+  const streamingRef = useRef(false);
   const lastAutoSentRef = useRef("");
   const asrBootGenRef = useRef(0);
   const speakerRef = useRef<SpeakerHandle | null>(null);
@@ -464,7 +467,11 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     }
     const timer = setInterval(() => {
       void loadTasks(isCancelled).catch(() => undefined);
-      if (!stayClosed) void loadStaffReplies(isCancelled).catch(() => undefined);
+      if (!stayClosed) {
+        // 另一登录端刚说的话，靠历史对齐；本端正在流式回复时不要覆盖气泡
+        if (!streamingRef.current) void loadHistory(isCancelled).catch(() => undefined);
+        void loadStaffReplies(isCancelled).catch(() => undefined);
+      }
     }, TASK_POLL_MS);
     return () => {
       cancelled = true;
@@ -481,6 +488,17 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     stayClosed,
     aiKind,
   ]);
+
+  useAccountRealtime(session, (event) => {
+    if (stayClosed) return;
+    if (event.type !== "chat.message.created" && event.type !== "realtime.connected") return;
+    if (streamingRef.current) return;
+    void loadHistory(() => false)
+      .catch(() => undefined)
+      .then(() => loadStaffReplies(() => false))
+      .catch(() => undefined);
+    void loadTasks(() => false).catch(() => undefined);
+  });
 
   const notices = useMemo(() => buildNotices(tasks, session.roomId), [tasks, session.roomId]);
 
@@ -568,6 +586,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     }
     setBusy(true);
     busyRef.current = true;
+    streamingRef.current = true;
     setError(null);
     const nowIso = new Date().toISOString();
     const thinkingId = `t-${Date.now()}`;
@@ -632,6 +651,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       if (abort.signal.aborted) return;
       if (outcome.error) throw new Error(outcome.error);
       if (!outcome.done) throw new Error("流式响应未完成");
+      streamingRef.current = false;
+      void loadHistory(() => false).catch(() => undefined);
       const reply = replyFromDone(outcome.done);
       speakingTextRef.current = reply;
       setTurns((rows) =>
@@ -681,6 +702,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       // 已被新回合接管（用户插话）则不要重置共享状态
       if (turnAbortRef.current === abort) {
         turnAbortRef.current = null;
+        streamingRef.current = false;
         setBusy(false);
         busyRef.current = false;
         activeTurnIdRef.current = null;

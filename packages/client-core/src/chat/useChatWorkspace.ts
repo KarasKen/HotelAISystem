@@ -8,6 +8,7 @@ import { useChatConversation } from "./useChatConversation";
 import { useChatInbox } from "./useChatInbox";
 import { useChatPrefs } from "./useChatPrefs";
 import { useChatTasks } from "./useChatTasks";
+import { useAccountRealtime } from "../realtime";
 
 export type UseChatWorkspaceOpts = {
   initialTab?: ChatTab;
@@ -93,6 +94,11 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
     // 只在令牌/会话/区域变化时重建；函数经 pollRef 取最新
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.accessToken, conversationId, region]);
+
+  useAccountRealtime(session, (event) => {
+    if (event.type !== "chat.message.created" && event.type !== "realtime.connected") return;
+    pollRef.current();
+  });
 
   // 当前区域对应的分店已不存在 → 回到全局
   const hasInbox = inbox.inbox !== null;
