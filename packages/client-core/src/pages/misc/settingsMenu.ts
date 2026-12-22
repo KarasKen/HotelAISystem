@@ -12,6 +12,7 @@ export type SettingsView =
   | "rooms"
   | "policy"
   | "finance"
+  | "tokenUsage"
   | "recycle"
   | "completed";
 
@@ -52,6 +53,21 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
     });
   }
   if (isOwner) items.push({ id: "finance", title: "积分与余额", subtitle: null });
+  if (isOwnerOrBranch) {
+    items.push({
+      id: "tokenUsage",
+      title: "Token 用量",
+      subtitle: isOwner
+        ? activeRegion !== "all"
+          ? "本分店各 AI 与整体调用量"
+          : "全酒店总量 · 进入分店后与经理相同"
+        : isVp
+          ? activeRegion !== "all"
+            ? "本分店各 AI 与整体调用量"
+            : "管辖区域用量 · 进入分店后与经理相同"
+          : "各 AI 与本分店整体调用量",
+    });
+  }
   items.push({ id: "recycle", title: "回收站", subtitle: "退房归档 · 只读 · 满月清除" });
   items.push({
     id: "completed",
@@ -69,6 +85,7 @@ export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> 
   rooms: "房间与设备",
   policy: "本店特色",
   finance: "积分与余额",
+  tokenUsage: "Token 用量",
   recycle: "回收站",
   completed: "已完成内容库",
 };

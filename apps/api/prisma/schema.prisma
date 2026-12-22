@@ -57,6 +57,7 @@ model Hotel {
   auditLogs         AuditLog[]
   finance           HotelFinance?
   knowledgeEntries  KnowledgeEntry[]
+  tokenUsages       LlmTokenUsage[]
 
   @@index([hotelOwnerId])
   @@map("hotels")
@@ -91,6 +92,7 @@ model HotelBranch {
   taskEvents    TaskEvent[]
   notifications Notification[]
   auditLogs     AuditLog[]
+  tokenUsages   LlmTokenUsage[]
 
   @@index([hotelOwnerId, hotelId])
   @@index([hotelId])
@@ -236,6 +238,7 @@ model AIInstance {
   contacts Contact[]
   tasks    Task[] @relation("TaskSourceAI")
   bindingHistory AiBindingHistory[]
+  tokenUsages LlmTokenUsage[]
 
   @@index([hotelId, branchId])
   @@index([avatarId])
@@ -956,4 +959,37 @@ model HotelKnowledgeVector {
   @@index([factId])
   @@index([hotelId, sourceId])
   @@map("hotel_knowledge_vectors")
+}
+
+/// 每次大模型调用的 Token 用量。历史记录只追加，不随 AI 删除而消失。
+model LlmTokenUsage {
+  id                String   @id @default(cuid())
+  hotelOwnerId      String   @map("hotel_owner_id")
+  hotelId           String   @map("hotel_id")
+  branchId          String?  @map("branch_id")
+  vpAccountId       String?  @map("vp_account_id")
+  aiInstanceId      String?  @map("ai_instance_id")
+  aiKind            String?  @map("ai_kind")
+  aiDisplayName     String?  @map("ai_display_name")
+  branchDisplayName String?  @map("branch_display_name")
+  /// guest_chat | staff_judge | knowledge_graph | system_test
+  purpose           String
+  provider          String
+  model             String?
+  promptTokens      Int      @map("prompt_tokens")
+  completionTokens  Int      @map("completion_tokens")
+  totalTokens       Int      @map("total_tokens")
+  estimated         Boolean  @default(false)
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  hotel  Hotel        @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+  branch HotelBranch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  ai     AIInstance?  @relation(fields: [aiInstanceId], references: [id], onDelete: SetNull)
+
+  @@index([hotelId, createdAt])
+  @@index([branchId, createdAt])
+  @@index([aiInstanceId, createdAt])
+  @@index([hotelId, purpose, createdAt])
+  @@index([vpAccountId, createdAt])
+  @@map("llm_token_usages")
 }

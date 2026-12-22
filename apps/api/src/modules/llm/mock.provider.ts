@@ -1,4 +1,5 @@
 import { matchLocalIntentFastPath } from "./local-intent-fastpath";
+import { estimateUsage, messagesText, type LlmUsageSink } from "./llm-usage";
 import {
   type LlmChatMessage,
   type LlmIntentResult,
@@ -17,11 +18,13 @@ export class MockLlmProvider implements LlmProvider {
     messages: LlmChatMessage[];
     timeoutMs?: number;
     onReplyDelta?: (text: string) => void;
+    usageSink?: LlmUsageSink;
   }): Promise<LlmIntentResult> {
     const last = [...input.messages].reverse().find((m) => m.role === "user")?.content ?? "";
     const fast = matchLocalIntentFastPath(last);
     if (fast) {
       if (fast.reply_text) input.onReplyDelta?.(fast.reply_text);
+      if (input.usageSink) input.usageSink.current = estimateUsage(messagesText(input.messages), fast.reply_text ?? "", "mock");
       return fast;
     }
 
@@ -42,14 +45,20 @@ export class MockLlmProvider implements LlmProvider {
       throw new LlmRecoverableError("Mock provider produced invalid schema");
     }
     if (parsed.data.reply_text) input.onReplyDelta?.(parsed.data.reply_text);
+    if (input.usageSink) {
+      input.usageSink.current = estimateUsage(messagesText(input.messages), parsed.data.reply_text ?? "", "mock");
+    }
     return parsed.data;
   }
 
-  async replyNeedsStaffTask(): Promise<boolean> {
+  async replyNeedsStaffTask(input?: { guestText?: string; reply?: string; usageSink?: LlmUsageSink }): Promise<boolean> {
+    if (input?.usageSink) {
+      input.usageSink.current = estimateUsage(`${input.guestText ?? ""}\n${input.reply ?? ""}`, "false", "mock");
+    }
     return false;
   }
 
-  async completeJson(input: { user: string; images?: string[] }): Promise<string> {
+  async completeJson(input: { user: string; images?: string[]; usageSink?: LlmUsageSink }): Promise<string> {
     const bits = input.user
       .split(/[。！？\n]/)
       .map((line) => line.replace(/^请整理下面的酒店资料：/, "").trim())
@@ -60,6 +69,8 @@ export class MockLlmProvider implements LlmProvider {
       : input.images?.length
         ? [{ subject: "本店", predicate: "图片资料", object: "已收到图片，待接入视觉模型后细化", note: "" }]
         : [];
-    return JSON.stringify({ facts });
+    const raw = JSON.stringify({ facts });
+    if (input.usageSink) input.usageSink.current = estimateUsage(input.user, raw, "mock");
+    return raw;
   }
 }

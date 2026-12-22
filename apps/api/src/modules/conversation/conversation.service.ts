@@ -11,6 +11,7 @@ import {
 import { PersistenceError } from "../../common/persistence/errors";
 import { AccessPolicyService } from "../access-control/access-policy.service";
 import { LlmService } from "../llm/llm.service";
+import type { LlmUsageContext } from "../llm/llm-usage";
 import { PrismaService } from "../../prisma/prisma.service";
 
 @Injectable()
@@ -202,9 +203,10 @@ export class ConversationService {
         actor.role === AccountRole.GUEST
       ) {
         try {
-          llm_intent = await this.llm.completeIntent([
-            { role: "user", content: input.body },
-          ]);
+          llm_intent = await this.llm.completeIntent(
+            [{ role: "user", content: input.body }],
+            { usage: await this.guestChatUsage(conversation) },
+          );
         } catch {
           // Recoverable — message already persisted; do not create half tasks.
           llm_intent = null;
@@ -313,6 +315,32 @@ export class ConversationService {
     }
     if (actor.branch_id === conversation.branchId) return;
     throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Conversation scope denied");
+  }
+
+  private async guestChatUsage(conversation: {
+    hotelOwnerId: string;
+    hotelId: string;
+    branchId: string;
+    peerKey: string | null;
+  }): Promise<LlmUsageContext> {
+    const aiInstanceId = conversation.peerKey?.startsWith("ai:")
+      ? conversation.peerKey.split(":")[1] ?? null
+      : null;
+    const ai = aiInstanceId
+      ? await this.prisma.aIInstance.findUnique({
+          where: { id: aiInstanceId },
+          select: { id: true, kind: true, displayName: true },
+        })
+      : null;
+    return {
+      hotelOwnerId: conversation.hotelOwnerId,
+      hotelId: conversation.hotelId,
+      branchId: conversation.branchId,
+      aiInstanceId: ai?.id ?? aiInstanceId,
+      aiKind: ai?.kind ?? null,
+      aiDisplayName: ai?.displayName ?? null,
+      purpose: "guest_chat",
+    };
   }
 
   private messageDto(message: {

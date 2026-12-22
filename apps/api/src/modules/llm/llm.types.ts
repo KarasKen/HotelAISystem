@@ -31,18 +31,22 @@ export interface LlmChatMessage {
   content: string;
 }
 
+export type LlmUsageSink = { current: import("./llm-usage").LlmTokenUsage | null };
+
 export interface LlmProvider {
   readonly name: string;
   completeIntent(input: {
     messages: LlmChatMessage[];
     timeoutMs?: number;
     onReplyDelta?: (text: string) => void;
+    usageSink?: LlmUsageSink;
   }): Promise<LlmIntentResult>;
   /** 同一接入点上的小判断：这句已经说出口的回复要不要工作人员接手。 */
   replyNeedsStaffTask(input: {
     guestText: string;
     reply: string;
     timeoutMs?: number;
+    usageSink?: LlmUsageSink;
   }): Promise<boolean>;
   /** 通用 JSON 补全（知识图谱等）。images 为 data URL。 */
   completeJson(input: {
@@ -51,6 +55,7 @@ export interface LlmProvider {
     images?: string[];
     timeoutMs?: number;
     maxTokens?: number;
+    usageSink?: LlmUsageSink;
   }): Promise<string>;
 }
 

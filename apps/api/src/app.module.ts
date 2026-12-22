@@ -30,6 +30,7 @@ import { PrivacyModule } from "./modules/privacy/privacy.module";
 import { MetricsModule } from "./modules/metrics/metrics.module";
 import { ChatModule } from "./modules/chat/chat.module";
 import { HotelFinanceModule } from "./modules/hotel-finance/hotel-finance.module";
+import { TokenUsageModule } from "./modules/token-usage/token-usage.module";
 import { VoiceModule } from "./modules/voice/voice.module";
 import { ArchiveModule } from "./modules/archive/archive.module";
 import { PrismaModule } from "./prisma/prisma.module";
@@ -66,6 +67,7 @@ import { PrismaModule } from "./prisma/prisma.module";
     MetricsModule,
     ChatModule,
     HotelFinanceModule,
+    TokenUsageModule,
     VoiceModule,
     ArchiveModule,
   ],

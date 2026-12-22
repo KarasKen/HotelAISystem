@@ -6,6 +6,7 @@ import { HomePage } from "./HomePage";
 import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
 import { RoomsPage } from "./RoomsPage";
 import { ServicePolicyPage } from "./ServicePolicyPage";
+import { TokenUsagePage } from "./TokenUsagePage";
 import { miscStyles as s } from "./miscStyles";
 
 function ArchiveTaskRow(props: { task: ArchiveTaskItem }) {
@@ -75,6 +76,13 @@ export function MobileSettingsMenu(props: {
         <View>
           {backLink}
           <FinancePage session={props.session} />
+        </View>
+      );
+    case "tokenUsage":
+      return (
+        <View>
+          {backLink}
+          <TokenUsagePage session={props.session} activeRegion={props.activeRegion} />
         </View>
       );
     case "recycle":

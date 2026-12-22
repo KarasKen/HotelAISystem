@@ -1,6 +1,12 @@
 import { arkFetch } from "./ark-http";
 import { normalizeIntentPayload } from "./intent-normalize";
 import {
+  estimateUsage,
+  messagesText,
+  parseProviderUsage,
+  type LlmUsageSink,
+} from "./llm-usage";
+import {
   type LlmChatMessage,
   type LlmIntentResult,
   type LlmProvider,
@@ -123,6 +129,7 @@ export class OpenAiCompatProvider implements LlmProvider {
     messages: LlmChatMessage[];
     timeoutMs?: number;
     onReplyDelta?: (text: string) => void;
+    usageSink?: LlmUsageSink;
   }): Promise<LlmIntentResult> {
     if (!this.opts.apiKey) {
       throw new LlmRecoverableError(`${this.name} API key not configured`);
@@ -138,11 +145,11 @@ export class OpenAiCompatProvider implements LlmProvider {
 
     try {
       // 只关思考；默认不加 service_tier=fast（未开通会 404，整轮被吞成本地兜底）
-      return await this.requestIntent(url, input.messages, timeoutMs, input.onReplyDelta, "think_off");
+      return await this.requestIntent(url, input.messages, timeoutMs, input.onReplyDelta, "think_off", input.usageSink);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "";
       if (/thinking|service_tier|ModelNotOpen|fast mode|unknown field|invalid/i.test(msg)) {
-        return this.requestIntent(url, input.messages, timeoutMs, input.onReplyDelta, "plain");
+        return this.requestIntent(url, input.messages, timeoutMs, input.onReplyDelta, "plain", input.usageSink);
       }
       if (error instanceof LlmRecoverableError) throw error;
       if (error instanceof Error && error.name === "AbortError") {
@@ -160,6 +167,7 @@ export class OpenAiCompatProvider implements LlmProvider {
     images?: string[];
     timeoutMs?: number;
     maxTokens?: number;
+    usageSink?: LlmUsageSink;
   }): Promise<string> {
     if (!this.opts.apiKey || !this.opts.model) {
       throw new LlmRecoverableError(`${this.name} model not configured`);
@@ -201,9 +209,17 @@ export class OpenAiCompatProvider implements LlmProvider {
         const text = await res.text().catch(() => "");
         throw new LlmRecoverableError(`${this.name} HTTP ${res.status}: ${text.slice(0, 240)}`);
       }
-      const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+        usage?: unknown;
+      };
       const content = json.choices?.[0]?.message?.content ?? "";
       if (!content.trim()) throw new LlmRecoverableError(`${this.name} empty completion`);
+      if (input.usageSink) {
+        input.usageSink.current =
+          parseProviderUsage(json, this.opts.model) ??
+          estimateUsage(`${input.system}\n${input.user}`, content, this.opts.model);
+      }
       return content;
     } finally {
       clearTimeout(timer);
@@ -214,6 +230,7 @@ export class OpenAiCompatProvider implements LlmProvider {
     guestText: string;
     reply: string;
     timeoutMs?: number;
+    usageSink?: LlmUsageSink;
   }): Promise<boolean> {
     if (!this.opts.apiKey) {
       throw new LlmRecoverableError(`${this.name} API key not configured`);
@@ -231,12 +248,28 @@ export class OpenAiCompatProvider implements LlmProvider {
       },
     ];
     try {
-      const content = await this.requestContent(url, messages, timeoutMs, 60, STAFF_JUDGE_SYSTEM, "think_off");
+      const content = await this.requestContent(
+        url,
+        messages,
+        timeoutMs,
+        60,
+        STAFF_JUDGE_SYSTEM,
+        "think_off",
+        input.usageSink,
+      );
       return parseStaffTask(content);
     } catch (error) {
       const msg = error instanceof Error ? error.message : "";
       if (/thinking|service_tier|ModelNotOpen|fast mode|unknown field|invalid/i.test(msg)) {
-        const content = await this.requestContent(url, messages, timeoutMs, 60, STAFF_JUDGE_SYSTEM, "plain");
+        const content = await this.requestContent(
+          url,
+          messages,
+          timeoutMs,
+          60,
+          STAFF_JUDGE_SYSTEM,
+          "plain",
+          input.usageSink,
+        );
         return parseStaffTask(content);
       }
       throw error;
@@ -249,6 +282,8 @@ export class OpenAiCompatProvider implements LlmProvider {
     timeoutMs: number,
     onReplyDelta: ((text: string) => void) | undefined,
     mode: "think_off" | "plain",
+    usageSink?: LlmUsageSink,
+    includeUsage = true,
   ): Promise<LlmIntentResult> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -260,25 +295,33 @@ export class OpenAiCompatProvider implements LlmProvider {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
         },
-        body: JSON.stringify(this.buildBody(messages, 280, true, mode)),
+        body: JSON.stringify(this.buildBody(messages, 280, true, mode, INTENT_SYSTEM, includeUsage)),
         signal: controller.signal,
       });
 
       if (!res.ok) {
         const text = await res.text().catch(() => "");
+        if (includeUsage && /stream_options|include_usage/i.test(text)) {
+          return this.requestIntent(url, messages, timeoutMs, onReplyDelta, mode, usageSink, false);
+        }
         throw new LlmRecoverableError(
           `${this.name} HTTP ${res.status}: ${text.slice(0, 240)}`,
         );
       }
 
-      const content = await this.readSseContent(res, (partial) => {
+      const streamed = await this.readSseContent(res, (partial) => {
         if (!onReplyDelta) return;
         const reply = extractPartialReplyText(partial);
         if (reply) onReplyDelta(reply);
       });
+      const content = streamed.content;
 
       if (!content.trim()) {
         throw new LlmRecoverableError(`${this.name} empty completion`);
+      }
+      if (usageSink) {
+        usageSink.current =
+          streamed.usage ?? estimateUsage(messagesText(messages), content, this.opts.model);
       }
 
       try {
@@ -299,6 +342,7 @@ export class OpenAiCompatProvider implements LlmProvider {
     stream: boolean,
     mode: "think_off" | "plain" = "think_off",
     system = INTENT_SYSTEM,
+    includeUsage = false,
   ) {
     const body: Record<string, unknown> = {
       model: this.opts.model,
@@ -318,6 +362,7 @@ export class OpenAiCompatProvider implements LlmProvider {
     if (mode === "think_off" && this.opts.serviceTierFast === true) {
       body.service_tier = "fast";
     }
+    if (stream && includeUsage) body.stream_options = { include_usage: true };
     return body;
   }
 
@@ -328,6 +373,8 @@ export class OpenAiCompatProvider implements LlmProvider {
     maxTokens: number,
     system: string,
     mode: "think_off" | "plain",
+    usageSink?: LlmUsageSink,
+    includeUsage = true,
   ): Promise<string> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -339,16 +386,23 @@ export class OpenAiCompatProvider implements LlmProvider {
           "Content-Type": "application/json",
           Accept: "text/event-stream",
         },
-        body: JSON.stringify(this.buildBody(messages, maxTokens, true, mode, system)),
+        body: JSON.stringify(this.buildBody(messages, maxTokens, true, mode, system, includeUsage)),
         signal: controller.signal,
       });
       if (!res.ok) {
         const text = await res.text().catch(() => "");
+        if (includeUsage && /stream_options|include_usage/i.test(text)) {
+          return this.requestContent(url, messages, timeoutMs, maxTokens, system, mode, usageSink, false);
+        }
         throw new LlmRecoverableError(`${this.name} HTTP ${res.status}: ${text.slice(0, 240)}`);
       }
-      const content = await this.readSseContent(res, () => undefined);
-      if (!content.trim()) throw new LlmRecoverableError(`${this.name} empty completion`);
-      return content;
+      const streamed = await this.readSseContent(res, () => undefined);
+      if (!streamed.content.trim()) throw new LlmRecoverableError(`${this.name} empty completion`);
+      if (usageSink) {
+        usageSink.current =
+          streamed.usage ?? estimateUsage(messagesText(messages, system), streamed.content, this.opts.model);
+      }
+      return streamed.content;
     } finally {
       clearTimeout(timer);
     }
@@ -373,9 +427,18 @@ export class OpenAiCompatProvider implements LlmProvider {
   private async readSseContent(
     res: Response,
     onPartial: (partial: string) => void,
-  ): Promise<string> {
+  ): Promise<{ content: string; usage: ReturnType<typeof parseProviderUsage> }> {
     if (!res.body) {
-      return res.text();
+      const text = await res.text();
+      try {
+        const parsed = JSON.parse(text) as { choices?: Array<{ message?: { content?: string } }>; usage?: unknown };
+        return {
+          content: parsed.choices?.[0]?.message?.content ?? text,
+          usage: parseProviderUsage(parsed, this.opts.model),
+        };
+      } catch {
+        return { content: text, usage: null };
+      }
     }
 
     const reader = res.body.getReader();
@@ -383,6 +446,7 @@ export class OpenAiCompatProvider implements LlmProvider {
     let carry = "";
     let content = "";
     let lastEmitted = "";
+    let usage: ReturnType<typeof parseProviderUsage> = null;
 
     try {
       while (true) {
@@ -399,7 +463,10 @@ export class OpenAiCompatProvider implements LlmProvider {
           try {
             const parsed = JSON.parse(data) as {
               choices?: Array<{ delta?: { content?: string } }>;
+              usage?: unknown;
             };
+            const chunkUsage = parseProviderUsage(parsed, this.opts.model);
+            if (chunkUsage) usage = chunkUsage;
             const delta = parsed.choices?.[0]?.delta?.content;
             if (typeof delta === "string" && delta) {
               content += delta;
@@ -417,6 +484,6 @@ export class OpenAiCompatProvider implements LlmProvider {
       reader.releaseLock();
     }
 
-    return content;
+    return { content, usage };
   }
 }

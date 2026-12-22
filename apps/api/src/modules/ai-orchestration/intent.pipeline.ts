@@ -5,6 +5,7 @@ import {
 } from "@hotel/contracts";
 import type { GuestRoute } from "../llm/llm.types";
 import { LlmService } from "../llm/llm.service";
+import type { LlmUsageContext } from "../llm/llm-usage";
 
 export type IntentRecognizeResult = IntentRecognitionResult & {
   route: GuestRoute;
@@ -30,6 +31,7 @@ export class IntentPipeline {
     /** 本分店服务类目 / 禁止类目 / 酒店规矩（作为系统消息交给模型） */
     policy_context?: string;
     onReplyDelta?: (text: string) => void;
+    usage?: LlmUsageContext;
   }): Promise<IntentRecognizeResult> {
     const started = Date.now();
     let firstReplyMs: number | undefined;
@@ -43,6 +45,7 @@ export class IntentPipeline {
         if (firstReplyMs === undefined) firstReplyMs = Date.now() - started;
         input.onReplyDelta?.(text);
       },
+      ...(input.usage ? { usage: input.usage } : {}),
       },
     );
 

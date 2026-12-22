@@ -10,6 +10,7 @@ import { SafetyService } from "./safety/safety.service";
 import { StaffBridgeService } from "./staff-bridge.service";
 import { TaskDraftService } from "./task-draft/task-draft.service";
 import { LlmService } from "../llm/llm.service";
+import type { LlmUsageContext } from "../llm/llm-usage";
 
 export type TurnResult = Awaited<ReturnType<OrchestrationService["handleTurn"]>>;
 
@@ -206,12 +207,14 @@ export class OrchestrationService {
         ? ""
         : this.policies.buildPromptContext(policy);
     const modelContext = [policyContext, knowledgeContext].filter(Boolean).join("\n\n");
+    const usageBase = this.usageContext(actor, input, aiProfile, "guest_chat");
     const intent = await this.intent.recognize({
       hotel_id: input.hotel_id,
       text: input.text,
       prior_slots: input.prior_slots,
       ...(modelContext ? { policy_context: modelContext } : {}),
       onReplyDelta: input.onReplyDelta,
+      usage: usageBase,
     });
     const { timing: intentTiming, route: rawRoute, staff_summary, coverage, ...intentBody } = intent;
     // 前台 AI：接待介绍酒店，不下达客房任务
@@ -254,7 +257,10 @@ export class OrchestrationService {
       if (coverage === "forbidden") {
         // 明令禁止：礼貌回绝，不通知、不下任务。回复若仍在承诺去办，换成回绝。
         route = "chitchat";
-        const promised = await this.replyPromisesStaff(input.text, intentBody.reply_text);
+        const promised = await this.replyPromisesStaff(input.text, intentBody.reply_text, {
+          ...usageBase,
+          purpose: "staff_judge",
+        });
         if (!intentBody.reply_text || promised) {
           intentBody.reply_text = "对不起呀，这项服务本酒店暂时不方便提供。还有别的需要，您随时告诉我。";
           input.onReplyDelta?.(intentBody.reply_text);
@@ -266,7 +272,10 @@ export class OrchestrationService {
       } else if (route !== "room_service") {
         // 第二道：客房服务和未登记已经会出任务，这里不再打关键字。
         // 闲聊或只转达时，用同一次对话接入点看这句回复算不算承诺工作人员接手。
-        const promised = await this.replyPromisesStaff(input.text, intentBody.reply_text);
+        const promised = await this.replyPromisesStaff(input.text, intentBody.reply_text, {
+          ...usageBase,
+          purpose: "staff_judge",
+        });
         if (promised) {
           if (route !== "relay") {
             this.logger.warn(`reply promises staff follow-up, upgrade to relay: ${input.text.slice(0, 40)}`);
@@ -568,12 +577,33 @@ export class OrchestrationService {
    * 第二道保险：回复已经生成之后，用同一对话接入点判断这句话是否承诺工作人员接手。
    * 判断失败或超时不当成要办，避免误出任务。空回复不打模型。
    */
-  private async replyPromisesStaff(guestText: string, reply: string | undefined): Promise<boolean> {
+  private usageContext(
+    actor: AuthPrincipal,
+    input: { hotel_id: string; branch_id: string },
+    aiProfile: { ai_instance_id: string; kind: string; display_name: string } | null,
+    purpose: LlmUsageContext["purpose"],
+  ): LlmUsageContext {
+    return {
+      hotelOwnerId: actor.hotel_owner_id,
+      hotelId: input.hotel_id,
+      branchId: input.branch_id,
+      aiInstanceId: aiProfile?.ai_instance_id ?? null,
+      aiKind: aiProfile?.kind ?? null,
+      aiDisplayName: aiProfile?.display_name ?? null,
+      purpose,
+    };
+  }
+
+  private async replyPromisesStaff(
+    guestText: string,
+    reply: string | undefined,
+    usage?: LlmUsageContext,
+  ): Promise<boolean> {
     const spoken = reply?.trim();
     if (!spoken) return false;
     const started = Date.now();
     try {
-      const task = await this.llm.replyNeedsStaffTask({ guestText, reply: spoken });
+      const task = await this.llm.replyNeedsStaffTask({ guestText, reply: spoken, usage });
       this.logger.log(`staff-judge task=${task} ms=${Date.now() - started}`);
       return task;
     } catch (error) {

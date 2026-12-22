@@ -4,6 +4,7 @@ import { AccountRole, ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { AuditActions, AuditService } from "../audit/audit.service";
 import { LlmService } from "../llm/llm.service";
+import type { LlmUsageContext } from "../llm/llm-usage";
 import { PrismaService } from "../../prisma/prisma.service";
 import { gatherMaterial } from "./extract";
 
@@ -256,7 +257,13 @@ export class HotelKnowledgeService {
     let status = "ready";
     let errorText = "";
     try {
-      drafts = await this.toFacts(material.text, material.images);
+      drafts = await this.toFacts(material.text, material.images, {
+        hotelOwnerId: actor.hotel_owner_id,
+        hotelId,
+        branchId: layer.branchId,
+        vpAccountId: layer.vpAccountId,
+        purpose: "knowledge_graph",
+      });
       if (!drafts.length) throw new Error("没有整理出可用知识点");
     } catch (error) {
       status = "failed";
@@ -306,7 +313,7 @@ export class HotelKnowledgeService {
     return { id: source.id, added, replaced };
   }
 
-  private async toFacts(text: string, images: string[]): Promise<FactDraft[]> {
+  private async toFacts(text: string, images: string[], usage?: LlmUsageContext): Promise<FactDraft[]> {
     const user = text.trim()
       ? `请整理下面的酒店资料：\n${text.slice(0, 12_000)}`
       : "请阅读图片里的酒店介绍、特色和问答，整理成知识图谱。";
@@ -316,6 +323,7 @@ export class HotelKnowledgeService {
       images: images.slice(0, 2),
       timeoutMs: 40_000,
       maxTokens: 1800,
+      usage,
     });
     return parseFacts(raw);
   }
