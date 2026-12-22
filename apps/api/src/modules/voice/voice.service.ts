@@ -96,18 +96,36 @@ export class VoiceService {
 
   async openAsr(opts: {
     sampleRate?: number;
+    multilingual?: boolean;
     onDelta: (delta: AsrDelta) => void;
     onError: (error: Error) => void;
     onClose?: () => void;
   }) {
     const { apiKey } = await this.requireSpeechKey();
-    return openAsrStream({
-      apiKey,
-      sampleRate: opts.sampleRate,
-      onDelta: opts.onDelta,
-      onError: opts.onError,
-      onClose: opts.onClose,
-    });
+    const multilingual = opts.multilingual === true;
+    try {
+      return await openAsrStream({
+        apiKey,
+        sampleRate: opts.sampleRate,
+        multilingual,
+        onDelta: opts.onDelta,
+        onError: opts.onError,
+        onClose: opts.onClose,
+      });
+    } catch (error) {
+      if (!multilingual) throw error;
+      this.logger.warn(
+        `multilingual ASR unavailable, fallback to realtime: ${error instanceof Error ? error.message : "unknown"}`,
+      );
+      return openAsrStream({
+        apiKey,
+        sampleRate: opts.sampleRate,
+        multilingual: false,
+        onDelta: opts.onDelta,
+        onError: opts.onError,
+        onClose: opts.onClose,
+      });
+    }
   }
 
   private emitAsr(session: AsrHttpSession, event: string, data: unknown) {
@@ -162,9 +180,10 @@ export class VoiceService {
             text: delta.text || session.lastText,
             definite: delta.definite,
             definite_utterance: delta.definite_utterance || "",
+            language: delta.language || "",
           });
           if (delta.final) {
-            this.emitAsr(session, "done", { text: session.lastText });
+            this.emitAsr(session, "done", { text: session.lastText, language: delta.language || "" });
             this.closeAsrSession(id, opts.principal.account_id);
           }
         },

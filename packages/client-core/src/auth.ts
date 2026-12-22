@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, useApi, useHotelClient, useSessionState } from "./client";
 import { clearDrafts } from "./drafts";
 import { defaultPage, navForRole, usesWeChatShell, type NavItem } from "./labels";
-import { peekLocaleResume, t, tk } from "./i18n";
+import { peekLocaleResume, t, tk, useLocale } from "./i18n";
 import { readQuickParam } from "./platform";
 import {
   sessionFromGuestBind,
@@ -298,13 +298,14 @@ export function useAppShell(): AppShell {
   }, [quickAccount]);
 
   const role = session?.role ?? "";
-  const nav = useMemo(() => (session ? navForRole(role) : []), [session, role]);
+  const locale = useLocale();
+  const nav = useMemo(() => (session ? navForRole(role) : []), [session, role, locale]);
   const current = session
     ? nav.some((item) => item.id === page)
       ? page
       : defaultPage(role)
     : page;
-  const blocks = useMemo(() => (session ? pageBlocks(role, current) : []), [session, role, current]);
+  const blocks = useMemo(() => (session ? pageBlocks(role, current) : []), [session, role, current, locale]);
   const pageTitle = nav.find((item) => item.id === current)?.label ?? t("工作台");
 
   return {

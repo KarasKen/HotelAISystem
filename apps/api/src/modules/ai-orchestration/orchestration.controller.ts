@@ -5,6 +5,8 @@ import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { OrchestrationService } from "./orchestration.service";
 import { TaskDraftService } from "./task-draft/task-draft.service";
+import { currentUiLocale } from "../translate/locale";
+import { detectSpokenLocale } from "../translate/spoken-locale";
 import { TranslateService } from "../translate/translate.service";
 
 type TurnResultLike = {
@@ -38,11 +40,17 @@ export class OrchestrationController {
     private readonly translate: TranslateService,
   ) {}
 
-  /** 固定中文兜底话术（未开放、安全转人工等）也按客人界面语言显示 */
-  private async localizeTurn<T extends TurnResultLike>(principal: AuthPrincipal, result: T): Promise<T> {
+  /** 固定中文兜底话术翻成客人这句话的语言；看不出语言时才用界面语言 */
+  private async localizeTurn<T extends TurnResultLike>(
+    principal: AuthPrincipal,
+    result: T,
+    utterance?: string,
+  ): Promise<T> {
     const usage = this.translate.usageFor(principal);
+    const uiLocale = currentUiLocale();
+    const target = (utterance ? detectSpokenLocale(utterance, uiLocale) : null) ?? uiLocale;
     for (const part of [result.intent, result.safety, result.knowledge]) {
-      if (part?.reply_text) part.reply_text = await this.translate.one(part.reply_text, usage);
+      if (part?.reply_text) part.reply_text = await this.translate.one(part.reply_text, usage, target);
     }
     return result;
   }
@@ -50,7 +58,7 @@ export class OrchestrationController {
   @Post("turns")
   async turn(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: TurnBody) {
     const result = await this.orchestration.handleTurn(principal, body);
-    return this.localizeTurn(principal, result as typeof result & TurnResultLike);
+    return this.localizeTurn(principal, result as typeof result & TurnResultLike, body.text);
   }
 
   /**
@@ -78,7 +86,11 @@ export class OrchestrationController {
           writeSse(res, "delta", { reply_text: text });
         },
       });
-      writeSse(res, "done", await this.localizeTurn(principal, result as typeof result & TurnResultLike));
+      writeSse(
+        res,
+        "done",
+        await this.localizeTurn(principal, result as typeof result & TurnResultLike, body.text),
+      );
     } catch (error) {
       writeSse(res, "error", {
         message: error instanceof Error ? error.message : "turn failed",

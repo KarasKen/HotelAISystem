@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, isAbortError, useApi, useHotelClient } from "../client";
-import { t } from "../i18n";
+import {
+  detectSpokenLocale,
+  getLocale,
+  isLatinLocale,
+  isLatinSpeech,
+  setLocale,
+  t,
+  useLocale,
+  type LocaleCode,
+} from "../i18n";
 import { useAccountRealtime } from "../realtime";
 import type { Session } from "../session";
 import {
@@ -81,6 +90,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const { session } = opts;
   const api = useApi();
   const { http } = useHotelClient();
+  const locale = useLocale();
   const isGuest = session.role === "guest";
   const aiKind = opts.aiKind ?? "room";
   const stayClosed = aiKind === "room" && opts.stayOpen !== true;
@@ -143,6 +153,10 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const turnsRef = useRef<ChatTurn[]>(turns);
   const seenStaffRef = useRef(new Set<string>());
   const staffSpeakChainRef = useRef<Promise<void>>(Promise.resolve());
+  /** 最近一句识别引擎给出的语种，发给对话前用来切界面 */
+  const asrLanguageRef = useRef("");
+  /** 刚说出口的回复。界面语言还没跟上时，历史刷新不能把它换成另一种语言 */
+  const deliveredReplyRef = useRef<{ body: string; locale: LocaleCode } | null>(null);
   /** 语音回调（长生命周期 effect 内调用）始终拿到最新闭包 */
   const fnsRef = useRef<{
     autoSendUtterance: (utterance: string) => Promise<void>;
@@ -189,6 +203,15 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     gate().noteSubmitted(Date.now());
   }
 
+  /** 客人这句话是哪种语言，页面就换成哪种，并记到账号上 */
+  function followGuestLanguage(text: string, asrLang?: string) {
+    let next = detectSpokenLocale(text, asrLang);
+    // 中文界面上听到英文，即使常用词不明显，也切回英语
+    if (!next && isLatinSpeech(text) && !isLatinLocale(getLocale())) next = "en";
+    if (next && next !== getLocale()) setLocale(next);
+    return next;
+  }
+
   /** 句末先挂起。挂起期间又有后续，并进同一句，到点才发给对话。 */
   function scheduleHandover(piece: string) {
     if (!voiceInputOnRef.current) return;
@@ -197,6 +220,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       if (!ready || !voiceInputOnRef.current || isTrivialUtterance(ready)) return;
       if (ready === lastAutoSentRef.current) return;
       lastAutoSentRef.current = ready;
+      followGuestLanguage(ready, asrLanguageRef.current);
       void sendText(ready).finally(() => {
         if (lastAutoSentRef.current === ready) lastAutoSentRef.current = "";
       });
@@ -295,7 +319,9 @@ export function useGuestAi(opts: UseGuestAiOptions) {
             }
             setText(partial);
           },
-          onUtterance: (utterance) => {
+          multilingual: true,
+          onUtterance: (utterance, language) => {
+            asrLanguageRef.current = language ?? "";
             void fnsRef.current?.autoSendUtterance(utterance);
           },
           onLost: (lostErr) => {
@@ -399,14 +425,25 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       ]);
       return;
     }
-    setTurns(
-      items.map((item) => ({
-        id: item.id,
-        role: item.role,
-        body: item.body,
-        ...(item.created_at ? { createdAt: item.created_at } : {}),
-      })),
-    );
+    const delivered = deliveredReplyRef.current;
+    const mapped = items.map((item) => ({
+      id: item.id,
+      role: item.role,
+      body: item.body,
+      ...(item.created_at ? { createdAt: item.created_at } : {}),
+    }));
+    if (delivered && getLocale() !== delivered.locale) {
+      for (let i = mapped.length - 1; i >= 0; i--) {
+        const row = mapped[i]!;
+        if (row.role !== "ai") continue;
+        const historyLocale = detectSpokenLocale(row.body);
+        if (historyLocale && historyLocale !== delivered.locale) row.body = delivered.body;
+        break;
+      }
+    } else if (delivered && getLocale() === delivered.locale) {
+      deliveredReplyRef.current = null;
+    }
+    setTurns(mapped);
   }
 
   async function loadTasks(isCancelled: () => boolean) {
@@ -523,7 +560,29 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     void loadTasks(() => false).catch(() => undefined);
   });
 
-  const notices = useMemo(() => buildNotices(tasks, session.roomId), [tasks, session.roomId]);
+  const notices = useMemo(() => buildNotices(tasks, session.roomId), [tasks, session.roomId, locale]);
+
+  const localeBootRef = useRef(locale);
+  useEffect(() => {
+    setTurns((rows) => {
+      if (rows.length === 1 && rows[0]?.id === "welcome") {
+        return [
+          {
+            ...rows[0],
+            body: stayClosed ? t(CLOSED_STAY_WELCOME) : welcomeFor(aiKind, isGuest),
+          },
+        ];
+      }
+      return rows;
+    });
+    if (localeBootRef.current === locale) return;
+    localeBootRef.current = locale;
+    if (!stayClosed && !streamingRef.current) {
+      void loadHistory(() => false).catch(() => undefined);
+    }
+    // 只在语言变化时刷新欢迎语和历史译文
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale]);
 
   useEffect(() => {
     if (notices.length <= 1) {
@@ -594,6 +653,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   async function sendText(contentRaw: string) {
     const content = contentRaw.trim();
     if (!content || stayClosed) return;
+    asrLanguageRef.current = "";
     dropUnsentText();
     if (busyRef.current) {
       // 用户又开口：打断当前 AI 播报/模型流，再处理新一句
@@ -670,12 +730,21 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       if (!outcome.done) throw new Error(t("流式响应未完成"));
       streamingRef.current = false;
       void loadHistory(() => false).catch(() => undefined);
-      const reply = replyFromDone(outcome.done);
+      const streamed = speakingTextRef.current.trim();
+      let reply = replyFromDone(outcome.done);
+      const streamedLocale = detectSpokenLocale(streamed);
+      const doneLocale = detectSpokenLocale(reply);
+      // 流式已经用客人的语言说过一遍，结束包若被翻成另一种语言，保留先说的那句
+      if (streamed && streamedLocale && doneLocale && streamedLocale !== doneLocale) {
+        reply = streamed;
+      }
       speakingTextRef.current = reply;
+      const replyLocale = detectSpokenLocale(reply) ?? getLocale();
+      deliveredReplyRef.current = { body: reply, locale: replyLocale };
       setTurns((rows) =>
         rows.map((row) => (row.id === thinkingId ? { ...row, body: reply } : row)),
       );
-      speaker?.pushCumulativeText(reply);
+      if (reply !== streamed) speaker?.pushCumulativeText(reply);
       if (abort.signal.aborted) return;
       if (speaker) {
         await speaker.finish().catch(async () => {

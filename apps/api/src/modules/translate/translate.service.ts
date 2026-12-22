@@ -117,15 +117,19 @@ export class TranslateService {
     };
   }
 
-  async one(text: string | null | undefined, usage: LlmUsageContext): Promise<string> {
+  async one(
+    text: string | null | undefined,
+    usage: LlmUsageContext,
+    locale?: UiLocale | null,
+  ): Promise<string> {
     if (!text) return text ?? "";
-    const [out] = await this.many([text], usage);
+    const [out] = await this.many([text], usage, locale);
     return out ?? text;
   }
 
-  /** 按输入顺序返回译文；不需要翻或翻失败的位置保留原文 */
-  async many(texts: string[], usage: LlmUsageContext): Promise<string[]> {
-    const locale = currentUiLocale();
+  /** 按输入顺序返回译文；不需要翻或翻失败的位置保留原文。locale 缺省时用当前界面语言。 */
+  async many(texts: string[], usage: LlmUsageContext, localeOverride?: UiLocale | null): Promise<string[]> {
+    const locale = localeOverride ?? currentUiLocale();
     const out = [...texts];
     if (!locale) return out;
     const todo = [...new Set(texts.filter((text) => needsTranslation(text, locale)))];

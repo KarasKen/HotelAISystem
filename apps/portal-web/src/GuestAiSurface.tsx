@@ -9,6 +9,7 @@ import {
   useChatMessageWindow,
   useChatStickState,
   useGuestAi,
+  useLocale,
   type Session,
 } from "@hotel/client-core";
 
@@ -23,6 +24,7 @@ export function GuestAiSurface(props: {
   /** AI 的人设形象 id（没生成过则为空，界面用姓氏首字占位） */
   avatarId?: string | null;
 }) {
+  useLocale();
   const ai = useGuestAi({
     session: props.session,
     aiKind: props.aiKind,

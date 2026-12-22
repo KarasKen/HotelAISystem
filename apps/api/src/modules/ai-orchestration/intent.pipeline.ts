@@ -7,6 +7,7 @@ import type { GuestRoute } from "../llm/llm.types";
 import { LlmService } from "../llm/llm.service";
 import type { LlmUsageContext } from "../llm/llm-usage";
 import { currentUiLocale } from "../translate/locale";
+import { detectSpokenLocale } from "../translate/spoken-locale";
 import { TranslateService } from "../translate/translate.service";
 
 export type IntentRecognizeResult = IntentRecognitionResult & {
@@ -83,9 +84,14 @@ export class IntentPipeline {
       ...(raw.reply_text !== undefined ? { reply_text: raw.reply_text } : {}),
     });
 
-    // 本地兜底话术是中文；客人界面不是中文时翻过去
+    // 对客回复跟客人这句话的语言走；看不出语言时才用界面语言。不要先流式中文再翻成界面语。
     if (parsed.reply_text && input.usage) {
-      parsed.reply_text = await this.translate.one(parsed.reply_text, input.usage);
+      const spoken = detectSpokenLocale(input.text, locale);
+      parsed.reply_text = await this.translate.one(
+        parsed.reply_text,
+        input.usage,
+        spoken ?? locale,
+      );
     }
 
     return {

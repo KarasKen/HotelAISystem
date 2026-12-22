@@ -14,7 +14,11 @@ const Flags = {
 const Serialization = { JSON: 0b0001 };
 const Compression = { GZIP: 0b0001 };
 
-export function buildAsrFullClientRequest(sequence: number, sampleRate = 16000): Buffer {
+export function buildAsrFullClientRequest(
+  sequence: number,
+  sampleRate = 16000,
+  multilingual = false,
+): Buffer {
   const payload = {
     user: { uid: "hotel-ai-guest" },
     audio: {
@@ -24,23 +28,35 @@ export function buildAsrFullClientRequest(sequence: number, sampleRate = 16000):
       bits: 16,
       channel: 1,
     },
-    request: {
-      model_name: "bigmodel",
-      enable_itn: true,
-      enable_punc: true,
-      enable_ddc: true,
-      show_utterances: true,
-      // 官方建议：二遍识别提升分句终稿准确率（流式上屏 + nostream 重识别）
-      enable_nonstream: true,
-      /** 静音判停（ms），官方推荐 800–1000 */
-      end_window_size: 1000,
-      /**
-       * 起始阶段强制按有声处理，避免弱起音/短静音被过早判停或丢头字。
-       * 官方推荐 1000，需配合 end_window_size。
-       */
-      force_to_speech_time: 1000,
-      result_type: "full",
-    },
+    request: multilingual
+      ? {
+          model_name: "bigmodel",
+          enable_itn: true,
+          enable_punc: true,
+          enable_ddc: true,
+          show_utterances: true,
+          // 一句话识别才能自动判语种；实时接口目前只稳中英文
+          enable_auto_lang: true,
+          result_type: "full",
+        }
+      : {
+          model_name: "bigmodel",
+          enable_itn: true,
+          enable_punc: true,
+          enable_ddc: true,
+          show_utterances: true,
+          // 官方建议：二遍识别提升分句终稿准确率（流式上屏 + nostream 重识别）
+          enable_nonstream: true,
+          enable_lid: true,
+          /** 静音判停（ms），官方推荐 800–1000 */
+          end_window_size: 1000,
+          /**
+           * 起始阶段强制按有声处理，避免弱起音/短静音被过早判停或丢头字。
+           * 官方推荐 1000，需配合 end_window_size。
+           */
+          force_to_speech_time: 1000,
+          result_type: "full",
+        },
   };
   return buildAsrPacket(
     MessageType.CLIENT_FULL_REQUEST,
@@ -137,17 +153,47 @@ export function parseAsrServerResponse(message: Buffer): AsrServerResponse {
   return response;
 }
 
+function asrTag(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (value && typeof value === "object") {
+    const row = value as Record<string, unknown>;
+    for (const key of ["lid_lang", "language", "lang", "auto_lang"]) {
+      if (typeof row[key] === "string" && row[key].trim()) return row[key].trim();
+    }
+  }
+  return "";
+}
+
+function readAsrLanguage(result: Record<string, unknown>, utterances: unknown): string {
+  const direct =
+    asrTag(result.language) ||
+    asrTag(result.lang) ||
+    asrTag(result.additions) ||
+    asrTag(result);
+  if (direct && direct !== (typeof result.text === "string" ? result.text.trim() : "")) return direct;
+  if (!Array.isArray(utterances)) return "";
+  for (let i = utterances.length - 1; i >= 0; i--) {
+    const item = utterances[i] as Record<string, unknown> | undefined;
+    const tag = asrTag(item?.additions) || asrTag(item?.language) || asrTag(item);
+    if (tag) return tag;
+  }
+  return "";
+}
+
 export function extractAsrTranscript(payloadMsg: unknown): {
   text: string;
   definite: boolean;
   /** 最近一句已判定说完的文本（用于自动发送，避免重复累加） */
   definite_utterance: string;
+  /** 识别引擎给出的语种标签，没有则为空 */
+  language: string;
 } {
+  const empty = { text: "", definite: false, definite_utterance: "", language: "" };
   const payload = payloadMsg as Record<string, unknown> | undefined;
-  if (!payload) return { text: "", definite: false, definite_utterance: "" };
+  if (!payload) return empty;
 
   const result = payload.result as Record<string, unknown> | undefined;
-  if (!result) return { text: "", definite: false, definite_utterance: "" };
+  if (!result) return empty;
 
   const text = typeof result.text === "string" ? result.text.trim() : "";
   const utterances = result.utterances as Array<{ text?: string; definite?: boolean }> | undefined;
@@ -162,5 +208,10 @@ export function extractAsrTranscript(payloadMsg: unknown): {
       }
     }
   }
-  return { text, definite, definite_utterance: definiteUtterance };
+  return {
+    text,
+    definite,
+    definite_utterance: definiteUtterance,
+    language: readAsrLanguage(result, utterances),
+  };
 }

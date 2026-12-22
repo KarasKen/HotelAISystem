@@ -10,16 +10,21 @@ import {
 /** Agent Plan 专属 Key 走 /plan/；豆包语音控制台 Key 走标准域。 */
 const ASR_URL_PLAN = "wss://openspeech.bytedance.com/api/v3/plan/sauc/bigmodel_async";
 const ASR_URL_STANDARD = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async";
+const ASR_URL_PLAN_NOSTREAM = "wss://openspeech.bytedance.com/api/v3/plan/sauc/bigmodel_nostream";
+const ASR_URL_STANDARD_NOSTREAM = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_nostream";
 const ASR_RESOURCE_ID = "volc.seedasr.sauc.duration";
 
-function asrUrlForKey(apiKey: string): string {
-  return /^ark-/i.test(apiKey.trim()) ? ASR_URL_PLAN : ASR_URL_STANDARD;
+function asrUrlForKey(apiKey: string, multilingual: boolean): string {
+  const plan = /^ark-/i.test(apiKey.trim());
+  if (multilingual) return plan ? ASR_URL_PLAN_NOSTREAM : ASR_URL_STANDARD_NOSTREAM;
+  return plan ? ASR_URL_PLAN : ASR_URL_STANDARD;
 }
 
 export type AsrDelta = {
   text: string;
   definite: boolean;
   definite_utterance: string;
+  language: string;
   final: boolean;
 };
 
@@ -33,13 +38,16 @@ const ASR_OPEN_TIMEOUT_MS = 8_000;
 export function openAsrStream(opts: {
   apiKey: string;
   sampleRate?: number;
+  /** 对客 AI：一句话识别 + 自动语种，才能听日语等小语种 */
+  multilingual?: boolean;
   onDelta: (delta: AsrDelta) => void;
   onError: (error: Error) => void;
   onClose?: () => void;
 }): Promise<AsrStreamSession> {
   const sampleRate = opts.sampleRate ?? 16000;
+  const multilingual = opts.multilingual === true;
   const requestId = randomUUID();
-  const url = asrUrlForKey(opts.apiKey);
+  const url = asrUrlForKey(opts.apiKey, multilingual);
 
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(url, {
@@ -79,7 +87,7 @@ export function openAsrStream(opts: {
 
     ws.on("open", () => {
       try {
-        ws.send(buildAsrFullClientRequest(seq++, sampleRate));
+        ws.send(buildAsrFullClientRequest(seq++, sampleRate, multilingual));
         clearTimeout(openTimer);
         settled = true;
         resolve({
@@ -124,12 +132,13 @@ export function openAsrStream(opts: {
           fail(new Error(`ASR error code ${parsed.code}${hint}`));
           return;
         }
-        const { text, definite, definite_utterance } = extractAsrTranscript(parsed.payloadMsg);
+        const { text, definite, definite_utterance, language } = extractAsrTranscript(parsed.payloadMsg);
         if (text || definite || parsed.isLastPackage) {
           opts.onDelta({
             text,
             definite,
             definite_utterance,
+            language,
             final: parsed.isLastPackage,
           });
         }

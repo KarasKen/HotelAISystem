@@ -721,7 +721,9 @@ function stripDiscardedPrefix(text: string, discarded: string): string {
 export async function prepareAsrSession(opts: {
   token: string;
   onPartial: (text: string) => void;
-  onUtterance?: (text: string) => void;
+  onUtterance?: (text: string, language?: string) => void;
+  /** 对客 AI 打开多语种一句话识别，说完一句再出字并带语种 */
+  multilingual?: boolean;
   /** 会话意外断开（可在外部自动重连） */
   onLost?: (error: Error) => void;
 }): Promise<PreparedAsrSession> {
@@ -734,6 +736,8 @@ export async function prepareAsrSession(opts: {
   /** buffering=只本地缓；arming=正在 asr.start；streaming=已推上游 */
   let phase: "buffering" | "arming" | "streaming" = "buffering";
   let lastEmittedUtterance = "";
+  let lastLanguage = "";
+  const multilingual = opts.multilingual === true;
   /** 已经处理过的识别前缀：发给过大模型，或关麦时丢掉。重连不清。 */
   let consumedText = "";
   let speechSeen = false;
@@ -850,9 +854,10 @@ export async function prepareAsrSession(opts: {
       ready = resetReadyGate();
       finalText = "";
       lastEmittedUtterance = "";
+      lastLanguage = "";
       // consumedText 是「上一轮已丢掉、不能再发给大模型」的前缀。
       // 重连不能清掉它，否则火山把旧句加新句一起返回时会整段送出去。
-      socket.emit("asr.start", { sample_rate: 16000 }, (ack?: { ok?: boolean; error?: string }) => {
+      socket.emit("asr.start", { sample_rate: 16000, multilingual }, (ack?: { ok?: boolean; error?: string }) => {
         if (ack && ack.ok === false) {
           rejectReady(new Error(ack.error || t("无法启动语音识别")));
         }
@@ -881,7 +886,8 @@ export async function prepareAsrSession(opts: {
     if (isTrivialUtterance(text)) return;
     lastEmittedUtterance = text;
     consumedText = (finalText || raw).trim();
-    opts.onUtterance?.(text);
+    opts.onUtterance?.(text, lastLanguage || undefined);
+    lastLanguage = "";
     speechSeen = false;
     silenceFrames = 0;
   };
@@ -915,9 +921,11 @@ export async function prepareAsrSession(opts: {
     text?: string;
     definite?: boolean;
     definite_utterance?: string;
+    language?: string;
   }) => {
     const text = data.text ?? "";
     if (text) finalText = text;
+    if (data.language?.trim()) lastLanguage = data.language.trim();
     if (!acceptingMic) {
       // 关麦后才传回来的字：没送给大模型，直接丢弃标记
       discardRecognizedText();
@@ -931,16 +939,17 @@ export async function prepareAsrSession(opts: {
       emitUtterance(data.definite_utterance || text);
     }
   };
-  const onDone = (data?: { text?: string }) => {
+  const onDone = (data?: { text?: string; language?: string }) => {
     upstreamReady = false;
     if (data?.text?.trim()) finalText = data.text.trim();
+    if (data?.language?.trim()) lastLanguage = data.language.trim();
     if (!acceptingMic) {
       discardRecognizedText();
-    } else if ((phase === "streaming" || phase === "arming") && finalText.trim()) {
+    } else if ((phase === "streaming" || phase === "arming" || multilingual) && finalText.trim()) {
       // 上游一包结束时常只给 done、不给 definite；这里必须落成一句
       emitUtterance(finalText);
     }
-    if (phase === "streaming" || phase === "arming") {
+    if (phase === "streaming" || phase === "arming" || multilingual) {
       phase = "buffering";
     }
     // 会话被上游关掉时马上重连，开麦期间的声音留在队列里，不再空等
@@ -1000,7 +1009,20 @@ export async function prepareAsrSession(opts: {
         if (silenceFrames >= END_SILENCE_FRAMES) {
           speechSeen = false;
           silenceFrames = 0;
-          emitUtterance(finalText);
+          if (multilingual) {
+            // 一句话识别要收到最后一包才出字和语种
+            if (phase === "streaming" && upstreamReady) {
+              upstreamReady = false;
+              phase = "buffering";
+              try {
+                socket.emit("asr.end", {});
+              } catch {
+                /* ignore */
+              }
+            }
+          } else {
+            emitUtterance(finalText);
+          }
         }
       }
     },

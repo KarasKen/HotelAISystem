@@ -20,6 +20,7 @@ type AuthedSocket = Socket & {
   data: {
     asr?: AsrStreamSession | null;
     asrLastText?: string;
+    asrLastLanguage?: string;
     tts?: TtsBidirectionalSession | null;
     /** 当前允许出声的播放代际。打断或新一轮 start 会换掉它，旧回调就此失效。 */
     ttsEpoch?: number | null;
@@ -86,7 +87,7 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   @SubscribeMessage("asr.start")
   async asrStart(
     @ConnectedSocket() client: AuthedSocket,
-    @MessageBody() body: { sample_rate?: number },
+    @MessageBody() body: { sample_rate?: number; multilingual?: boolean },
   ) {
     if (!client.principal) {
       client.emit("asr.error", { message: "未登录或登录已失效" });
@@ -98,19 +99,30 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
       /* ignore */
     }
     client.data.asrLastText = "";
+    client.data.asrLastLanguage = "";
     const startedAt = Date.now();
     try {
       const session = await this.voice.openAsr({
         sampleRate: body?.sample_rate ?? 16000,
+        multilingual: body?.multilingual === true,
         onDelta: (delta) => {
           if (delta.text) client.data.asrLastText = delta.text;
+          if (delta.language) client.data.asrLastLanguage = delta.language;
           client.emit("asr.delta", {
             text: delta.text || client.data.asrLastText || "",
             definite: delta.definite,
             definite_utterance: delta.definite_utterance || "",
+            language: delta.language || client.data.asrLastLanguage || "",
           });
+          if (delta.definite) {
+            // 这一句的语种只跟这一句走，下一句重新认
+            client.data.asrLastLanguage = delta.language || "";
+          }
           if (delta.final) {
-            client.emit("asr.done", { text: client.data.asrLastText || "" });
+            client.emit("asr.done", {
+              text: client.data.asrLastText || "",
+              language: client.data.asrLastLanguage || "",
+            });
             client.data.asr = null;
           }
         },
@@ -120,7 +132,10 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
         },
         onClose: () => {
           if (client.data.asr) {
-            client.emit("asr.done", { text: client.data.asrLastText || "" });
+            client.emit("asr.done", {
+              text: client.data.asrLastText || "",
+              language: client.data.asrLastLanguage || "",
+            });
             client.data.asr = null;
           }
         },
@@ -151,7 +166,10 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   @SubscribeMessage("asr.end")
   asrEnd(@ConnectedSocket() client: AuthedSocket) {
     if (!client.data.asr) {
-      client.emit("asr.done", { text: client.data.asrLastText || "" });
+      client.emit("asr.done", {
+        text: client.data.asrLastText || "",
+        language: client.data.asrLastLanguage || "",
+      });
       return { ok: true };
     }
     client.data.asr.sendPcm(Buffer.alloc(0), true);

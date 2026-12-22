@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
 import { HotelClientProvider, roleLabel, t, useAppShell, useLocale } from "@hotel/client-core";
 import { AiSurfaceRouter } from "./src/AiSurfaceRouter";
@@ -8,12 +9,20 @@ import { PageBody } from "./src/pages/PageBody";
 import { DialogHost } from "./src/platformUi";
 import { WeChatWorkspace } from "./src/WeChatWorkspace";
 
+function LocaleGate(props: { children: ReactNode }) {
+  return props.children;
+}
+
 function Shell() {
   const app = useAppShell();
+  const locale = useLocale();
   const { session } = app;
+  // 对客 AI 说话中途切语言时不能整页重建，否则麦和这一句都会断
+  const liveAi = app.shell === "ai" || app.shell === "guest";
 
+  let page: ReactNode;
   if (!session) {
-    return (
+    page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
         {app.phase === "quick-logging-in" ? (
@@ -25,10 +34,8 @@ function Shell() {
         )}
       </SafeAreaView>
     );
-  }
-
-  if (app.shell === "wechat") {
-    return (
+  } else if (app.shell === "wechat") {
+    page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
         <WeChatWorkspace
@@ -38,57 +45,54 @@ function Shell() {
         />
       </SafeAreaView>
     );
-  }
-
-  if (app.shell === "ai") {
-    return (
+  } else if (app.shell === "ai") {
+    page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
         <AiSurfaceRouter session={session} onLogout={app.logout} />
       </SafeAreaView>
     );
-  }
-
-  if (app.shell === "guest") {
-    return (
+  } else if (app.shell === "guest") {
+    page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
         <GuestAiSurface session={session} onLogout={app.logout} />
       </SafeAreaView>
     );
+  } else {
+    page = (
+      <SafeAreaView style={styles.safe}>
+        <StatusBar />
+        <View style={styles.appHeader}>
+          <Text style={styles.channelOnDark}>App</Text>
+          <Text style={styles.title}>{session.displayName}</Text>
+          <Text style={styles.muted}>{roleLabel(session.role)}</Text>
+        </View>
+        <ScrollView contentContainerStyle={styles.body}>
+          <PageBody blocks={app.blocks} session={session} />
+          <Pressable onPress={app.logout}>
+            <Text style={styles.link}>{t("退出登录")}</Text>
+          </Pressable>
+        </ScrollView>
+        <View style={styles.tabs}>
+          {app.nav.map((item) => (
+            <Pressable key={item.id} style={styles.tab} onPress={() => app.setPage(item.id)}>
+              <Text style={[styles.tabText, item.id === app.page ? styles.tabActive : null]}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </SafeAreaView>
+    );
   }
 
-  return (
-    <SafeAreaView style={styles.safe}>
-      <StatusBar />
-      <View style={styles.appHeader}>
-        <Text style={styles.channelOnDark}>App</Text>
-        <Text style={styles.title}>{session.displayName}</Text>
-        <Text style={styles.muted}>{roleLabel(session.role)}</Text>
-      </View>
-      <ScrollView contentContainerStyle={styles.body}>
-        <PageBody blocks={app.blocks} session={session} />
-        <Pressable onPress={app.logout}>
-          <Text style={styles.link}>{t("退出登录")}</Text>
-        </Pressable>
-      </ScrollView>
-      <View style={styles.tabs}>
-        {app.nav.map((item) => (
-          <Pressable key={item.id} style={styles.tab} onPress={() => app.setPage(item.id)}>
-            <Text style={[styles.tabText, item.id === app.page ? styles.tabActive : null]}>{item.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-    </SafeAreaView>
-  );
+  if (liveAi) return page;
+  return <LocaleGate key={locale}>{page}</LocaleGate>;
 }
 
 export default function App() {
-  const locale = useLocale();
   return (
     <HotelClientProvider client={hotelClient}>
-      {/* 切换语言时整棵重建，状态里缓存的文案也随之换成新语言 */}
-      <Shell key={locale} />
+      <Shell />
       <DialogHost />
     </HotelClientProvider>
   );
