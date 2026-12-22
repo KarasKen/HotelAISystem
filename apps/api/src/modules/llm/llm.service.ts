@@ -1,4 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
+import { TokenLimitService } from "../token-usage/token-limit.service";
 import { TokenUsageService } from "../token-usage/token-usage.service";
 import { MockLlmProvider } from "./mock.provider";
 import {
@@ -29,6 +30,7 @@ export class LlmService {
   constructor(
     private readonly settings: LlmSettingsService,
     private readonly tokenUsage: TokenUsageService,
+    private readonly tokenLimits: TokenLimitService,
   ) {}
 
   /** Test/harness override — production uses DB/env via LlmSettingsService. */
@@ -50,6 +52,7 @@ export class LlmService {
   ) {
     const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
+    await this.tokenLimits.assertUsage(opts?.usage);
     const provider = await this.resolveProvider();
     const started = Date.now();
     const sink = emptyUsageSink();
@@ -95,6 +98,7 @@ export class LlmService {
     usage?: LlmUsageContext;
   }) {
     const timeoutMs = input.timeoutMs ?? 4_000;
+    await this.tokenLimits.assertUsage(input.usage);
     const provider = await this.resolveProvider();
     const sink = emptyUsageSink();
     try {
@@ -127,6 +131,7 @@ export class LlmService {
     maxTokens?: number;
     usage?: LlmUsageContext;
   }) {
+    await this.tokenLimits.assertUsage(input.usage);
     const provider = await this.resolveProvider();
     const sink = emptyUsageSink();
     try {

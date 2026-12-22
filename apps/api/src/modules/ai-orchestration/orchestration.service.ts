@@ -11,6 +11,7 @@ import { StaffBridgeService } from "./staff-bridge.service";
 import { TaskDraftService } from "./task-draft/task-draft.service";
 import { LlmService } from "../llm/llm.service";
 import type { LlmUsageContext } from "../llm/llm-usage";
+import { isAiDailyTokenLimitError } from "../token-usage/token-limit.service";
 
 export type TurnResult = Awaited<ReturnType<OrchestrationService["handleTurn"]>>;
 
@@ -208,14 +209,34 @@ export class OrchestrationService {
         : this.policies.buildPromptContext(policy);
     const modelContext = [policyContext, knowledgeContext].filter(Boolean).join("\n\n");
     const usageBase = this.usageContext(actor, input, aiProfile, "guest_chat");
-    const intent = await this.intent.recognize({
-      hotel_id: input.hotel_id,
-      text: input.text,
-      prior_slots: input.prior_slots,
-      ...(modelContext ? { policy_context: modelContext } : {}),
-      onReplyDelta: input.onReplyDelta,
-      usage: usageBase,
-    });
+    let intent: Awaited<ReturnType<IntentPipeline["recognize"]>>;
+    try {
+      intent = await this.intent.recognize({
+        hotel_id: input.hotel_id,
+        text: input.text,
+        prior_slots: input.prior_slots,
+        ...(modelContext ? { policy_context: modelContext } : {}),
+        onReplyDelta: input.onReplyDelta,
+        usage: usageBase,
+      });
+    } catch (error) {
+      if (!isAiDailyTokenLimitError(error)) throw error;
+      const deny = "今日智能服务额度已用完，请联系前台工作人员。";
+      input.onReplyDelta?.(deny);
+      const persistedLimit = await this.persistGuestTurn(actor, input, deny, roomId);
+      return {
+        stage: "chitchat" as const,
+        safety: { hit: false },
+        intent: { reply_text: deny },
+        route: "chitchat",
+        draft: null,
+        knowledge: null,
+        notify: null,
+        stay_id: persistedLimit?.stay_id ?? stayCtx?.stay_id ?? null,
+        conversation_id: persistedLimit?.conversation_id ?? input.conversation_id ?? null,
+        timing: { total_ms: Date.now() - totalStarted, intent_source: "daily_token_limit" },
+      };
+    }
     const { timing: intentTiming, route: rawRoute, staff_summary, coverage, ...intentBody } = intent;
     // 前台 AI：接待介绍酒店，不下达客房任务
     let route = rawRoute;

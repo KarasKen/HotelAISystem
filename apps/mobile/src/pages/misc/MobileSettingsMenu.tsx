@@ -6,6 +6,7 @@ import { HomePage } from "./HomePage";
 import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
 import { RoomsPage } from "./RoomsPage";
 import { ServicePolicyPage } from "./ServicePolicyPage";
+import { TokenLimitsPage } from "./TokenLimitsPage";
 import { TokenUsagePage } from "./TokenUsagePage";
 import { miscStyles as s } from "./miscStyles";
 
@@ -83,6 +84,13 @@ export function MobileSettingsMenu(props: {
         <View>
           {backLink}
           <TokenUsagePage session={props.session} activeRegion={props.activeRegion} />
+        </View>
+      );
+    case "tokenLimits":
+      return (
+        <View>
+          {backLink}
+          <TokenLimitsPage session={props.session} activeRegion={props.activeRegion} />
         </View>
       );
     case "recycle":

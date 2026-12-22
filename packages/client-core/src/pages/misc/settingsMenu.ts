@@ -14,6 +14,7 @@ export type SettingsView =
   | "policy"
   | "finance"
   | "tokenUsage"
+  | "tokenLimits"
   | "recycle"
   | "completed";
 
@@ -68,6 +69,11 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
             : t("管辖区域用量 · 进入分店后与经理相同")
           : t("各 AI 与本分店整体调用量"),
     });
+    items.push({
+      id: "tokenLimits",
+      title: t(SETTINGS_VIEW_TITLE.tokenLimits),
+      subtitle: t("客房 / 前台 / 播报三类 · 每个 AI 每日封顶 · 取三者最小值"),
+    });
   }
   items.push({ id: "recycle", title: t(SETTINGS_VIEW_TITLE.recycle), subtitle: t("退房归档 · 只读 · 满月清除") });
   items.push({
@@ -87,6 +93,7 @@ export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> 
   policy: tk("本店特色"),
   finance: tk("积分与余额"),
   tokenUsage: tk("Token 用量"),
+  tokenLimits: tk("每日 Token 上限"),
   recycle: tk("回收站"),
   completed: tk("已完成内容库"),
 };

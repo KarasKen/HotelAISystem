@@ -1,7 +1,8 @@
-import { Controller, Get, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Put, Query, UseGuards } from "@nestjs/common";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
+import { TokenLimitService, type TokenLimitQuery, type TokenLimitUpdateBody } from "./token-limit.service";
 import { TokenUsageService, type TokenUsageQuery } from "./token-usage.service";
 
 @Controller("v1/hotel/token-usage")
@@ -32,5 +33,26 @@ export class TokenUsageController {
   @Get("daily")
   daily(@CurrentPrincipal() principal: AuthPrincipal, @Query() query: TokenUsageQuery) {
     return this.usage.daily(principal, query);
+  }
+}
+
+@Controller("v1/hotel/token-limits")
+@UseGuards(AuthGuard)
+export class TokenLimitController {
+  constructor(private readonly limits: TokenLimitService) {}
+
+  @Get()
+  list(@CurrentPrincipal() principal: AuthPrincipal, @Query() query: TokenLimitQuery) {
+    return this.limits.list(principal, query);
+  }
+
+  @Put(":kind")
+  update(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("kind") kind: string,
+    @Query() query: TokenLimitQuery,
+    @Body() body: TokenLimitUpdateBody,
+  ) {
+    return this.limits.update(principal, kind, query, body ?? {});
   }
 }

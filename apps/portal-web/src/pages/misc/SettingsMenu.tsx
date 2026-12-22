@@ -5,6 +5,7 @@ import { HomePage } from "./HomePage";
 import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
 import { RoomsPage } from "./RoomsPage";
 import { ServicePolicyPage } from "./ServicePolicyPage";
+import { TokenLimitsPage } from "./TokenLimitsPage";
 import { TokenUsagePage } from "./TokenUsagePage";
 
 function ArchiveTaskRow(props: { task: ArchiveTaskItem }) {
@@ -90,6 +91,13 @@ export function SettingsMenu(props: {
         <>
           {backButton}
           <TokenUsagePage session={props.session} activeRegion={props.activeRegion} />
+        </>
+      );
+    case "tokenLimits":
+      return (
+        <>
+          {backButton}
+          <TokenLimitsPage session={props.session} activeRegion={props.activeRegion} />
         </>
       );
     case "recycle":

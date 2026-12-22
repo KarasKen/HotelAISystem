@@ -58,6 +58,7 @@ model Hotel {
   finance           HotelFinance?
   knowledgeEntries  KnowledgeEntry[]
   tokenUsages       LlmTokenUsage[]
+  aiKindTokenLimits AiKindTokenLimit[]
 
   @@index([hotelOwnerId])
   @@map("hotels")
@@ -994,6 +995,28 @@ model LlmTokenUsage {
   @@index([hotelId, purpose, createdAt])
   @@index([vpAccountId, createdAt])
   @@map("llm_token_usages")
+}
+
+/// 按 AI 类型的每日 Token 上限：该类每个 AI 账户每天各自封顶。
+/// 老板 / 副总 / 经理各设一档，没有记录或 daily_limit 为空 = 无限；实际生效取三档中的最小值。
+model AiKindTokenLimit {
+  id                 String   @id @default(cuid())
+  hotelId            String   @map("hotel_id")
+  /// owner：scope_id = 酒店；vp：scope_id = 副总账号（作用于其管辖分店）；manager：scope_id = 分店
+  setterRole         String   @map("setter_role")
+  scopeId            String   @map("scope_id")
+  /// room | front_desk | broadcast
+  aiKind             String   @map("ai_kind")
+  dailyLimit         Int?     @map("daily_limit")
+  updatedByAccountId String?  @map("updated_by_account_id")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  hotel Hotel @relation(fields: [hotelId], references: [id], onDelete: Cascade)
+
+  @@unique([setterRole, scopeId, aiKind])
+  @@index([hotelId])
+  @@map("ai_kind_token_limits")
 }
 
 /// 任务摘要、聊天正文等业务内容的译文缓存。原文仍只存在各自的表里；

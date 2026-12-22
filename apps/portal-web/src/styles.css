@@ -1485,3 +1485,8 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 }
 .token-statement-item:first-of-type { border-top: 0; }
 .token-statement-time { color: #7a8899; font-variant-numeric: tabular-nums; }
+.token-limit-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 8px; }
+.token-limit-cards.is-loading { opacity: 0.55; }
+.token-limit-editor { display: grid; gap: 8px; align-content: start; padding: 12px; border: 1px solid #e6ebf0; border-radius: 10px; }
+.token-limit-editor h3 { margin: 0; }
+.token-limit-roles { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
