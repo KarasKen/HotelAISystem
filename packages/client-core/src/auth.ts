@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, useApi, useHotelClient, useSessionState } from "./client";
 import { clearDrafts } from "./drafts";
 import { defaultPage, navForRole, usesWeChatShell, type NavItem } from "./labels";
+import { peekLocaleResume, t, tk } from "./i18n";
 import { readQuickParam } from "./platform";
 import {
   sessionFromGuestBind,
@@ -53,9 +54,9 @@ export type LoginForm = {
 };
 
 const SUBMIT_LABEL: Record<LoginMode, { idle: string; busy: string }> = {
-  account: { idle: "登录", busy: "登录中…" },
-  register: { idle: "注册并进入", busy: "注册中…" },
-  guest: { idle: "进入客房服务", busy: "绑定中…" },
+  account: { idle: tk("登录"), busy: tk("登录中…") },
+  register: { idle: tk("注册并进入"), busy: tk("注册中…") },
+  guest: { idle: tk("进入客房服务"), busy: tk("绑定中…") },
 };
 
 export function useLoginForm(opts: {
@@ -98,7 +99,7 @@ export function useLoginForm(opts: {
         onEnter(sessionFromLogin(res));
       } else if (mode === "register") {
         if (fields.password !== fields.confirm) {
-          setError("两次输入的密码不一致");
+          setError(t("两次输入的密码不一致"));
           return;
         }
         const body: {
@@ -130,7 +131,7 @@ export function useLoginForm(opts: {
         onEnter(sessionFromGuestBind(res, fields.label));
       }
     } catch (err) {
-      const fallback = mode === "account" ? "登录失败" : mode === "register" ? "注册失败" : "绑定失败";
+      const fallback = mode === "account" ? t("登录失败") : mode === "register" ? t("注册失败") : t("绑定失败");
       setError(errorMessage(err, fallback));
     } finally {
       setBusy(false);
@@ -146,7 +147,7 @@ export function useLoginForm(opts: {
     busy,
     error,
     submit,
-    submitLabel: busy ? labels.busy : labels.idle,
+    submitLabel: t(busy ? labels.busy : labels.idle),
   };
 }
 
@@ -179,11 +180,15 @@ export type PageBlock =
   | "pad"
   | "guest";
 
-/** 「服务目录 / 知识 / AI 配置」占位页文案（两端共用） */
+/** 「服务目录 / 知识 / AI 配置」占位页文案（两端共用）；取值时按当前语言翻译，UI 直接渲染 */
 export const CONFIG_PAGE_COPY = {
-  title: "服务目录 / 知识 / AI 配置",
-  body: "在此维护本权限范围内已发布的服务、知识和 AI 配置。草稿发布后才会进入运行快照。",
-} as const;
+  get title(): string {
+    return t("服务目录 / 知识 / AI 配置");
+  },
+  get body(): string {
+    return t("在此维护本权限范围内已发布的服务、知识和 AI 配置。草稿发布后才会进入运行快照。");
+  },
+};
 
 /** 页面 → 业务块：哪个页面展示哪些内容，只在这里定义一份 */
 export function pageBlocks(role: string, page: string): PageBlock[] {
@@ -251,7 +256,12 @@ export function useAppShell(): AppShell {
   const quickAccount = readQuickParam("quick_account");
   const quickView = readQuickParam("quick_view");
   const [quickError, setQuickError] = useState<string | null>(null);
-  const [page, setPage] = useState(() => defaultPage(sessions.get()?.role ?? "guest"));
+  const [page, setPage] = useState(() => {
+    const role = sessions.get()?.role ?? "guest";
+    return peekLocaleResume() && navForRole(role).some((item) => item.id === "profile")
+      ? "profile"
+      : defaultPage(role);
+  });
 
   const enter = useCallback(
     (next: Session) => {
@@ -278,7 +288,7 @@ export function useAppShell(): AppShell {
         if (!cancelled) enter(sessionFromLogin(res));
       })
       .catch((err: unknown) => {
-        if (!cancelled) setQuickError(errorMessage(err, "快速登录失败"));
+        if (!cancelled) setQuickError(errorMessage(err, t("快速登录失败")));
       });
     return () => {
       cancelled = true;
@@ -295,7 +305,7 @@ export function useAppShell(): AppShell {
       : defaultPage(role)
     : page;
   const blocks = useMemo(() => (session ? pageBlocks(role, current) : []), [session, role, current]);
-  const pageTitle = nav.find((item) => item.id === current)?.label ?? "工作台";
+  const pageTitle = nav.find((item) => item.id === current)?.label ?? t("工作台");
 
   return {
     session,

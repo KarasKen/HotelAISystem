@@ -4,6 +4,7 @@ import {
   CHAT_VOICE_MAX_MS,
   buildChatTimelineRows,
   formatVoiceDurationLabel,
+  t,
   useChatMessageWindow,
   useChatStickState,
   useChatVoicePlayback,
@@ -114,7 +115,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     } catch (err) {
       recorderRef.current = null;
       setRecording(false);
-      window.alert(err instanceof Error ? err.message : "无法开始录音");
+      window.alert(err instanceof Error ? err.message : t("无法开始录音"));
     } finally {
       armingRef.current = false;
     }
@@ -145,7 +146,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     <div className="wx-chat">
       <header className="wx-chat-head">
         <button type="button" className="wx-back" onClick={ws.closeChat}>
-          返回
+          {t("返回")}
         </button>
         <div>
           <strong>{header.title}</strong>
@@ -155,7 +156,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
       {stay ? (
         <div className="wx-stay-commands">
           <div className="wx-stay-status">
-            <span className="muted">客房指令</span>
+            <span className="muted">{t("客房指令")}</span>
             <strong className={stay.stayOpen ? "open" : "closed"}>{stay.statusText}</strong>
           </div>
           <div className="wx-stay-actions">
@@ -172,14 +173,14 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
             </button>
             {stay.checkoutArmed ? (
               <button type="button" disabled={stay.busy} onClick={ws.cancelCheckout}>
-                取消
+                {t("取消")}
               </button>
             ) : null}
           </div>
         </div>
       ) : null}
       <div className="wx-messages" ref={listRef} onScroll={onScroll}>
-        {windowed.hasOlder ? <p className="wx-chat-stamp muted">上滑查看更早消息</p> : null}
+        {windowed.hasOlder ? <p className="wx-chat-stamp muted">{t("上滑查看更早消息")}</p> : null}
         {rows.map((row) =>
           row.kind === "stamp" ? (
             <div key={row.id} className="wx-chat-stamp">
@@ -201,7 +202,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                   }}
                   onClick={() => void voice.toggle(row.item.mediaId!)}
                 >
-                  <span className="wx-voice-icon">{voice.playingId === row.item.mediaId ? "暂停" : "播放"}</span>
+                  <span className="wx-voice-icon">{voice.playingId === row.item.mediaId ? t("暂停") : t("播放")}</span>
                   <span>{row.item.voiceDurationLabel}</span>
                 </button>
               ) : (
@@ -213,7 +214,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
             </div>
           ),
         )}
-        {ws.messages.length === 0 ? <p className="muted">还没有消息。可以在这里沟通任务。</p> : null}
+        {ws.messages.length === 0 ? <p className="muted">{t("还没有消息。可以在这里沟通任务。")}</p> : null}
       </div>
       {header.canSend ? (
         <form
@@ -228,7 +229,11 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
             value={ws.draft}
             onChange={(event) => ws.setDraft(event.target.value)}
             rows={3}
-            placeholder={recording ? `正在录音 ${formatVoiceDurationLabel(recordMs)} / 60″` : "输入消息，沟通工作或任务"}
+            placeholder={
+              recording
+                ? t("正在录音 {duration} / 60″", { duration: formatVoiceDurationLabel(recordMs) })
+                : t("输入消息，沟通工作或任务")
+            }
             disabled={recording}
           />
           <div className="wx-composer-actions">
@@ -249,12 +254,14 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                 onContextMenu={(event) => event.preventDefault()}
               >
                 {recording
-                  ? `松开发送 ${formatVoiceDurationLabel(Math.min(recordMs, CHAT_VOICE_MAX_MS))}`
-                  : "按住说话"}
+                  ? t("松开发送 {duration}", {
+                      duration: formatVoiceDurationLabel(Math.min(recordMs, CHAT_VOICE_MAX_MS)),
+                    })
+                  : t("按住说话")}
               </button>
             ) : null}
             <button type="submit" className="primary" disabled={!ws.canSubmitDraft || recording}>
-              发送
+              {t("发送")}
             </button>
           </div>
         </form>

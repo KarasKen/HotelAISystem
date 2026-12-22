@@ -1,5 +1,5 @@
 import { Pressable, Text, TextInput, View } from "react-native";
-import { useOrgBranchCreate, type Session } from "@hotel/client-core";
+import { t, useOrgBranchCreate, type Session } from "@hotel/client-core";
 import { AiAvatarField } from "./AiAvatarField";
 import { AiVoicePicker } from "./AiVoicePicker";
 import { Field } from "./Field";
@@ -25,7 +25,7 @@ export function BranchAccountCreate(props: {
       <Text style={styles.sectionTitle}>{state.title}</Text>
       <Text style={styles.muted}>{state.description}</Text>
       {state.showBranchPicker ? (
-        <Field label="分店">
+        <Field label={t("分店")}>
           <View style={styles.modeRow}>
             {state.branches.map((branch) => (
               <Pressable key={branch.branch_id} onPress={() => state.setBranchId(branch.branch_id)}>
@@ -37,7 +37,7 @@ export function BranchAccountCreate(props: {
           </View>
         </Field>
       ) : null}
-      <Field label="账号类型">
+      <Field label={t("账号类型")}>
         <View style={styles.modeRow}>
           {state.roleOptions.map((item) => (
             <Pressable key={item.id} onPress={() => state.setRole(item.id)}>
@@ -49,7 +49,7 @@ export function BranchAccountCreate(props: {
         </View>
       </Field>
       {state.showAiOptions ? (
-        <Field label="AI 类型">
+        <Field label={t("AI 类型")}>
           <View style={styles.modeRow}>
             {state.aiKindOptions.map((item) => (
               <Pressable key={item.id} onPress={() => state.setAiKind(item.id)}>
@@ -61,10 +61,10 @@ export function BranchAccountCreate(props: {
           </View>
         </Field>
       ) : null}
-      <Field label="名称">
+      <Field label={t("名称")}>
         <TextInput style={styles.input} value={state.displayName} onChangeText={state.setDisplayName} />
       </Field>
-      <Field label="登录账号">
+      <Field label={t("登录账号")}>
         <TextInput
           style={styles.input}
           value={state.loginName}
@@ -75,7 +75,7 @@ export function BranchAccountCreate(props: {
       <PasswordPair fields={state.passwordFields} />
       {state.showAiOptions ? (
         <>
-          <Field label="年龄（岁）">
+          <Field label={t("年龄（岁）")}>
             <TextInput
               style={styles.input}
               value={state.aiProfile.age}
@@ -84,7 +84,7 @@ export function BranchAccountCreate(props: {
               maxLength={3}
             />
           </Field>
-          <Field label="性别">
+          <Field label={t("性别")}>
             <View style={styles.modeRow}>
               {state.genderOptions.map((item) => (
                 <Pressable key={item.id} onPress={() => state.setAiProfileField("gender", item.id)}>
@@ -97,7 +97,7 @@ export function BranchAccountCreate(props: {
               ))}
             </View>
           </Field>
-          <Field label="身高（厘米）">
+          <Field label={t("身高（厘米）")}>
             <TextInput
               style={styles.input}
               value={state.aiProfile.heightCm}
@@ -106,20 +106,20 @@ export function BranchAccountCreate(props: {
               maxLength={3}
             />
           </Field>
-          <Field label="性格">
+          <Field label={t("性格")}>
             <TextInput
               style={styles.input}
-              placeholder="例如：温柔耐心、爱笑、做事细致"
+              placeholder={t("例如：温柔耐心、爱笑、做事细致")}
               value={state.aiProfile.personality}
               onChangeText={(v) => state.setAiProfileField("personality", v)}
               maxLength={200}
             />
           </Field>
           {state.showRoomNumber ? (
-            <Field label="房间号">
+            <Field label={t("房间号")}>
               <TextInput
                 style={styles.input}
-                placeholder="例如：1208"
+                placeholder={t("例如：1208")}
                 value={state.aiProfile.roomNumber}
                 onChangeText={(v) => state.setAiProfileField("roomNumber", v)}
                 maxLength={32}
@@ -136,7 +136,7 @@ export function BranchAccountCreate(props: {
         </>
       ) : null}
       <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.submit()}>
-        <Text style={styles.buttonText}>生成账号</Text>
+        <Text style={styles.buttonText}>{t("生成账号")}</Text>
       </Pressable>
       {state.message ? <Text>{state.message}</Text> : null}
       {state.error ? <Text style={styles.error}>{state.error}</Text> : null}

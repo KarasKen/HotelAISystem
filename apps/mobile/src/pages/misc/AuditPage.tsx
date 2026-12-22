@@ -1,5 +1,5 @@
 import { Text, View } from "react-native";
-import { useAuditPage, type Session } from "@hotel/client-core";
+import { t, useAuditPage, type Session } from "@hotel/client-core";
 import { miscStyles as s } from "./miscStyles";
 
 export function AuditPage(props: { session: Session }) {
@@ -7,7 +7,7 @@ export function AuditPage(props: { session: Session }) {
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>{audit.title}</Text>
-      {audit.loading ? <Text style={s.muted}>加载中…</Text> : null}
+      {audit.loading ? <Text style={s.muted}>{t("加载中…")}</Text> : null}
       {audit.error ? <Text style={s.error}>{audit.error}</Text> : null}
       {audit.items.map((item) => (
         <View key={item.id} style={s.listRow}>

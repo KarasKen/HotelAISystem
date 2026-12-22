@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { useChangePasswordPanel, type Session } from "@hotel/client-core";
+import { t, useChangePasswordPanel, type Session } from "@hotel/client-core";
 
 export function ChangePasswordPanel(props: { session: Session; onBack?: () => void }) {
   const state = useChangePasswordPanel(props.session);
@@ -22,14 +22,14 @@ export function ChangePasswordPanel(props: { session: Session; onBack?: () => vo
     <section className="panel">
       {props.onBack ? (
         <button type="button" className="linkish" onClick={props.onBack}>
-          ← 返回个人设置
+          {t("← 返回个人设置")}
         </button>
       ) : null}
       <h2>{state.title}</h2>
       <p className="muted">{state.description}</p>
       <form className="form-grid" onSubmit={onSubmit}>
         <label>
-          当前密码
+          {t("当前密码")}
           <input
             type="password"
             value={state.currentPassword}
@@ -39,7 +39,7 @@ export function ChangePasswordPanel(props: { session: Session; onBack?: () => vo
           />
         </label>
         <label>
-          新密码
+          {t("新密码")}
           <input
             type="password"
             value={state.newPassword}
@@ -50,7 +50,7 @@ export function ChangePasswordPanel(props: { session: Session; onBack?: () => vo
           />
         </label>
         <label>
-          确认新密码
+          {t("确认新密码")}
           <input
             type="password"
             value={state.confirmPassword}
@@ -63,7 +63,7 @@ export function ChangePasswordPanel(props: { session: Session; onBack?: () => vo
         {state.error ? <p className="error">{state.error}</p> : null}
         {state.message ? <p className="muted">{state.message}</p> : null}
         <button type="submit" className="primary" disabled={state.busy}>
-          {state.busy ? "提交中…" : "保存新密码"}
+          {state.busy ? t("提交中…") : t("保存新密码")}
         </button>
       </form>
     </section>

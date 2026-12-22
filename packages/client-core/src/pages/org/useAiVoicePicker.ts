@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, useApi } from "../../client";
 import { useDraftState } from "../../drafts";
+import { t, tk } from "../../i18n";
 import { canPlayPreview, playPreviewMp3, stopPreview } from "../../voice/previewPlayer";
 import type {
   OrgAiVoice,
@@ -14,13 +15,14 @@ import {
   filterAiVoices,
   orgAiVoiceLabel,
   orgAiVoiceScenes,
+  orgLocalizedOptions,
   type OrgAiVoiceFilter,
 } from "./orgRules";
 
 export const ORG_AI_VOICE_GENDER_FILTERS: ReadonlyArray<{ id: "all" | OrgAiVoiceGender; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "female", label: "女声" },
-  { id: "male", label: "男声" },
+  { id: "all", label: tk("全部") },
+  { id: "female", label: tk("女声") },
+  { id: "male", label: tk("男声") },
 ];
 
 /** 目录热更新：打开期间每 30 秒向后端对一次（后端会自动下线失效音色、上线恢复的音色） */
@@ -78,7 +80,7 @@ export function useAiVoicePicker(
       setCatalog((prev) => (prev && prev.version === next.version ? prev : next));
       setLoadError(null);
     } catch (err) {
-      setLoadError(errorMessage(err, "音色列表加载失败"));
+      setLoadError(errorMessage(err, t("音色列表加载失败")));
     }
   }, [api]);
 
@@ -152,7 +154,7 @@ export function useAiVoicePicker(
     async (voiceId: string) => {
       setPreviewNotice(null);
       if (!canPlayPreview()) {
-        setPreviewNotice("当前设备暂不支持试听播放（网页端可试听）");
+        setPreviewNotice(t("当前设备暂不支持试听播放（网页端可试听）"));
         return;
       }
       stopPreview();
@@ -183,7 +185,7 @@ export function useAiVoicePicker(
         }
         await playPreviewMp3(result.audio_base64);
       } catch (err) {
-        setPreviewNotice(errorMessage(err, "试听失败"));
+        setPreviewNotice(errorMessage(err, t("试听失败")));
       } finally {
         setPreviewingId((prev) => (prev === voiceId ? null : prev));
       }
@@ -208,7 +210,7 @@ export function useAiVoicePicker(
     pageVoices,
     page: safePage,
     pageCount,
-    pageText: `第 ${safePage + 1} / ${pageCount} 页`,
+    pageText: t("第 {page} / {total} 页", { page: safePage + 1, total: pageCount }),
     hasPrevPage: safePage > 0,
     hasNextPage: safePage < pageCount - 1,
     goPage,
@@ -221,12 +223,13 @@ export function useAiVoicePicker(
     loaded,
     loadError,
     total: allVoices.length,
-    genderOptions: ORG_AI_VOICE_GENDER_FILTERS,
+    genderOptions: orgLocalizedOptions(ORG_AI_VOICE_GENDER_FILTERS),
+    /** 场景名来自服务端目录，原样显示 */
     scenes,
     countText: loaded
-      ? `共 ${allVoices.length} 个可用音色，当前显示 ${voices.length} 个`
-      : loadError ?? "音色列表加载中…",
-    /** 试听语言 */
+      ? t("共 {total} 个可用音色，当前显示 {shown} 个", { total: allVoices.length, shown: voices.length })
+      : loadError ?? t("音色列表加载中…"),
+    /** 试听语言（label 由服务端给出，不翻译） */
     languages,
     previewLanguage,
     setPreviewLanguage,

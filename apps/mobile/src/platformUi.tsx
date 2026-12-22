@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import type { PlatformUi } from "@hotel/client-core";
+import { t, type PlatformUi } from "@hotel/client-core";
 
 /**
  * 移动端的弹窗实现：iOS / Android / Expo Web 一致使用应用内对话框，
@@ -31,11 +31,11 @@ export const mobileUi: PlatformUi = {
   },
   confirm: (message) =>
     new Promise<boolean>((resolve) => {
-      enqueue({ kind: "confirm", title: "请确认", message, resolve });
+      enqueue({ kind: "confirm", title: t("请确认"), message, resolve });
     }),
   prompt: (message, defaultValue) =>
     new Promise<string | null>((resolve) => {
-      enqueue({ kind: "prompt", title: "请输入", message, defaultValue: defaultValue ?? "", resolve });
+      enqueue({ kind: "prompt", title: t("请输入"), message, defaultValue: defaultValue ?? "", resolve });
     }),
 };
 
@@ -79,7 +79,7 @@ export function DialogHost() {
           <View style={styles.actions}>
             {current.kind !== "alert" ? (
               <Pressable style={styles.ghost} onPress={() => close(cancelRequest)}>
-                <Text style={styles.ghostText}>取消</Text>
+                <Text style={styles.ghostText}>{t("取消")}</Text>
               </Pressable>
             ) : null}
             <Pressable
@@ -92,7 +92,7 @@ export function DialogHost() {
                 })
               }
             >
-              <Text style={styles.primaryText}>确定</Text>
+              <Text style={styles.primaryText}>{t("确定")}</Text>
             </Pressable>
           </View>
         </View>

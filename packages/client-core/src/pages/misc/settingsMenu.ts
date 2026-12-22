@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { consumeLocaleResume, peekLocaleResume, t, tk } from "../../i18n";
 import { formatDateTime, roleLabel, serviceLabel, statusLabel } from "../../labels";
 import type { Session } from "../../session";
 import type { ChatRecycleChat, ChatTask } from "../../chat/types";
@@ -29,65 +30,65 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
   const isVp = role === "hotel_vp";
   const isOwnerOrBranch = isOwner || isVp || role === "branch_admin";
   const items: SettingsMenuItem[] = [
-    { id: "personal", title: "个人设置", subtitle: "头像 · 修改登录密码" },
-    { id: "home", title: "工作台概览", subtitle: null },
+    { id: "personal", title: t(SETTINGS_VIEW_TITLE.personal), subtitle: t("界面语言 · 头像 · 修改登录密码") },
+    { id: "home", title: t(SETTINGS_VIEW_TITLE.home), subtitle: null },
   ];
   if (isOwnerOrBranch) {
     items.push({
       id: "org",
-      title: "组织与账号",
+      title: t(SETTINGS_VIEW_TITLE.org),
       subtitle:
         isOwner && activeRegion !== "all"
-          ? "本分店账号 · 生成服务员/前台/AI"
+          ? t("本分店账号 · 生成服务员/前台/AI")
           : isOwner
-            ? "全局账号 · 生成酒店经理"
-            : "账号列表 · 生成下级",
+            ? t("全局账号 · 生成酒店经理")
+            : t("账号列表 · 生成下级"),
     });
-    items.push({ id: "rooms", title: "房间与设备", subtitle: null });
+    items.push({ id: "rooms", title: t(SETTINGS_VIEW_TITLE.rooms), subtitle: null });
     items.push({
       id: "policy",
-      title: "本店特色",
+      title: t(SETTINGS_VIEW_TITLE.policy),
       subtitle: isVp
-        ? "类目与规矩 · 副总知识库（承老板，管下级）"
-        : "服务类目 · 禁止类目 · 酒店规矩 · 本店信息知识库",
+        ? t("类目与规矩 · 副总知识库（承老板，管下级）")
+        : t("服务类目 · 禁止类目 · 酒店规矩 · 本店信息知识库"),
     });
   }
-  if (isOwner) items.push({ id: "finance", title: "积分与余额", subtitle: null });
+  if (isOwner) items.push({ id: "finance", title: t(SETTINGS_VIEW_TITLE.finance), subtitle: null });
   if (isOwnerOrBranch) {
     items.push({
       id: "tokenUsage",
-      title: "Token 用量",
+      title: t(SETTINGS_VIEW_TITLE.tokenUsage),
       subtitle: isOwner
         ? activeRegion !== "all"
-          ? "本分店各 AI 与整体调用量"
-          : "全酒店总量 · 进入分店后与经理相同"
+          ? t("本分店各 AI 与整体调用量")
+          : t("全酒店总量 · 进入分店后与经理相同")
         : isVp
           ? activeRegion !== "all"
-            ? "本分店各 AI 与整体调用量"
-            : "管辖区域用量 · 进入分店后与经理相同"
-          : "各 AI 与本分店整体调用量",
+            ? t("本分店各 AI 与整体调用量")
+            : t("管辖区域用量 · 进入分店后与经理相同")
+          : t("各 AI 与本分店整体调用量"),
     });
   }
-  items.push({ id: "recycle", title: "回收站", subtitle: "退房归档 · 只读 · 满月清除" });
+  items.push({ id: "recycle", title: t(SETTINGS_VIEW_TITLE.recycle), subtitle: t("退房归档 · 只读 · 满月清除") });
   items.push({
     id: "completed",
-    title: "已完成内容库",
+    title: t(SETTINGS_VIEW_TITLE.completed),
     subtitle:
-      role === "staff" ? "本分店近一个月" : role === "branch_admin" ? "本分店全部" : "全店统计 · 可清除",
+      role === "staff" ? t("本分店近一个月") : role === "branch_admin" ? t("本分店全部") : t("全店统计 · 可清除"),
   });
   return items;
 }
 
 export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> = {
-  personal: "个人设置",
-  home: "工作台概览",
-  org: "组织与账号",
-  rooms: "房间与设备",
-  policy: "本店特色",
-  finance: "积分与余额",
-  tokenUsage: "Token 用量",
-  recycle: "回收站",
-  completed: "已完成内容库",
+  personal: tk("个人设置"),
+  home: tk("工作台概览"),
+  org: tk("组织与账号"),
+  rooms: tk("房间与设备"),
+  policy: tk("本店特色"),
+  finance: tk("积分与余额"),
+  tokenUsage: tk("Token 用量"),
+  recycle: tk("回收站"),
+  completed: tk("已完成内容库"),
 };
 
 export type ArchiveTaskItem = {
@@ -112,7 +113,7 @@ function toRecycleChatItem(chat: ChatRecycleChat): RecycleChatItem {
   if (chat.branch_name) meta.push(chat.branch_name);
   return {
     id: chat.id,
-    previewText: chat.preview.map((p) => p.body).join(" / ") || "（无预览）",
+    previewText: chat.preview.map((p) => p.body).join(" / ") || t("（无预览）"),
     meta,
   };
 }
@@ -125,7 +126,9 @@ function toTaskItem(task: ChatTask): ArchiveTaskItem {
   if (task.branch_name) meta.push(task.branch_name);
   return {
     id: task.id,
-    title: `${serviceLabel(task.service_code)}${task.room_number ? ` · 房 ${task.room_number}` : ""}`,
+    title: task.room_number
+      ? [serviceLabel(task.service_code), t("房 {room}", { room: task.room_number })].join(" · ")
+      : serviceLabel(task.service_code),
     statusText: statusLabel(task.status),
     meta,
     summary: task.summary ? task.summary : null,
@@ -166,7 +169,10 @@ export type SettingsMenuState = {
  * activeRegion 为微信工作台当前选中的分店（"all" = 全部）。
  */
 export function useSettingsMenu(session: Session, activeRegion = "all"): SettingsMenuState {
-  const [view, setView] = useState<SettingsView>("menu");
+  const [view, setView] = useState<SettingsView>(() => (peekLocaleResume() ? "personal" : "menu"));
+  useEffect(() => {
+    consumeLocaleResume();
+  }, []);
   const archive = useArchive(session, activeRegion);
   const { role } = session;
 
@@ -185,29 +191,29 @@ export function useSettingsMenu(session: Session, activeRegion = "all"): Setting
   const completedTasks = archive.completedTasks.map(toTaskItem);
   const archiveLoading = archive.loading;
   return {
-    title: "设置",
+    title: t("设置"),
     subtitle: `${session.displayName} · ${roleLabel(role)}`,
     items: settingsMenuItems(role, activeRegion),
-    footerHint: role === "staff" ? "服务员可在消息里与可见人员沟通，并在任务看板处理任务。" : null,
+    footerHint: role === "staff" ? t("服务员可在消息里与可见人员沟通，并在任务看板处理任务。") : null,
     view,
-    viewTitle: view === "menu" ? "" : SETTINGS_VIEW_TITLE[view],
+    viewTitle: view === "menu" ? "" : t(SETTINGS_VIEW_TITLE[view]),
     open,
     back,
-    recycleDescription: "只读查看退房后的聊天与未完成任务，满一个月自动清除。",
+    recycleDescription: t("只读查看退房后的聊天与未完成任务，满一个月自动清除。"),
     recycleChats,
     recycleTasks,
     recycleEmptyText:
       !archiveLoading && recycleChats.length === 0 && recycleTasks.length === 0
-        ? "回收站为空。"
+        ? t("回收站为空。")
         : null,
     completedDescription:
       role === "staff"
-        ? "仅本分店近一个月。"
+        ? t("仅本分店近一个月。")
         : role === "branch_admin"
-          ? "本分店全部已完成任务。"
-          : "全店已完成任务，可清除。",
+          ? t("本分店全部已完成任务。")
+          : t("全店已完成任务，可清除。"),
     completedTasks,
-    completedEmptyText: !archiveLoading && completedTasks.length === 0 ? "暂无已完成记录。" : null,
+    completedEmptyText: !archiveLoading && completedTasks.length === 0 ? t("暂无已完成记录。") : null,
     canPurge: archive.canPurge,
     purgeDisabled: archive.purging || completedTasks.length === 0,
     purging: archive.purging,

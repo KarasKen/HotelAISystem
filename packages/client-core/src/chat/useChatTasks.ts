@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from "react";
 import { errorMessage, useApi } from "../client";
+import { t } from "../i18n";
 import { OPEN_TASK_STATUS, canActOnTasks } from "../labels";
 import type { Session } from "../session";
 import {
@@ -69,7 +70,7 @@ export function useChatTasks(params: UseChatTasksParams) {
         });
         await loadTasks();
       } catch (err) {
-        setError(errorMessage(err, "操作失败"));
+        setError(errorMessage(err, t("操作失败")));
       }
     },
     [api, loadTasks, setError],
@@ -129,7 +130,11 @@ export function useChatTasks(params: UseChatTasksParams) {
     prev: () => goto(safePage - 1),
     next: () => goto(safePage + 1),
     goto,
-    summaryText: `第 ${safePage} / ${pageCount} 页 · 共 ${visibleTasks.length} 条`,
+    summaryText: t("第 {page} / {pageCount} 页 · 共 {total} 条", {
+      page: safePage,
+      pageCount,
+      total: visibleTasks.length,
+    }),
   };
 
   const openTaskCount = useMemo(
@@ -141,7 +146,7 @@ export function useChatTasks(params: UseChatTasksParams) {
 
   const filterHint =
     taskFilter === "recycle"
-      ? RECYCLE_HINT
+      ? t(RECYCLE_HINT)
       : taskFilter === "completed_library"
         ? completedLibraryHint(session.role, canPurge)
         : "";
@@ -151,7 +156,7 @@ export function useChatTasks(params: UseChatTasksParams) {
     resetPage,
     act,
     taskFilter,
-    taskFilters: TASK_FILTERS,
+    taskFilters: TASK_FILTERS.map((item) => ({ value: item.value, label: t(item.label) })),
     selectTaskFilter,
     archiveReadOnly,
     filterHint,

@@ -1,4 +1,5 @@
 /** 组织 / 账号管理：纯规则与类型（角色可见/可建、排序、分组、过滤、分页、音色选项）。 */
+import { t, tk } from "../../i18n";
 import { avatarText, isPlatformRole, roleLabel } from "../../labels";
 import type { Session } from "../../session";
 import type { OrgAiVoice, OrgAiVoiceGender } from "./aiVoices";
@@ -26,9 +27,9 @@ export const ACCOUNT_PASSWORD_MIN_LENGTH = 6;
 /** 创建账号时设置初始密码的校验：长度 + 二次确认一致；通过返回 null */
 export function orgPasswordError(password: string, confirmPassword: string): string | null {
   if (password.length < ACCOUNT_PASSWORD_MIN_LENGTH) {
-    return `初始密码至少 ${ACCOUNT_PASSWORD_MIN_LENGTH} 位`;
+    return t("初始密码至少 {n} 位", { n: ACCOUNT_PASSWORD_MIN_LENGTH });
   }
-  if (password !== confirmPassword) return "两次输入的密码不一致，请重新确认";
+  if (password !== confirmPassword) return t("两次输入的密码不一致，请重新确认");
   return null;
 }
 
@@ -53,10 +54,10 @@ export function orgAiVoiceLabel(
   voices: ReadonlyArray<OrgAiVoice>,
   loaded = true,
 ): string {
-  if (!id) return "未设置";
+  if (!id) return t("未设置");
   const voice = voices.find((item) => item.id === id);
-  if (!voice) return loaded ? `${id}（已下线，请重选）` : id;
-  return id === ORG_DEFAULT_AI_VOICE_SPEAKER_ID ? `${voice.label}（默认）` : voice.label;
+  if (!voice) return loaded ? t("{id}（已下线，请重选）", { id }) : id;
+  return id === ORG_DEFAULT_AI_VOICE_SPEAKER_ID ? t("{label}（默认）", { label: voice.label }) : voice.label;
 }
 
 /** 音色列表筛选：关键词（名称/场景/ID）+ 性别 + 场景；已选中的音色始终保留在结果里，避免选中项被筛掉看不见 */
@@ -83,9 +84,9 @@ export const ORG_BRANCH_CREATE_ROLE_OPTIONS: ReadonlyArray<{
   label: string;
   shortLabel: string;
 }> = [
-  { id: "staff", label: "服务员", shortLabel: "服务员" },
-  { id: "front_desk", label: "前台", shortLabel: "前台" },
-  { id: "ai", label: "AI 账号", shortLabel: "AI" },
+  { id: "staff", label: tk("服务员"), shortLabel: tk("服务员") },
+  { id: "front_desk", label: tk("前台"), shortLabel: tk("前台") },
+  { id: "ai", label: tk("AI 账号"), shortLabel: "AI" },
 ];
 
 export const ORG_BRANCH_AI_KIND_OPTIONS: ReadonlyArray<{
@@ -93,18 +94,29 @@ export const ORG_BRANCH_AI_KIND_OPTIONS: ReadonlyArray<{
   label: string;
   shortLabel: string;
 }> = [
-  { id: "room", label: "客房 AI（可建客房任务）", shortLabel: "客房" },
-  { id: "front_desk", label: "前台 AI（接待介绍，不建客房任务）", shortLabel: "前台AI" },
-  { id: "broadcast", label: "播报 AI（新任务语音提示两遍）", shortLabel: "播报" },
+  { id: "room", label: tk("客房 AI（可建客房任务）"), shortLabel: tk("客房") },
+  { id: "front_desk", label: tk("前台 AI（接待介绍，不建客房任务）"), shortLabel: tk("前台AI") },
+  { id: "broadcast", label: tk("播报 AI（新任务语音提示两遍）"), shortLabel: tk("播报") },
 ];
 
 export type OrgAiGender = "female" | "male" | "other";
 
 export const ORG_AI_GENDER_OPTIONS: ReadonlyArray<{ id: OrgAiGender; label: string }> = [
-  { id: "female", label: "女" },
-  { id: "male", label: "男" },
-  { id: "other", label: "其他" },
+  { id: "female", label: tk("女") },
+  { id: "male", label: tk("男") },
+  { id: "other", label: tk("其他") },
 ];
+
+/** 上面几张选项表的 label / shortLabel 是 tk() 原文，交给 UI 前在这里翻译 */
+export function orgLocalizedOptions<T extends { label: string; shortLabel?: string }>(
+  options: ReadonlyArray<T>,
+): T[] {
+  return options.map((item) => ({
+    ...item,
+    label: t(item.label),
+    ...(item.shortLabel !== undefined ? { shortLabel: t(item.shortLabel) } : {}),
+  }));
+}
 
 /** AI 人设表单（所有 AI 必填；客房 AI 另需房间号） */
 export type OrgAiProfileForm = {
@@ -127,20 +139,20 @@ export const ORG_EMPTY_AI_PROFILE: OrgAiProfileForm = {
 export function orgAiProfileError(form: OrgAiProfileForm, aiKind: OrgBranchAiKind): string | null {
   const age = Number(form.age);
   if (!form.age.trim() || !Number.isInteger(age) || age < 1 || age > 120) {
-    return "请填写 AI 年龄（1–120 的整数）";
+    return t("请填写 AI 年龄（1–120 的整数）");
   }
-  if (!form.gender) return "请选择 AI 性别";
+  if (!form.gender) return t("请选择 AI 性别");
   const height = Number(form.heightCm);
   if (!form.heightCm.trim() || !Number.isInteger(height) || height < 50 || height > 250) {
-    return "请填写 AI 身高（50–250 厘米的整数）";
+    return t("请填写 AI 身高（50–250 厘米的整数）");
   }
   const personality = form.personality.trim();
-  if (!personality) return "请填写 AI 性格";
-  if (personality.length > 200) return "AI 性格不能超过 200 字";
+  if (!personality) return t("请填写 AI 性格");
+  if (personality.length > 200) return t("AI 性格不能超过 200 字");
   if (aiKind === "room") {
     const room = form.roomNumber.trim();
-    if (!room) return "客房 AI 请填写房间号";
-    if (room.length > 32) return "房间号不能超过 32 个字符";
+    if (!room) return t("客房 AI 请填写房间号");
+    if (room.length > 32) return t("房间号不能超过 32 个字符");
   }
   return null;
 }
@@ -217,13 +229,13 @@ export function orgAiProfileFormFromAi(ai: OrgManagedAi | null | undefined): Org
 /** AI 账号一行摘要：类型 · 房间 · 年龄 · 性别 · 身高 · 性格 */
 export function orgAiSummary(ai: OrgManagedAi | null | undefined): string | null {
   if (!ai) return null;
-  const kind = ORG_BRANCH_AI_KIND_OPTIONS.find((item) => item.id === ai.kind)?.shortLabel ?? "AI";
+  const kindShort = ORG_BRANCH_AI_KIND_OPTIONS.find((item) => item.id === ai.kind)?.shortLabel;
   const gender = ORG_AI_GENDER_OPTIONS.find((item) => item.id === ai.gender)?.label;
   const parts = [
-    kind,
-    ai.kind === "room" ? (ai.room_number ? `房 ${ai.room_number}` : "未绑房") : null,
-    ai.age != null ? `${ai.age} 岁` : null,
-    gender ?? null,
+    kindShort ? t(kindShort) : "AI",
+    ai.kind === "room" ? (ai.room_number ? t("房 {room}", { room: ai.room_number }) : t("未绑房")) : null,
+    ai.age != null ? t("{age} 岁", { age: ai.age }) : null,
+    gender ? t(gender) : null,
     ai.height_cm != null ? `${ai.height_cm}cm` : null,
     ai.personality?.trim() || null,
   ];
@@ -283,15 +295,19 @@ export function resolveOrgScope(session: Session, activeRegion?: string): OrgSco
   const isBranchAdmin = session.role === "branch_admin";
   const createHint =
     isBranchAdmin || ownerInBranch
-      ? "生成服务员 / 前台 / AI"
+      ? t("生成服务员 / 前台 / AI")
       : isOwner
-        ? "生成副总 / 酒店经理"
+        ? t("生成副总 / 酒店经理")
         : isVp
-          ? "生成酒店经理"
-          : "生成账号";
-  const headline = `${session.displayName} · ${roleLabel(session.role)}${
-    ownerInBranch ? " · 分店模式" : elevated ? " · 全局" : ""
-  }`;
+          ? t("生成酒店经理")
+          : t("生成账号");
+  const headline = [
+    session.displayName,
+    roleLabel(session.role),
+    ownerInBranch ? t("分店模式") : elevated ? t("全局") : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return {
     isPlatform: isPlatformRole(session.role),
     region,
@@ -301,7 +317,7 @@ export function resolveOrgScope(session: Session, activeRegion?: string): OrgSco
     showBranchCreate: isBranchAdmin || ownerInBranch,
     headline,
     // 账号列表始终全酒店；分店模式只影响「生成账号」目标分店
-    listHint: "删除 · 重置密码 · 重置账号",
+    listHint: t("删除 · 重置密码 · 重置账号"),
     createHint,
   };
 }
@@ -311,7 +327,7 @@ export function resolveOrgScope(session: Session, activeRegion?: string): OrgSco
 // ---------------------------------------------------------------------------
 
 export function accountGroupKey(item: OrgManagedAccount): string {
-  return item.branch_display_name?.trim() || (item.role === "hotel_owner" ? "酒店本部" : "未分店");
+  return item.branch_display_name?.trim() || (item.role === "hotel_owner" ? t("酒店本部") : t("未分店"));
 }
 
 /** 组内排序：角色权重 → 姓名 */
@@ -438,7 +454,7 @@ export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopG
   if (unscopedVps.length) {
     groups.push({
       key: "vp:unscoped",
-      title: "无管辖副总",
+      title: t("无管辖副总"),
       accounts: unscopedVps,
       children: [],
     });
@@ -462,7 +478,7 @@ export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopG
         (!row.managed_by_account_id &&
           (vp.managed_branches ?? []).some((b) => b.branch_id === row.branch_id));
       if (!listedOnVp) continue;
-      const title = row.branch_display_name?.trim() || "未命名分区";
+      const title = row.branch_display_name?.trim() || t("未命名分区");
       const key = `vp:${vp.id}:branch:${row.branch_id}`;
       const child = branchMap.get(row.branch_id) ?? {
         key,
@@ -478,7 +494,7 @@ export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopG
       .sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
     groups.push({
       key: `vp:${vp.id}`,
-      title: `副总 · ${vp.display_name}`,
+      title: t("副总 · {name}", { name: vp.display_name }),
       accounts: [vp],
       children,
     });
@@ -498,7 +514,7 @@ export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopG
     if (row.managed_by_account_id && scopedVpIds.has(row.managed_by_account_id)) {
       const vpGroup = groups.find((g) => g.key === `vp:${row.managed_by_account_id}`);
       if (vpGroup) {
-        const title = row.branch_display_name?.trim() || "未命名分区";
+        const title = row.branch_display_name?.trim() || t("未命名分区");
         const key = `vp:${row.managed_by_account_id}:branch:${row.branch_id}`;
         let child = vpGroup.children.find((c) => c.key === key);
         if (!child) {
@@ -511,7 +527,7 @@ export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopG
         continue;
       }
     }
-    const title = row.branch_display_name?.trim() || "未命名分区";
+    const title = row.branch_display_name?.trim() || t("未命名分区");
     const key = `orphan:branch:${row.branch_id}`;
     const child = orphanBranchMap.get(row.branch_id) ?? { key, title, accounts: [] };
     child.accounts.push(row);
@@ -521,7 +537,7 @@ export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopG
   if (orphanBranchMap.size) {
     groups.push({
       key: "vp:orphan",
-      title: "未划归副总的分区",
+      title: t("未划归副总的分区"),
       accounts: [],
       children: [...orphanBranchMap.values()]
         .map((child) => ({ ...child, accounts: sortAccountsInGroup(child.accounts) }))
@@ -531,7 +547,7 @@ export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopG
   if (headquarters.length) {
     groups.push({
       key: "hq",
-      title: "酒店本部",
+      title: t("酒店本部"),
       accounts: sortAccountsInGroup(headquarters),
       children: [],
     });
@@ -542,7 +558,7 @@ export function buildAccountOrgGroups(rows: OrgManagedAccount[]): OrgAccountTopG
   if (leftovers.length) {
     groups.push({
       key: "other",
-      title: "其他",
+      title: t("其他"),
       accounts: sortAccountsInGroup(leftovers),
       children: [],
     });
@@ -572,11 +588,11 @@ export function buildAccountManagerGroups(
   const branchName =
     manager.branchName?.trim() ||
     rows.find((row) => row.branch_display_name?.trim())?.branch_display_name?.trim() ||
-    "本店";
+    t("本店");
   return [
     {
       key: "manager:own",
-      title: `归 ${manager.displayName} · ${branchName}`,
+      title: t("归 {name} · {branch}", { name: manager.displayName, branch: branchName }),
       accounts: sortAccountsInGroup(rows),
       children: [],
     },
@@ -650,12 +666,16 @@ export function toAccountRowView(item: OrgManagedAccount): AccountRowView {
     id: item.id,
     account: item,
     title: `${item.display_name} · ${roleLabel(item.role)}`,
-    subtitle: `${item.login_name ?? "—"} · ${item.status}${
+    subtitle: [
+      item.login_name ?? "—",
+      item.status,
       item.role === "branch_admin" && item.managed_by_display_name
-        ? ` · 归属副总 ${item.managed_by_display_name}`
-        : ""
-    }`,
-    avatar: avatarText(item.display_name, "账"),
+        ? t("归属副总 {name}", { name: item.managed_by_display_name })
+        : null,
+    ]
+      .filter((part) => part !== null)
+      .join(" · "),
+    avatar: avatarText(item.display_name, t("账")),
     avatarId: item.avatar_id ?? item.ai?.avatar_id ?? null,
     canResetPassword,
     canResetCredentials,
@@ -679,16 +699,16 @@ export function orgAccountListDescription(
   branchLocked: boolean,
 ): string {
   if (session.role === "branch_admin") {
-    return "本店下属按归属展示；可搜索、翻页，并管理由你创建的账号。";
+    return t("本店下属按归属展示；可搜索、翻页，并管理由你创建的账号。");
   }
   return branchLocked
-    ? "当前仅显示本分店账号，可搜索、翻页并管理。"
-    : "无管辖副总优先；其余按 副总 → 分区 → 下属 展开。可搜索、翻页并管理。";
+    ? t("当前仅显示本分店账号，可搜索、翻页并管理。")
+    : t("无管辖副总优先；其余按 副总 → 分区 → 下属 展开。可搜索、翻页并管理。");
 }
 
 /** 酒店经理账号列表的额外提示 */
 export function orgAccountListExtraNote(session: Session): string | null {
-  return session.role === "branch_admin" ? "仅显示本分店且由你创建的账号。" : null;
+  return session.role === "branch_admin" ? t("仅显示本分店且由你创建的账号。") : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -704,9 +724,9 @@ export function orgCanCreatePlatformAccount(session: Session): boolean {
 }
 
 export function orgPlatformAccountsDescription(session: Session): string {
-  if (session.role === "system_admin") return "可创建运营管理员，并重置其密码与登录账号。";
-  if (session.role === "ops_admin") return "可创建自己的子运营管理员，并重置密码或删除。";
-  return "子运营不能新增子运营，也不能修改上级账号。";
+  if (session.role === "system_admin") return t("可创建运营管理员，并重置其密码与登录账号。");
+  if (session.role === "ops_admin") return t("可创建自己的子运营管理员，并重置密码或删除。");
+  return t("子运营不能新增子运营，也不能修改上级账号。");
 }
 
 // ---------------------------------------------------------------------------
@@ -716,10 +736,10 @@ export function orgPlatformAccountsDescription(session: Session): string {
 export function orgBranchCreateSuccessText(role: OrgBranchCreateRole, aiKind: OrgBranchAiKind): string {
   if (role === "ai") {
     return aiKind === "front_desk"
-      ? "前台 AI 账号已生成"
+      ? t("前台 AI 账号已生成")
       : aiKind === "broadcast"
-        ? "播报 AI 账号已生成"
-        : "客房 AI 账号已生成";
+        ? t("播报 AI 账号已生成")
+        : t("客房 AI 账号已生成");
   }
-  return role === "front_desk" ? "前台账号已生成" : "服务员账号已生成";
+  return role === "front_desk" ? t("前台账号已生成") : t("服务员账号已生成");
 }

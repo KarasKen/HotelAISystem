@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useMiscLoad } from "./useMiscLoad";
 import type { Session } from "../../session";
 
@@ -23,7 +24,7 @@ export function useRoomsPage(session: Session): RoomsPageState {
   const { hotelId, branchId, accessToken } = session;
   const { data, error, loading, reload } = useMiscLoad<DeviceRow[]>(
     async (api) => {
-      if (!hotelId) throw new Error("当前账号没有酒店范围，无法列出设备。");
+      if (!hotelId) throw new Error(t("当前账号没有酒店范围，无法列出设备。"));
       const branches = await api<{ items: Array<{ id: string; display_name: string }> }>(
         "/v1/organization/branches",
         { query: { hotel_id: hotelId } },
@@ -47,11 +48,11 @@ export function useRoomsPage(session: Session): RoomsPageState {
   }));
 
   return {
-    title: "房间与设备",
+    title: t("房间与设备"),
     items,
     loading,
     error,
-    emptyText: !loading && items.length === 0 && !error ? "暂无设备记录。" : null,
+    emptyText: !loading && items.length === 0 && !error ? t("暂无设备记录。") : null,
     reload,
   };
 }

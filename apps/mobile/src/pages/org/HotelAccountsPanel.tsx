@@ -1,5 +1,5 @@
 import { Text, View } from "react-native";
-import { useOrgHotelAccounts, type Session } from "@hotel/client-core";
+import { t, useOrgHotelAccounts, type Session } from "@hotel/client-core";
 import { orgStyles as styles } from "./orgStyles";
 
 /** 平台角色：全部酒店账号总览（只读卡片列表） */
@@ -9,7 +9,7 @@ export function HotelAccountsPanel(props: { session: Session }) {
     <View style={styles.card}>
       <Text style={styles.cardTitle}>{state.title}</Text>
       <Text style={styles.muted}>{state.description}</Text>
-      {state.loading ? <Text style={styles.muted}>加载中…</Text> : null}
+      {state.loading ? <Text style={styles.muted}>{t("加载中…")}</Text> : null}
       {state.error ? <Text style={styles.error}>{state.error}</Text> : null}
       {!state.loading && !state.error
         ? state.rows.map((row) => (

@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
 import {
+  t,
   useOrgAiEditor,
   type OrgAiGender,
   type OrgManagedAccount,
@@ -23,13 +24,13 @@ export function AiAccountEditor(props: {
   return (
     <form className="form-grid ai-editor" onSubmit={onSubmit}>
       <strong>{state.title}</strong>
-      <p className="muted">AI 类型：{state.kindLabel}（创建后不可修改）</p>
+      <p className="muted">{t("AI 类型：{kind}（创建后不可修改）", { kind: state.kindLabel })}</p>
       <label>
-        名称
+        {t("名称")}
         <input value={state.displayName} onChange={(e) => state.setDisplayName(e.target.value)} />
       </label>
       <label>
-        年龄（岁）
+        {t("年龄（岁）")}
         <input
           type="number"
           min={1}
@@ -39,12 +40,12 @@ export function AiAccountEditor(props: {
         />
       </label>
       <label>
-        性别
+        {t("性别")}
         <select
           value={state.profile.gender}
           onChange={(e) => state.setProfileField("gender", e.target.value as OrgAiGender | "")}
         >
-          <option value="">请选择性别</option>
+          <option value="">{t("请选择性别")}</option>
           {state.genderOptions.map((item) => (
             <option key={item.id} value={item.id}>
               {item.label}
@@ -53,7 +54,7 @@ export function AiAccountEditor(props: {
         </select>
       </label>
       <label>
-        身高（厘米）
+        {t("身高（厘米）")}
         <input
           type="number"
           min={50}
@@ -63,7 +64,7 @@ export function AiAccountEditor(props: {
         />
       </label>
       <label>
-        性格
+        {t("性格")}
         <input
           value={state.profile.personality}
           maxLength={200}
@@ -72,7 +73,7 @@ export function AiAccountEditor(props: {
       </label>
       {state.showRoomNumber ? (
         <label>
-          房间号
+          {t("房间号")}
           <input
             value={state.profile.roomNumber}
             maxLength={32}
@@ -89,10 +90,10 @@ export function AiAccountEditor(props: {
       {state.error ? <p className="error">{state.error}</p> : null}
       <div className="action-strip">
         <button type="submit" className="primary" disabled={state.busy}>
-          保存
+          {t("保存")}
         </button>
         <button type="button" className="action-chip" disabled={state.busy} onClick={state.cancel}>
-          取消
+          {t("取消")}
         </button>
       </div>
     </form>

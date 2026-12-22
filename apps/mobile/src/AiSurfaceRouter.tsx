@@ -1,5 +1,5 @@
 import { StyleSheet, Text, View } from "react-native";
-import { useAiProfile, type Session } from "@hotel/client-core";
+import { t, useAiProfile, type Session } from "@hotel/client-core";
 import { BroadcastAiSurface } from "./BroadcastAiSurface";
 import { GuestAiSurface } from "./GuestAiSurface";
 
@@ -10,7 +10,7 @@ export function AiSurfaceRouter(props: { session: Session; onLogout: () => void 
   if (profile.status === "loading") {
     return (
       <View style={styles.body}>
-        <Text style={styles.muted}>正在识别 AI 类型…</Text>
+        <Text style={styles.muted}>{t("正在识别 AI 类型…")}</Text>
       </View>
     );
   }

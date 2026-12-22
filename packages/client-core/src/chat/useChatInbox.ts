@@ -1,5 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useApi } from "../client";
+import { t } from "../i18n";
+import { systemText } from "../labels";
 import {
   badgeLabel,
   matchPersonKeyword,
@@ -55,7 +57,7 @@ export function useChatInbox(params: UseChatInboxParams) {
     () =>
       regionSessions
         .filter((item) => item.kind === "group")
-        .filter((item) => !keyword || item.title.toLowerCase().includes(keyword))
+        .filter((item) => !keyword || `${item.title} ${systemText(item.title)}`.toLowerCase().includes(keyword))
         .map((item) => sessionRowView(item, pinnedKeys)),
     [regionSessions, keyword, pinnedKeys],
   );
@@ -64,10 +66,10 @@ export function useChatInbox(params: UseChatInboxParams) {
     const rows = people.filter(
       (item) => (region === "all" || item.branch_id === region) && matchPersonKeyword(item, keyword),
     );
-    if (contactMode === "all") return [{ title: "全员", items: rows.map(personRowView) }];
+    if (contactMode === "all") return [{ title: t("全员"), items: rows.map(personRowView) }];
     const groups = new Map<string, typeof rows>();
     for (const person of rows) {
-      const key = person.branch_name ?? "酒店";
+      const key = person.branch_name ?? t("酒店");
       groups.set(key, [...(groups.get(key) ?? []), person]);
     }
     return [...groups.entries()].map(([title, items]) => ({ title, items: items.map(personRowView) }));
@@ -79,7 +81,7 @@ export function useChatInbox(params: UseChatInboxParams) {
   );
 
   const regionLabel =
-    region === "all" ? "全局" : (branches.find((branch) => branch.branch_id === region)?.display_name ?? "全局");
+    region === "all" ? t("全局") : (branches.find((branch) => branch.branch_id === region)?.display_name ?? t("全局"));
 
   return {
     inbox,

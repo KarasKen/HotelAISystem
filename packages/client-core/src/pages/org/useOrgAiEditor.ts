@@ -1,12 +1,14 @@
 import { useCallback, useState } from "react";
 import { errorMessage, useApi } from "../../client";
 import { clearDrafts, useDraftState } from "../../drafts";
+import { t } from "../../i18n";
 import {
   ORG_AI_GENDER_OPTIONS,
   ORG_BRANCH_AI_KIND_OPTIONS,
   ORG_DEFAULT_AI_VOICE_SPEAKER_ID,
   orgAiProfileError,
   orgAiProfileFormFromAi,
+  orgLocalizedOptions,
   type OrgAiProfileForm,
   type OrgBranchAiKind,
   type OrgManagedAccount,
@@ -66,7 +68,7 @@ export function useOrgAiEditor(account: OrgManagedAccount, options: UseOrgAiEdit
   const save = useCallback(async () => {
     setError(null);
     if (!displayName.trim()) {
-      setError("请填写名称");
+      setError(t("请填写名称"));
       return;
     }
     const profileError = orgAiProfileError(profile, kind);
@@ -91,9 +93,9 @@ export function useOrgAiEditor(account: OrgManagedAccount, options: UseOrgAiEdit
         },
       });
       clearDrafts(draftKey);
-      onSaved(`已保存 ${displayName.trim()} 的配置`);
+      onSaved(t("已保存 {name} 的配置", { name: displayName.trim() }));
     } catch (err) {
-      setError(errorMessage(err, "保存失败"));
+      setError(errorMessage(err, t("保存失败")));
     } finally {
       setBusy(false);
     }
@@ -105,10 +107,12 @@ export function useOrgAiEditor(account: OrgManagedAccount, options: UseOrgAiEdit
     onClose();
   }, [draftKey, onClose]);
 
+  const kindOption = ORG_BRANCH_AI_KIND_OPTIONS.find((item) => item.id === kind);
+
   return {
-    title: `编辑 AI · ${account.display_name}`,
+    title: t("编辑 AI · {name}", { name: account.display_name }),
     kind,
-    kindLabel: ORG_BRANCH_AI_KIND_OPTIONS.find((item) => item.id === kind)?.label ?? "AI",
+    kindLabel: kindOption ? t(kindOption.label) : "AI",
     showRoomNumber: kind === "room",
     displayName,
     setDisplayName,
@@ -116,7 +120,7 @@ export function useOrgAiEditor(account: OrgManagedAccount, options: UseOrgAiEdit
     setVoiceSpeaker,
     voicePicker,
     avatar,
-    genderOptions: ORG_AI_GENDER_OPTIONS,
+    genderOptions: orgLocalizedOptions(ORG_AI_GENDER_OPTIONS),
     profile,
     setProfileField,
     save,

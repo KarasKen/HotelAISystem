@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../client";
-import { aiRoleLabel, avatarText, roleLabel, serviceLabel, statusLabel } from "../labels";
+import { t } from "../i18n";
+import { aiRoleLabel, avatarText, roleLabel, serviceLabel, statusLabel, systemText } from "../labels";
 import type { Session } from "../session";
 import { findPeerPerson, newId } from "./helpers";
 import type {
@@ -128,7 +129,7 @@ export function useChatConversation(params: UseChatConversationParams) {
         await refreshMessages(opened.conversation_id);
         await refreshInbox();
       } catch (err) {
-        setError(errorMessage(err, "无法打开会话"));
+        setError(errorMessage(err, t("无法打开会话")));
       }
     },
     [api, onOpened, refreshMessages, refreshInbox, setError],
@@ -150,7 +151,7 @@ export function useChatConversation(params: UseChatConversationParams) {
         }
         if (peer) await openPerson(peer);
       } catch (err) {
-        setError(errorMessage(err, "无法打开会话"));
+        setError(errorMessage(err, t("无法打开会话")));
       }
     },
     [people, openPerson, openConversation, setError],
@@ -187,7 +188,7 @@ export function useChatConversation(params: UseChatConversationParams) {
         await refreshMessages(chat.conversation_id);
         await refreshInbox();
       } catch (err) {
-        setError(errorMessage(err, "发送失败"));
+        setError(errorMessage(err, t("发送失败")));
       } finally {
         setBusy(false);
       }
@@ -204,7 +205,10 @@ export function useChatConversation(params: UseChatConversationParams) {
     (task: ChatTask) =>
       sendMessage({
         kind: "task_card",
-        text: `任务：${serviceLabel(task.service_code)}，状态 ${statusLabel(task.status)}`,
+        text: t("任务：{service}，状态 {status}", {
+          service: serviceLabel(task.service_code),
+          status: statusLabel(task.status),
+        }),
       }),
     [sendMessage],
   );
@@ -229,7 +233,7 @@ export function useChatConversation(params: UseChatConversationParams) {
     const title = chat.title;
     setCheckoutArmed(false);
     if (chat.stay_open === true) {
-      void ui.alert("已开放", `「${title}」当前已是开放状态`);
+      void ui.alert(t("已开放"), t("「{title}」当前已是开放状态", { title }));
       return;
     }
     setBusy(true);
@@ -255,10 +259,11 @@ export function useChatConversation(params: UseChatConversationParams) {
         stay_open: true,
       });
       await refreshMessages(opened.conversation_id);
-      const code = res.binding_code ? `\n入住码：${res.binding_code}` : "";
-      void ui.alert("开放成功", `已向「${title}」下达开放，本住从空白会话开始${code}`);
+      const notice = t("已向「{title}」下达开放，本住从空白会话开始", { title });
+      const lines = res.binding_code ? [notice, t("入住码：{code}", { code: res.binding_code })] : [notice];
+      void ui.alert(t("开放成功"), lines.join("\n"));
     } catch (err) {
-      setError(errorMessage(err, "开放失败"));
+      setError(errorMessage(err, t("开放失败")));
     } finally {
       setBusy(false);
     }
@@ -281,11 +286,11 @@ export function useChatConversation(params: UseChatConversationParams) {
       await refreshInbox({ lockStay: { aiInstanceId, stay_open: false } });
       setMessages([]);
       setChat((prev) => (prev ? { ...prev, stay_open: false, tasks: [] } : prev));
-      void ui.alert("退房完成", `「${title}」已退房：服务已关闭，任务与聊天已归档`);
+      void ui.alert(t("退房完成"), t("「{title}」已退房：服务已关闭，任务与聊天已归档", { title }));
     } catch (err) {
-      const message = errorMessage(err, "退房失败");
+      const message = errorMessage(err, t("退房失败"));
       setError(message);
-      void ui.alert("退房失败", message);
+      void ui.alert(t("退房失败"), message);
     } finally {
       setBusy(false);
     }
@@ -298,12 +303,12 @@ export function useChatConversation(params: UseChatConversationParams) {
   const header = useMemo<ChatHeaderView | null>(() => {
     if (!chat) return null;
     const kindText =
-      chat.kind === "group" ? "人员群" : chat.kind === "ai" ? aiRoleLabel(chat.ai_kind) : roleLabel(chat.role);
+      chat.kind === "group" ? t("人员群") : chat.kind === "ai" ? aiRoleLabel(chat.ai_kind) : roleLabel(chat.role);
     return {
-      title: chat.title,
-      subtitle: `${kindText}${chat.can_send ? "" : " · 只读"}`,
+      title: systemText(chat.title),
+      subtitle: chat.can_send ? kindText : [kindText, t("只读")].join(" · "),
       canSend: chat.can_send,
-      readonlyHint: "服务员可以查看 AI 消息和相关任务，但不能向 AI 发送消息。",
+      readonlyHint: t("服务员可以查看 AI 消息和相关任务，但不能向 AI 发送消息。"),
     };
   }, [chat]);
 
@@ -321,9 +326,9 @@ export function useChatConversation(params: UseChatConversationParams) {
       aiInstanceId: chat.peer_ai_instance_id,
       title: chat.title,
       stayOpen: chat.stay_open ?? null,
-      statusText: busy ? "处理中…" : chat.stay_open ? "当前：已开放" : "当前：未开放（灰显）",
-      openLabel: busy ? "处理中…" : "下达开放",
-      checkoutLabel: busy ? "退房中…" : checkoutArmed ? "再点一次确认退房" : "下达退房",
+      statusText: busy ? t("处理中…") : chat.stay_open ? t("当前：已开放") : t("当前：未开放（灰显）"),
+      openLabel: busy ? t("处理中…") : t("下达开放"),
+      checkoutLabel: busy ? t("退房中…") : checkoutArmed ? t("再点一次确认退房") : t("下达退房"),
       checkoutArmed,
       busy,
     };
@@ -350,9 +355,9 @@ export function useChatConversation(params: UseChatConversationParams) {
           id: message.message_id,
           mine,
           senderName: mine ? "" : senderName,
-          avatarText: avatarText(mine ? session.displayName : (message.sender_display_name ?? "聊")),
+          avatarText: avatarText(mine ? session.displayName : (message.sender_display_name ?? t("聊"))),
           avatarId: mine ? (myAvatarId ?? null) : (message.sender_avatar_id ?? null),
-          body: message.body,
+          body: isVoice ? systemText(message.body) : message.body,
           isTaskCard: message.action === "task_card",
           isVoice,
           mediaId: message.media_id ?? null,

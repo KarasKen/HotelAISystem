@@ -1,4 +1,4 @@
-import { useChatListPage, type Session } from "@hotel/client-core";
+import { t, useChatListPage, type Session } from "@hotel/client-core";
 
 /** 联系人 / 会话列表（非微信式工作台） */
 export function ChatPage(props: { session: Session }) {
@@ -12,14 +12,14 @@ export function ChatPage(props: { session: Session }) {
           {message}
         </p>
       ))}
-      <h3>联系人</h3>
+      <h3>{t("联系人")}</h3>
       <ul className="list">
         {chat.contacts.map((c) => (
           <li key={c.id}>{c.text}</li>
         ))}
       </ul>
       {chat.contactsEmptyText ? <p className="muted">{chat.contactsEmptyText}</p> : null}
-      <h3>会话</h3>
+      <h3>{t("会话")}</h3>
       <ul className="list">
         {chat.conversations.map((c) => (
           <li key={c.id}>{c.text}</li>

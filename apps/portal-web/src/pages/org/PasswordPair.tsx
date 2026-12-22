@@ -1,13 +1,13 @@
-import type { PasswordFieldsState } from "@hotel/client-core";
+import { t, type PasswordFieldsState } from "@hotel/client-core";
 
 /** 创建账号时的「初始密码 + 确认密码 + 显示/隐藏」。逻辑在 usePasswordFields。 */
 export function PasswordPair(props: { fields: PasswordFieldsState; label?: string }) {
-  const { fields, label = "初始密码" } = props;
+  const { fields, label = t("初始密码") } = props;
   const type = fields.visible ? "text" : "password";
   return (
     <>
       <label>
-        {label}（至少 6 位）
+        {t("{label}（至少 6 位）", { label })}
         <span className="password-input">
           <input
             type={type}
@@ -21,12 +21,12 @@ export function PasswordPair(props: { fields: PasswordFieldsState; label?: strin
         </span>
       </label>
       <label>
-        确认密码
+        {t("确认密码")}
         <input
           type={type}
           value={fields.confirmPassword}
           autoComplete="new-password"
-          placeholder="再输入一次初始密码"
+          placeholder={t("再输入一次初始密码")}
           onChange={(e) => fields.setConfirmPassword(e.target.value)}
         />
       </label>

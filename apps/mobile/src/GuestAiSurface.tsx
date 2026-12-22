@@ -10,9 +10,12 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { Avatar, avatarGrayStyle } from "./Avatar";
+import { LanguageButton } from "./LanguagePicker";
 import {
   buildChatTimelineRows,
+  t,
   useAiAvatarImages,
   useChatMessageWindow,
   useChatStickState,
@@ -126,9 +129,12 @@ export function GuestAiSurface(props: {
             <Text style={styles.sub}>{ai.subtitle}</Text>
           </View>
         </View>
-        <Pressable onPress={props.onLogout}>
-          <Text style={styles.logout}>退出</Text>
-        </Pressable>
+        <View style={styles.headActions}>
+          <LanguageButton dark />
+          <Pressable onPress={props.onLogout}>
+            <Text style={styles.logout}>{t("退出")}</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.stage}>
@@ -151,7 +157,7 @@ export function GuestAiSurface(props: {
             else stick.noteHeight(height);
           }}
         >
-          {windowed.hasOlder ? <Text style={styles.chatStamp}>上滑查看更早消息</Text> : null}
+          {windowed.hasOlder ? <Text style={styles.chatStamp}>{t("上滑查看更早消息")}</Text> : null}
           {rows.map((row) =>
             row.kind === "stamp" ? (
               <Text key={row.id} style={styles.chatStamp}>
@@ -222,20 +228,48 @@ export function GuestAiSurface(props: {
           multiline
         />
         <View style={styles.actions}>
-          <Pressable style={styles.toggle} disabled={ai.stayClosed} onPress={ai.toggleVoiceEnabled}>
-            <Text style={styles.toggleText}>{ai.voiceEnabled ? "播报开" : "播报关"}</Text>
+          <Pressable
+            style={[styles.iconBtn, ai.stayClosed ? styles.iconBtnDisabled : null]}
+            disabled={ai.stayClosed}
+            onPress={ai.toggleVoiceEnabled}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: ai.voiceEnabled, disabled: ai.stayClosed }}
+            accessibilityLabel={ai.voiceToggleLabel}
+          >
+            <Ionicons
+              name={ai.voiceEnabled ? "volume-high" : "volume-mute"}
+              size={24}
+              color={ai.voiceEnabled ? "#1f3b57" : "#8a96a3"}
+            />
           </Pressable>
           {ai.voiceSupported ? (
             <Pressable
-              style={[styles.micBtn, ai.voiceInputOn ? styles.micBtnOn : null]}
+              style={[
+                styles.iconBtn,
+                ai.voiceInputOn ? styles.micBtnOn : null,
+                ai.micDisabled ? styles.iconBtnDisabled : null,
+              ]}
               disabled={ai.micDisabled}
               onPress={() => void ai.toggleVoiceInput()}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: ai.voiceInputOn, disabled: ai.micDisabled }}
+              accessibilityLabel={ai.micButtonLabel}
             >
-              <Text style={ai.voiceInputOn ? styles.micBtnOnText : styles.ghostText}>{ai.micButtonLabel}</Text>
+              <Ionicons
+                name={ai.voiceInputOn ? "mic" : "mic-off"}
+                size={24}
+                color={ai.voiceInputOn ? "#0f7b4a" : "#8a96a3"}
+              />
             </Pressable>
           ) : null}
-          <Pressable style={styles.send} disabled={ai.sendDisabled} onPress={sendAndStick}>
-            <Text style={styles.sendText}>发送</Text>
+          <Pressable
+            style={[styles.iconBtn, styles.send, ai.sendDisabled ? styles.iconBtnDisabled : null]}
+            disabled={ai.sendDisabled}
+            onPress={sendAndStick}
+            accessibilityRole="button"
+            accessibilityLabel={ai.sendLabel}
+          >
+            <Ionicons name="paper-plane" size={22} color="white" />
           </Pressable>
         </View>
         {ai.voiceInputOn ? (
@@ -278,6 +312,7 @@ const styles = StyleSheet.create({
   avatarMini: { width: 28, height: 28 },
   title: { color: "white", fontWeight: "700", fontSize: 16 },
   sub: { color: "#c8c8c8", fontSize: 12 },
+  headActions: { flexDirection: "row", alignItems: "center", gap: 14 },
   logout: { color: "#9ad0a8" },
   closedBanner: {
     marginHorizontal: 12,
@@ -373,36 +408,23 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     textAlignVertical: "top",
   },
-  actions: { flexDirection: "row", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" },
-  toggle: {
-    backgroundColor: "#eef2f6",
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  toggleText: { color: "#1f3b57", fontWeight: "600" },
-  ghostText: { color: "#1f3b57", fontWeight: "600" },
-  micBtn: {
-    minWidth: 72,
+  actions: { flexDirection: "row", justifyContent: "flex-end", gap: 10, flexWrap: "wrap" },
+  iconBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: "center",
+    justifyContent: "center",
     backgroundColor: "#eef2f6",
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: "transparent",
   },
+  iconBtnDisabled: { opacity: 0.45 },
   micBtnOn: {
     backgroundColor: "#d9ebe0",
-    borderWidth: 1,
     borderColor: "#7bb892",
   },
-  micBtnOnText: { color: "#0f7b4a", fontWeight: "700" },
-  send: {
-    backgroundColor: "#1f3b57",
-    borderRadius: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  sendText: { color: "white", fontWeight: "600" },
+  send: { backgroundColor: "#1f3b57" },
   listenHint: { color: "#5c6b7a", fontSize: 12, marginTop: 2 },
   micMeterBlock: { gap: 6 },
   micMeterTrack: {

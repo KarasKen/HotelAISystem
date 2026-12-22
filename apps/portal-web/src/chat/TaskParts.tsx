@@ -1,10 +1,10 @@
-import type { ChatRecycleChatView, ChatTaskRowView } from "@hotel/client-core";
+import { t, type ChatRecycleChatView, type ChatTaskRowView } from "@hotel/client-core";
 import { Avatar } from "../Avatar";
 
 export function TaskIdentity({ row, avatarUrl }: { row: ChatTaskRowView; avatarUrl?: string | null }) {
   return (
     <>
-      <span className="wx-task-identity" title={row.aiTitle} aria-label={row.aiName ? `来源 ${row.aiName}` : "未记录来源 AI"}>
+      <span className="wx-task-identity" title={row.aiTitle} aria-label={row.aiName ? t("来源 {name}", { name: row.aiName }) : t("未记录来源 AI")}>
         <Avatar className="wx-task-avatar" url={avatarUrl ?? null} text={row.aiAvatar} />
         <em className="wx-task-username">{row.aiName || "—"}</em>
       </span>
@@ -29,7 +29,7 @@ export function TaskRow(props: {
       <TaskIdentity row={row} avatarUrl={props.avatarUrl ?? null} />
       <div className="wx-task-main">
         <div className="wx-task-title">
-          <strong className="wx-task-branch">{row.branchName || "未分店"}</strong>
+          <strong className="wx-task-branch">{row.branchName || t("未分店")}</strong>
           <span className="wx-task-status">{row.statusName}</span>
         </div>
         <div className="wx-task-meta">
@@ -42,10 +42,10 @@ export function TaskRow(props: {
       {row.canAct && props.onAct ? (
         <div className="wx-task-actions">
           <button type="button" onClick={() => props.onAct?.("accept")}>
-            接单
+            {t("接单")}
           </button>
           <button type="button" onClick={() => props.onAct?.("complete")}>
-            完成
+            {t("完成")}
           </button>
         </div>
       ) : null}
@@ -59,7 +59,7 @@ export function RecycleChatRow({ row }: { row: ChatRecycleChatView }) {
     <article className="wx-task-row">
       <div className="wx-task-main">
         <div className="wx-task-title">
-          <strong>回收聊天</strong>
+          <strong>{t("回收聊天")}</strong>
           {row.roomText ? <span className="wx-task-room">{row.roomText}</span> : null}
         </div>
         <div className="wx-task-meta">

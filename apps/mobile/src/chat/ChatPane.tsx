@@ -14,6 +14,7 @@ import {
   CHAT_VOICE_MAX_MS,
   buildChatTimelineRows,
   formatVoiceDurationLabel,
+  t,
   useChatMessageWindow,
   useChatStickState,
   useChatVoicePlayback,
@@ -185,13 +186,13 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     <View style={styles.chatPane}>
       <View style={styles.chatPaneHead}>
         <Pressable onPress={ws.closeChat}>
-          <Text style={styles.link}>返回消息</Text>
+          <Text style={styles.link}>{t("返回消息")}</Text>
         </Pressable>
         <Text style={styles.cardTitle}>{header.title}</Text>
         <Text style={styles.muted}>{header.subtitle}</Text>
         {stay ? (
           <View style={styles.stayCommands}>
-            <Text style={styles.muted}>客房指令</Text>
+            <Text style={styles.muted}>{t("客房指令")}</Text>
             <Text style={stay.stayOpen ? styles.stayOpen : styles.stayClosed}>{stay.statusText}</Text>
             <Pressable
               disabled={stay.busy}
@@ -211,7 +212,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
             </Pressable>
             {stay.checkoutArmed ? (
               <Pressable disabled={stay.busy} onPress={ws.cancelCheckout} style={[styles.stayBtn, styles.stayBtnPlain]}>
-                <Text style={styles.stayBtnPlainText}>取消</Text>
+                <Text style={styles.stayBtnPlainText}>{t("取消")}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -235,7 +236,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
           else stick.noteHeight(height);
         }}
       >
-        {windowed.hasOlder ? <Text style={styles.chatStamp}>上滑查看更早消息</Text> : null}
+        {windowed.hasOlder ? <Text style={styles.chatStamp}>{t("上滑查看更早消息")}</Text> : null}
         {rows.map((row) =>
           row.kind === "stamp" ? (
             <Text key={row.id} style={styles.chatStamp}>
@@ -261,7 +262,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                     },
                   ]}
                 >
-                  <Text style={styles.muted}>{voice.playingId === row.item.mediaId ? "暂停" : "播放"}</Text>
+                  <Text style={styles.muted}>{voice.playingId === row.item.mediaId ? t("暂停") : t("播放")}</Text>
                   <Text>{row.item.voiceDurationLabel}</Text>
                 </Pressable>
               ) : (
@@ -279,7 +280,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
             </View>
           ),
         )}
-        {ws.messages.length === 0 ? <Text style={styles.muted}>还没有消息。可以在这里沟通任务。</Text> : null}
+        {ws.messages.length === 0 ? <Text style={styles.muted}>{t("还没有消息。可以在这里沟通任务。")}</Text> : null}
       </ScrollView>
       <View style={styles.composerDock}>
         {header.canSend ? (
@@ -287,7 +288,9 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
             <TextInput
               style={styles.input}
               placeholder={
-                recording ? `正在录音 ${formatVoiceDurationLabel(recordMs)} / 60″` : "输入消息，沟通工作或任务"
+                recording
+                  ? t("正在录音 {elapsed} / 60″", { elapsed: formatVoiceDurationLabel(recordMs) })
+                  : t("输入消息，沟通工作或任务")
               }
               value={ws.draft}
               onChangeText={ws.setDraft}
@@ -302,8 +305,10 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                 >
                   <Text style={recording ? styles.voiceBtnOnText : styles.buttonText}>
                     {recording
-                      ? `松开发送 ${formatVoiceDurationLabel(Math.min(recordMs, CHAT_VOICE_MAX_MS))}`
-                      : "按住说话"}
+                      ? t("松开发送 {elapsed}", {
+                          elapsed: formatVoiceDurationLabel(Math.min(recordMs, CHAT_VOICE_MAX_MS)),
+                        })
+                      : t("按住说话")}
                   </Text>
                 </Pressable>
               ) : null}
@@ -315,7 +320,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                   void ws.submitDraft().then(() => stickBottom());
                 }}
               >
-                <Text style={styles.buttonText}>发送</Text>
+                <Text style={styles.buttonText}>{t("发送")}</Text>
               </Pressable>
             </View>
           </>

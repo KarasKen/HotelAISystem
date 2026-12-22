@@ -1,5 +1,5 @@
 import { Pressable, Text, View } from "react-native";
-import type { ChatRecycleChatView, ChatTaskRowView } from "@hotel/client-core";
+import { t, type ChatRecycleChatView, type ChatTaskRowView } from "@hotel/client-core";
 import { Avatar } from "../Avatar";
 import { styles } from "./styles";
 
@@ -26,7 +26,7 @@ export function TaskRow(props: {
       </View>
       <View style={styles.taskMain}>
         <View style={styles.taskTitle}>
-          <Text style={styles.taskBranch}>{row.branchName || "未分店"}</Text>
+          <Text style={styles.taskBranch}>{row.branchName || t("未分店")}</Text>
           <Text style={styles.taskStatus}>{row.statusName}</Text>
         </View>
         {meta ? (
@@ -39,10 +39,10 @@ export function TaskRow(props: {
       {row.canAct && props.onAct ? (
         <View style={styles.taskActions}>
           <Pressable onPress={() => props.onAct?.("accept")}>
-            <Text style={styles.link}>接单</Text>
+            <Text style={styles.link}>{t("接单")}</Text>
           </Pressable>
           <Pressable onPress={() => props.onAct?.("complete")}>
-            <Text style={styles.link}>完成</Text>
+            <Text style={styles.link}>{t("完成")}</Text>
           </Pressable>
         </View>
       ) : null}
@@ -56,7 +56,7 @@ export function RecycleChatRow({ row }: { row: ChatRecycleChatView }) {
   return (
     <View style={styles.task}>
       <View style={styles.taskTitle}>
-        <Text style={styles.name}>回收聊天</Text>
+        <Text style={styles.name}>{t("回收聊天")}</Text>
         {row.roomText ? <Text style={styles.taskRoom}>{row.roomText}</Text> : null}
       </View>
       {meta ? <Text style={styles.muted}>{meta}</Text> : null}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../../client";
+import { intlLocale, t, tk } from "../../i18n";
 import type { Session } from "../../session";
 
 export type KnowledgeScope = "hotel" | "vp" | "branch";
@@ -44,15 +45,15 @@ export type KnowledgePreview = {
 };
 
 const SCOPE_TEXT: Record<KnowledgeScope, string> = {
-  hotel: "总部统一",
-  vp: "副总统一",
-  branch: "本店",
+  hotel: tk("总部统一"),
+  vp: tk("副总统一"),
+  branch: tk("本店"),
 };
 
 export function formatKnowledgeTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat("zh-CN", {
+  return new Intl.DateTimeFormat(intlLocale(), {
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -100,7 +101,7 @@ export function useHotelKnowledge(session: Session, activeRegion = "all") {
       );
       setError(null);
     } catch (err) {
-      setError(errorMessage(err, "知识库加载失败"));
+      setError(errorMessage(err, t("知识库加载失败")));
     }
   }, [api, branchId]);
 
@@ -138,11 +139,16 @@ export function useHotelKnowledge(session: Session, activeRegion = "all") {
       setFileName("");
       setFileDataUrl("");
       setNotice(
-        `已生成一条记录，写入 ${res.added} 条知识点${res.replaced ? `，并更新了 ${res.replaced} 条互相矛盾的旧内容` : ""}。`,
+        res.replaced
+          ? t("已生成一条记录，写入 {added} 条知识点，并更新了 {replaced} 条互相矛盾的旧内容。", {
+              added: res.added,
+              replaced: res.replaced,
+            })
+          : t("已生成一条记录，写入 {added} 条知识点。", { added: res.added }),
       );
       await reload();
     } catch (err) {
-      setError(errorMessage(err, "上传失败"));
+      setError(errorMessage(err, t("上传失败")));
     } finally {
       setBusy(false);
     }
@@ -150,14 +156,14 @@ export function useHotelKnowledge(session: Session, activeRegion = "all") {
 
   const removeFact = useCallback(
     async (id: string) => {
-      if (!(await ui.confirm("确定从本层知识库删掉这条？"))) return;
+      if (!(await ui.confirm(t("确定从本层知识库删掉这条？")))) return;
       setBusy(true);
       setError(null);
       try {
         await api(`/v1/hotel-knowledge/facts/${id}`, { method: "DELETE" });
         await reload();
       } catch (err) {
-        setError(errorMessage(err, "删除失败"));
+        setError(errorMessage(err, t("删除失败")));
       } finally {
         setBusy(false);
       }
@@ -198,7 +204,7 @@ export function useHotelKnowledge(session: Session, activeRegion = "all") {
           })),
         });
       } catch (err) {
-        setError(errorMessage(err, "原文件打开失败"));
+        setError(errorMessage(err, t("原文件打开失败")));
       } finally {
         setBusy(false);
       }
@@ -210,7 +216,7 @@ export function useHotelKnowledge(session: Session, activeRegion = "all") {
 
   const removeSource = useCallback(
     async (id: string) => {
-      if (!(await ui.confirm("删除后，这条生成记录、原文件，以及它产出的知识图谱和向量都会一起去掉。确定删除？"))) return;
+      if (!(await ui.confirm(t("删除后，这条生成记录、原文件，以及它产出的知识图谱和向量都会一起去掉。确定删除？")))) return;
       setBusy(true);
       setError(null);
       try {
@@ -218,7 +224,7 @@ export function useHotelKnowledge(session: Session, activeRegion = "all") {
         if (preview?.id === id) setPreview(null);
         await reload();
       } catch (err) {
-        setError(errorMessage(err, "删除失败"));
+        setError(errorMessage(err, t("删除失败")));
       } finally {
         setBusy(false);
       }
@@ -229,8 +235,8 @@ export function useHotelKnowledge(session: Session, activeRegion = "all") {
   const canSubmit = !busy && (text.trim() !== "" || url.trim() !== "" || fileDataUrl !== "");
 
   return {
-    title: "本店信息知识库",
-    hint: data?.hint ?? "下面只显示当前这一层自己的生成记录。",
+    title: t("本店信息知识库"),
+    hint: data?.hint ?? t("下面只显示当前这一层自己的生成记录。"),
     canCompose: data?.can_compose !== false,
     text,
     setText,
@@ -248,8 +254,9 @@ export function useHotelKnowledge(session: Session, activeRegion = "all") {
       ...row,
       timeText: formatKnowledgeTime(row.created_at),
       fileLabel: row.file_name?.trim() || "",
-      scopeText: row.inherited && row.scope ? SCOPE_TEXT[row.scope] : "",
-      summary: row.status === "ready" ? `产出 ${row.fact_count ?? 0} 条知识点` : row.error || "整理失败",
+      scopeText: row.inherited && row.scope ? t(SCOPE_TEXT[row.scope]) : "",
+      summary:
+        row.status === "ready" ? t("产出 {n} 条知识点", { n: row.fact_count ?? 0 }) : row.error || t("整理失败"),
     })),
     preview,
     openSource,

@@ -1,4 +1,4 @@
-import { useAiProfile, type Session } from "@hotel/client-core";
+import { t, useAiProfile, type Session } from "@hotel/client-core";
 import { BroadcastAiSurface } from "./BroadcastAiSurface";
 import { GuestAiSurface } from "./GuestAiSurface";
 
@@ -9,7 +9,7 @@ export function AiSurfaceRouter(props: { session: Session; onLogout: () => void 
   if (profile.status === "loading") {
     return (
       <div className="guest-ai-shell">
-        <p className="muted">正在识别 AI 类型…</p>
+        <p className="muted">{t("正在识别 AI 类型…")}</p>
       </div>
     );
   }

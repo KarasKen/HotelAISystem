@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { errorMessage, useApi } from "../../client";
+import { t } from "../../i18n";
 import { roleLabel } from "../../labels";
 import type { Session } from "../../session";
 import type { OrgHotelAccountRow } from "./orgRules";
@@ -32,7 +33,7 @@ export function useOrgHotelAccounts(session: Session) {
         setError(null);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(errorMessage(err, "加载失败"));
+        if (!cancelled) setError(errorMessage(err, t("加载失败")));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -54,9 +55,9 @@ export function useOrgHotelAccounts(session: Session) {
   }));
 
   return {
-    title: "酒店账号",
-    description: "全部酒店老板及其下属经理、服务员、AI 账号。",
-    emptyText: "暂无酒店账号",
+    title: t("酒店账号"),
+    description: t("全部酒店老板及其下属经理、服务员、AI 账号。"),
+    emptyText: t("暂无酒店账号"),
     rows,
     loading,
     error,

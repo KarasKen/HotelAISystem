@@ -5,7 +5,13 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ApiClientError, HotelApiClient, type ApiQuery } from "@hotel/api-client";
+import {
+  ApiClientError,
+  GENERIC_REQUEST_FAILED,
+  HotelApiClient,
+  type ApiQuery,
+} from "@hotel/api-client";
+import { bindLocaleStorage, t } from "./i18n";
 import type { PlatformAdapter } from "./platform";
 import type { Session, SessionStore } from "./session";
 
@@ -42,6 +48,7 @@ export type CreateHotelClientOptions = {
 
 export function createHotelClient(opts: CreateHotelClientOptions): HotelClient {
   const { sessions } = opts;
+  bindLocaleStorage(opts.platform.storage);
   let refreshInFlight: Promise<string | null> | null = null;
 
   // 刷新专用裸客户端：auth=none，避免 401 递归
@@ -116,7 +123,7 @@ export function HotelClientProvider(props: { client: HotelClient; children?: Rea
 
 export function useHotelClient(): HotelClient {
   const client = useContext(ClientContext);
-  if (!client) throw new Error("缺少 HotelClientProvider：请在应用根部包一层");
+  if (!client) throw new Error("Missing HotelClientProvider at the app root");
   return client;
 }
 
@@ -138,9 +145,12 @@ export function useSessionState(): Session | null {
   );
 }
 
-/** 取出错误的可展示文案 */
+/** 取出错误的可展示文案；已登记词条的错误（含 api-client 的翻译）按当前语言显示 */
 export function errorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback;
+  if (err instanceof ApiClientError && err.message === GENERIC_REQUEST_FAILED) {
+    return t("请求失败（{status}）", { status: err.status });
+  }
+  return err instanceof Error && err.message ? t(err.message) : fallback;
 }
 
 export function isAbortError(err: unknown): boolean {

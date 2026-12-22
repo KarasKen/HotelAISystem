@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { createMemoryStorage, type KeyValueStorage } from "./platform";
 
 /** 全端统一的登录态（旅客与账号同一结构） */
@@ -60,7 +61,7 @@ export function sessionFromGuestBind(res: GuestBindResponse, label: string): Ses
     accessToken: res.access_token,
     refreshToken: res.refresh_token,
     role: "guest",
-    displayName: label.trim() || "旅客",
+    displayName: label.trim() || t("旅客"),
     accountId: res.guest_account_id,
     hotelId: res.hotel_id,
     branchId: res.branch_id,

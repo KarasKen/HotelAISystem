@@ -3,6 +3,7 @@ import {
   avatarText,
   errorMessage,
   pickImageAsDataUrl,
+  t,
   useMyAvatar,
   type Session,
 } from "@hotel/client-core";
@@ -20,24 +21,24 @@ export function AvatarPanel(props: { session: Session }) {
       const dataUrl = await pickImageAsDataUrl(512);
       if (dataUrl) await my.upload(dataUrl);
     } catch (err) {
-      setPickError(errorMessage(err, "选择图片失败"));
+      setPickError(errorMessage(err, t("选择图片失败")));
     }
   }
 
   const error = pickError ?? my.error;
   return (
     <section className="panel">
-      <h2>我的头像</h2>
-      <p className="muted">同事在聊天和通讯录里会看到这张头像。没有头像时显示姓名首字。</p>
+      <h2>{t("我的头像")}</h2>
+      <p className="muted">{t("同事在聊天和通讯录里会看到这张头像。没有头像时显示姓名首字。")}</p>
       <div className="avatar-edit">
         <Avatar className="avatar-large" url={my.url} text={avatarText(props.session.displayName)} />
         <div className="chip-row">
           <button type="button" className="action-chip" disabled={my.busy} onClick={() => void choose()}>
-            {my.busy ? "处理中…" : my.url ? "更换头像" : "上传头像"}
+            {my.busy ? t("处理中…") : my.url ? t("更换头像") : t("上传头像")}
           </button>
           {my.url ? (
             <button type="button" className="action-chip danger" disabled={my.busy} onClick={() => void my.clear()}>
-              删除头像
+              {t("删除头像")}
             </button>
           ) : null}
         </div>

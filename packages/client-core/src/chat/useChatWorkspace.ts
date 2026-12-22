@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage } from "../client";
+import { peekLocaleResume, t, tk } from "../i18n";
 import { useAvatarIcons, useMyAvatar } from "../avatars";
 import { avatarText, roleLabel } from "../labels";
 import type { Session } from "../session";
@@ -20,10 +21,10 @@ export const CHAT_POLL_MS = 4000;
 const noop = () => undefined;
 
 const TAB_TITLE: Record<ChatTab, string> = {
-  messages: "消息",
-  contacts: "通讯录",
-  tasks: "任务看板",
-  settings: "设置",
+  messages: tk("消息"),
+  contacts: tk("通讯录"),
+  tasks: tk("任务看板"),
+  settings: tk("设置"),
 };
 
 /**
@@ -31,7 +32,9 @@ const TAB_TITLE: Record<ChatTab, string> = {
  * 网页与移动端只负责摆放：读本 hook 返回的状态、调用返回的动作。
  */
 export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = {}) {
-  const [tab, setTab] = useState<ChatTab>(opts.initialTab ?? "messages");
+  const [tab, setTab] = useState<ChatTab>(() =>
+    peekLocaleResume() ? "settings" : (opts.initialTab ?? "messages"),
+  );
   const [query, setQuery] = useState("");
   const [contactMode, setContactMode] = useState<ChatContactMode>("all");
   const [regionOpen, setRegionOpen] = useState(false);
@@ -87,7 +90,7 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
     if (conversationId) convo.refreshMessages(conversationId).catch(noop);
   };
   useEffect(() => {
-    convo.refreshInbox().catch((err: unknown) => setError(errorMessage(err, "加载失败")));
+    convo.refreshInbox().catch((err: unknown) => setError(errorMessage(err, t("加载失败"))));
     tasks.loadTasks().catch(noop);
     const timer = setInterval(() => pollRef.current(), CHAT_POLL_MS);
     return () => clearInterval(timer);
@@ -124,7 +127,7 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
 
   const regionOptions = useMemo(
     () => [
-      { id: "all", label: "全局", active: region === "all" },
+      { id: "all", label: t("全局"), active: region === "all" },
       ...inbox.branches.map((branch) => ({
         id: branch.branch_id,
         label: branch.display_name,
@@ -160,8 +163,8 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
     // —— 全局 ——
     tab,
     selectTab,
-    listTitle: TAB_TITLE[tab],
-    searchPlaceholder: tab === "messages" ? "搜索会话、群和人员" : "搜索人员",
+    listTitle: t(TAB_TITLE[tab]),
+    searchPlaceholder: tab === "messages" ? t("搜索会话、群和人员") : t("搜索人员"),
     showSearch: tab === "messages" || tab === "contacts",
     error: error ?? tasks.archiveError,
     setError,

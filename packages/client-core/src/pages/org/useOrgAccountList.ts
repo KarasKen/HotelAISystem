@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAvatarIcons } from "../../avatars";
 import { errorMessage, useApi, usePlatform } from "../../client";
 import { useDraftState } from "../../drafts";
+import { t } from "../../i18n";
 import type { Session } from "../../session";
 import {
   accountNeedsCascadeConfirm,
@@ -67,7 +68,7 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
       setItems(data.items);
       setError(null);
     } catch (err) {
-      setError(errorMessage(err, "加载失败"));
+      setError(errorMessage(err, t("加载失败")));
     }
   }, [api, session.hotelId, branchIdFilter, setError]);
 
@@ -173,17 +174,19 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
 
   const resetPassword = useCallback(
     async (row: OrgManagedAccount) => {
-      const next = await platform.ui.prompt(`为「${row.display_name}」设置新密码（至少 6 位）`);
+      const next = await platform.ui.prompt(
+        t("为「{name}」设置新密码（至少 {n} 位）", { name: row.display_name, n: 6 }),
+      );
       if (!next) return;
       await run(async () => {
         await api(`/v1/organization/accounts/${row.id}/reset-password`, {
           method: "POST",
           body: { password: next },
         });
-        const text = `已重置 ${row.display_name} 的密码`;
+        const text = t("已重置 {name} 的密码", { name: row.display_name });
         await reload();
         return text;
-      }, "重置密码失败");
+      }, t("重置密码失败"));
     },
     [api, platform, run, reload],
   );
@@ -191,36 +194,45 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
   const resetCredentials = useCallback(
     async (row: OrgManagedAccount) => {
       const login = await platform.ui.prompt(
-        `为「${row.display_name}」设置新的登录账号`,
+        t("为「{name}」设置新的登录账号", { name: row.display_name }),
         row.login_name ?? "",
       );
       if (!login) return;
-      const password = await platform.ui.prompt(`为「${row.display_name}」设置新密码（至少 6 位）`);
+      const password = await platform.ui.prompt(
+        t("为「{name}」设置新密码（至少 {n} 位）", { name: row.display_name, n: 6 }),
+      );
       if (!password) return;
       await run(async () => {
         await api(`/v1/organization/accounts/${row.id}/reset-credentials`, {
           method: "POST",
           body: { login_name: login.trim(), password },
         });
-        const text = `已重置 ${row.display_name} 的登录账号和密码`;
+        const text = t("已重置 {name} 的登录账号和密码", { name: row.display_name });
         await reload();
         return text;
-      }, "重置账号失败");
+      }, t("重置账号失败"));
     },
     [api, platform, run, reload],
   );
 
   const removeAccount = useCallback(
     async (row: OrgManagedAccount): Promise<boolean> => {
-      if (!(await platform.ui.confirm(`确认删除「${row.display_name}」？`))) return false;
-      if (!(await platform.ui.confirm(`再次确认：删除后不可恢复。确定删除「${row.display_name}」？`))) {
+      if (!(await platform.ui.confirm(t("确认删除「{name}」？", { name: row.display_name })))) return false;
+      if (
+        !(await platform.ui.confirm(
+          t("再次确认：删除后不可恢复。确定删除「{name}」？", { name: row.display_name }),
+        ))
+      ) {
         return false;
       }
       let confirmCascade = false;
       if (accountNeedsCascadeConfirm(row)) {
-        const label = row.role === "hotel_vp" ? "副总" : "酒店经理";
+        const label = row.role === "hotel_vp" ? t("副总") : t("酒店经理");
         const ok = await platform.ui.confirm(
-          `最后确认：删除${label}「${row.display_name}」将同时删除其下相关账号。是否继续？`,
+          t("最后确认：删除{role}「{name}」将同时删除其下相关账号。是否继续？", {
+            role: label,
+            name: row.display_name,
+          }),
         );
         if (!ok) return false;
         confirmCascade = true;
@@ -232,23 +244,23 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
           { method: "POST", body: { confirm_cascade: confirmCascade } },
         );
         const text = res.cascaded_count
-          ? `已删除 ${row.display_name}，并级联删除 ${res.cascaded_count} 个下级账号`
-          : `已删除 ${row.display_name}`;
+          ? t("已删除 {name}，并级联删除 {n} 个下级账号", { name: row.display_name, n: res.cascaded_count })
+          : t("已删除 {name}", { name: row.display_name });
         await reload();
         ok = true;
         return text;
-      }, "删除失败");
+      }, t("删除失败"));
       return ok;
     },
     [api, platform, run, reload],
   );
 
   return {
-    title: "账号列表",
+    title: t("账号列表"),
     description: orgAccountListDescription(session, Boolean(branchIdFilter)),
     extraNote: orgAccountListExtraNote(session),
-    searchPlaceholder: "姓名 / 登录账号 / 分店 / 角色",
-    emptyText: "没有匹配的账号",
+    searchPlaceholder: t("姓名 / 登录账号 / 分店 / 角色"),
+    emptyText: t("没有匹配的账号"),
     query,
     setQuery,
     groups,

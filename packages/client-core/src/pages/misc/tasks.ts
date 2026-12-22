@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { errorMessage, useApi } from "../../client";
+import { t, tk } from "../../i18n";
 import { canActOnTasks, serviceLabel, statusLabel } from "../../labels";
 import type { Session } from "../../session";
 import { useMiscLoad } from "./useMiscLoad";
@@ -16,8 +17,8 @@ type TaskRow = {
 export type TasksPageAction = { action: "accept" | "complete"; label: string };
 
 export const TASKS_PAGE_ACTIONS: readonly TasksPageAction[] = [
-  { action: "accept", label: "接单" },
-  { action: "complete", label: "完成" },
+  { action: "accept", label: tk("接单") },
+  { action: "complete", label: tk("完成") },
 ];
 
 export type TasksPageItem = {
@@ -69,26 +70,27 @@ export function useTasksPage(session: Session): TasksPageState {
       });
       reload();
     } catch (err) {
-      setActionError(errorMessage(err, "操作失败"));
+      setActionError(errorMessage(err, t("操作失败")));
     } finally {
       setBusyId(null);
     }
   }
 
+  const actions = canAct ? TASKS_PAGE_ACTIONS.map((item) => ({ action: item.action, label: t(item.label) })) : [];
   const items = rows.map((task) => ({
     id: task.id,
     title: serviceLabel(task.service_code),
     statusText: statusLabel(task.status),
     priority: task.priority,
-    actions: canAct ? TASKS_PAGE_ACTIONS : [],
+    actions,
   }));
 
   return {
-    title: "任务",
+    title: t("任务"),
     items,
     loading,
     error: actionError ?? error,
-    emptyText: !loading && !error && items.length === 0 ? "当前没有可见任务。" : null,
+    emptyText: !loading && !error && items.length === 0 ? t("当前没有可见任务。") : null,
     busyId,
     act,
     reload,

@@ -1,4 +1,4 @@
-import { useOrgPage, type Session } from "@hotel/client-core";
+import { t, useOrgPage, type Session } from "@hotel/client-core";
 import { BranchAccountCreate } from "./BranchAccountCreate";
 import { HotelManagedAccountList } from "./HotelManagedAccountList";
 import { HotelSetup } from "./HotelSetup";
@@ -14,7 +14,7 @@ export function HotelOrgPanel(props: { session: Session; activeRegion?: string }
     return (
       <>
         <button type="button" className="linkish" onClick={backToMenu}>
-          ← 返回组织与账号
+          {t("← 返回组织与账号")}
         </button>
         {scope.showHotelSetup ? <HotelSetup session={props.session} /> : null}
         {scope.showBranchCreate ? (
@@ -35,12 +35,12 @@ export function HotelOrgPanel(props: { session: Session; activeRegion?: string }
 
   return (
     <section className="panel">
-      <h2>组织与账号</h2>
+      <h2>{t("组织与账号")}</h2>
       <p className="muted">{scope.headline}</p>
       <div className="settings-menu">
         <button type="button" className="settings-item" onClick={openList}>
           <span>
-            <strong>账号列表</strong>
+            <strong>{t("账号列表")}</strong>
             <br />
             <span className="muted">{scope.listHint}</span>
           </span>
@@ -48,7 +48,7 @@ export function HotelOrgPanel(props: { session: Session; activeRegion?: string }
         </button>
         <button type="button" className="settings-item" onClick={openCreate}>
           <span>
-            <strong>生成账号</strong>
+            <strong>{t("生成账号")}</strong>
             <br />
             <span className="muted">{scope.createHint}</span>
           </span>

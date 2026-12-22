@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { intlLocale, t } from "../i18n";
 
 /** 首屏只渲染最近这么多条，再往上滚才把更早的刷出来 */
 export const CHAT_WINDOW_INITIAL = 40;
@@ -14,22 +15,32 @@ function startOfDay(d: Date): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 }
 
+function formatStamp(date: Date, opts: Intl.DateTimeFormatOptions): string {
+  try {
+    return new Intl.DateTimeFormat(intlLocale(), { ...opts, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
+  } catch {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+}
+
 /** 微信式时间条：今天只显示时刻；昨天 / 本周 / 更早带日期 */
 export function chatTimeStampLabel(iso: string, now = new Date()): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const hm = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const hm = formatStamp(date, {});
   const diffDays = Math.round((startOfDay(now) - startOfDay(date)) / 86_400_000);
   if (diffDays === 0) return hm;
-  if (diffDays === 1) return `昨天 ${hm}`;
+  if (diffDays === 1) return t("昨天 {time}", { time: hm });
   if (diffDays > 1 && diffDays < 7) {
-    const week = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];
-    return `${week[date.getDay()] ?? ""} ${hm}`.trim();
+    try {
+      return `${new Intl.DateTimeFormat(intlLocale(), { weekday: "long" }).format(date)} ${hm}`;
+    } catch {
+      return formatStamp(date, {});
+    }
   }
-  const m = date.getMonth() + 1;
-  const d = date.getDate();
-  if (date.getFullYear() === now.getFullYear()) return `${m}月${d}日 ${hm}`;
-  return `${date.getFullYear()}年${m}月${d}日 ${hm}`;
+  if (date.getFullYear() === now.getFullYear()) return formatStamp(date, { month: "long", day: "numeric" });
+  return formatStamp(date, { year: "numeric", month: "long", day: "numeric" });
 }
 
 function shouldStamp(prevAt: string | null | undefined, at: string | null | undefined): boolean {

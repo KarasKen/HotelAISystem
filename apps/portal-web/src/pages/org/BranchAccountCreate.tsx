@@ -1,5 +1,6 @@
 import type { FormEvent } from "react";
 import {
+  t,
   useOrgBranchCreate,
   type OrgAiGender,
   type OrgBranchAiKind,
@@ -36,9 +37,9 @@ export function BranchAccountCreate(props: {
       <form className="form-grid" onSubmit={onSubmit}>
         {state.showBranchPicker ? (
           <label>
-            分店
+            {t("分店")}
             <select value={state.branchId} onChange={(e) => state.setBranchId(e.target.value)}>
-              <option value="">请选择分店</option>
+              <option value="">{t("请选择分店")}</option>
               {state.branches.map((branch) => (
                 <option key={branch.branch_id} value={branch.branch_id}>
                   {branch.display_name}
@@ -48,7 +49,7 @@ export function BranchAccountCreate(props: {
           </label>
         ) : null}
         <label>
-          账号类型
+          {t("账号类型")}
           <select
             value={state.role}
             onChange={(e) => state.setRole(e.target.value as OrgBranchCreateRole)}
@@ -62,7 +63,7 @@ export function BranchAccountCreate(props: {
         </label>
         {state.showAiOptions ? (
           <label>
-            AI 类型
+            {t("AI 类型")}
             <select
               value={state.aiKind}
               onChange={(e) => state.setAiKind(e.target.value as OrgBranchAiKind)}
@@ -76,18 +77,18 @@ export function BranchAccountCreate(props: {
           </label>
         ) : null}
         <label>
-          名称
+          {t("名称")}
           <input value={state.displayName} onChange={(e) => state.setDisplayName(e.target.value)} />
         </label>
         <label>
-          登录账号
+          {t("登录账号")}
           <input value={state.loginName} onChange={(e) => state.setLoginName(e.target.value)} />
         </label>
         <PasswordPair fields={state.passwordFields} />
         {state.showAiOptions ? (
           <>
             <label>
-              年龄（岁）
+              {t("年龄（岁）")}
               <input
                 type="number"
                 min={1}
@@ -97,14 +98,14 @@ export function BranchAccountCreate(props: {
               />
             </label>
             <label>
-              性别
+              {t("性别")}
               <select
                 value={state.aiProfile.gender}
                 onChange={(e) =>
                   state.setAiProfileField("gender", e.target.value as OrgAiGender | "")
                 }
               >
-                <option value="">请选择性别</option>
+                <option value="">{t("请选择性别")}</option>
                 {state.genderOptions.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.label}
@@ -113,7 +114,7 @@ export function BranchAccountCreate(props: {
               </select>
             </label>
             <label>
-              身高（厘米）
+              {t("身高（厘米）")}
               <input
                 type="number"
                 min={50}
@@ -123,21 +124,21 @@ export function BranchAccountCreate(props: {
               />
             </label>
             <label>
-              性格
+              {t("性格")}
               <input
                 value={state.aiProfile.personality}
                 maxLength={200}
-                placeholder="例如：温柔耐心、爱笑、做事细致"
+                placeholder={t("例如：温柔耐心、爱笑、做事细致")}
                 onChange={(e) => state.setAiProfileField("personality", e.target.value)}
               />
             </label>
             {state.showRoomNumber ? (
               <label>
-                房间号
+                {t("房间号")}
                 <input
                   value={state.aiProfile.roomNumber}
                   maxLength={32}
-                  placeholder="例如：1208"
+                  placeholder={t("例如：1208")}
                   onChange={(e) => state.setAiProfileField("roomNumber", e.target.value)}
                 />
               </label>
@@ -153,7 +154,7 @@ export function BranchAccountCreate(props: {
           />
         ) : null}
         <button type="submit" className="primary" disabled={state.busy}>
-          生成账号
+          {t("生成账号")}
         </button>
       </form>
       {state.message ? <p>{state.message}</p> : null}

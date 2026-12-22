@@ -1,5 +1,5 @@
 import type { Session } from "@hotel/client-core";
-import { useChatWorkspace, type ChatTab } from "@hotel/client-core";
+import { t, tk, useChatWorkspace, type ChatTab } from "@hotel/client-core";
 import { Avatar } from "./Avatar";
 import { ChatPane } from "./chat/ChatPane";
 import { TaskBoard } from "./chat/TaskBoard";
@@ -7,10 +7,10 @@ import { SettingsMenu } from "./pages/misc/SettingsMenu";
 import { OrgPage } from "./pages/org/OrgPage";
 
 const TABS: ReadonlyArray<{ id: ChatTab; label: string }> = [
-  { id: "messages", label: "消息" },
-  { id: "contacts", label: "通讯录" },
-  { id: "tasks", label: "任务" },
-  { id: "settings", label: "设置" },
+  { id: "messages", label: tk("消息") },
+  { id: "contacts", label: tk("通讯录") },
+  { id: "tasks", label: tk("任务") },
+  { id: "settings", label: tk("设置") },
 ];
 
 export function WeChatWorkspace(props: { session: Session; onLogout: () => void }) {
@@ -46,7 +46,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
             type="button"
             className="wx-me"
             title={`${session.displayName} · ${ws.regionLabel}`}
-            aria-label="切换区域"
+            aria-label={t("切换区域")}
             aria-expanded={ws.regionOpen}
             onClick={ws.toggleRegionMenu}
           >
@@ -55,7 +55,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
           <span className="wx-region-label">{ws.regionLabel}</span>
           {regionMenu}
         </div>
-        <div className="wx-channel">网页版</div>
+        <div className="wx-channel">{t("网页版")}</div>
         {TABS.map((item) => (
           <button
             key={item.id}
@@ -63,7 +63,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
             className={ws.tab === item.id ? "active" : ""}
             onClick={() => ws.selectTab(item.id)}
           >
-            {item.label}
+            {t(item.label)}
             {badgeFor(item.id)}
           </button>
         ))}
@@ -77,8 +77,8 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
               {ws.roleText} · {ws.regionLabel}
             </div>
             <div className="wx-region wx-region-mobile">
-              <button type="button" className="wx-region-switch" aria-label="切换区域" onClick={ws.toggleRegionMenu}>
-                切换区域
+              <button type="button" className="wx-region-switch" aria-label={t("切换区域")} onClick={ws.toggleRegionMenu}>
+                {t("切换区域")}
               </button>
               {regionMenu}
             </div>
@@ -95,10 +95,10 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
         {ws.tab === "messages" && ws.isOwner ? (
           <div className="wx-modes">
             <button type="button" className={!ws.ownerHideAi ? "active" : ""} onClick={() => ws.setOwnerHideAi(false)}>
-              全部消息
+              {t("全部消息")}
             </button>
             <button type="button" className={ws.ownerHideAi ? "active" : ""} onClick={() => ws.setOwnerHideAi(true)}>
-              隐藏 AI 消息
+              {t("隐藏 AI 消息")}
             </button>
           </div>
         ) : null}
@@ -114,7 +114,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                     url={ws.avatarUrlOf(row.avatarId)}
                     text={row.avatarText}
                     gray={row.closed}
-                    title={row.closed ? "未开放住次" : undefined}
+                    title={row.closed ? t("未开放住次") : undefined}
                   />
                   <span className="wx-row-main">
                     <span className="wx-row-top">
@@ -122,8 +122,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                       <time>{row.timeLabel}</time>
                     </span>
                     <span className={`wx-row-sub ${row.isAi ? "ai-preview" : ""}`}>
-                      {row.pinned ? "置顶 · " : ""}
-                      {row.preview}
+                      {row.pinned ? t("置顶 · {title}", { title: row.preview }) : row.preview}
                     </span>
                   </span>
                   {row.unread > 0 ? <span className="wx-badge">{row.unread}</span> : null}
@@ -131,18 +130,18 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                 <button
                   type="button"
                   className={`wx-pin ${row.userPinned ? "active" : ""}`}
-                  title={row.userPinned ? "取消置顶" : "置顶"}
-                  aria-label={row.userPinned ? "取消置顶" : "置顶"}
+                  title={row.userPinned ? t("取消置顶") : t("置顶")}
+                  aria-label={row.userPinned ? t("取消置顶") : t("置顶")}
                   onClick={(event) => {
                     event.stopPropagation();
                     ws.togglePin(row.key);
                   }}
                 >
-                  {row.userPinned ? "取消置顶" : "置顶"}
+                  {row.userPinned ? t("取消置顶") : t("置顶")}
                 </button>
               </li>
             ))}
-            {ws.sessions.length === 0 ? <li className="muted wx-empty">还没有会话。到通讯录点开头像即可聊天。</li> : null}
+            {ws.sessions.length === 0 ? <li className="muted wx-empty">{t("还没有会话。到通讯录点开头像即可聊天。")}</li> : null}
           </ul>
         ) : null}
 
@@ -150,19 +149,19 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
           <div>
             <div className="wx-modes">
               <button type="button" className={ws.contactMode === "all" ? "active" : ""} onClick={() => ws.setContactMode("all")}>
-                全员
+                {t("全员")}
               </button>
               <button type="button" className={ws.contactMode === "branch" ? "active" : ""} onClick={() => ws.setContactMode("branch")}>
-                分店模式
+                {t("分店模式")}
               </button>
             </div>
-            <p className="muted wx-empty">群聊只包含人员账号，用于人员沟通。AI 账号以联系人形式出现。</p>
+            <p className="muted wx-empty">{t("群聊只包含人员账号，用于人员沟通。AI 账号以联系人形式出现。")}</p>
             {ws.groups.map((row) => (
               <button key={row.key} type="button" className="wx-contact" onClick={() => void ws.openSession(row.session)}>
-                <span className="wx-avatar group">群</span>
+                <span className="wx-avatar group">{t("群")}</span>
                 <span>
                   <strong>{row.title}</strong>
-                  <em>人员群</em>
+                  <em>{t("人员群")}</em>
                 </span>
               </button>
             ))}
@@ -181,7 +180,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                       url={ws.avatarUrlOf(row.avatarId)}
                       text={row.avatarText}
                       gray={row.closed}
-                      title={row.closed ? "未开放住次" : undefined}
+                      title={row.closed ? t("未开放住次") : undefined}
                     />
                     <span>
                       <strong>{row.name}</strong>
@@ -195,7 +194,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
           </div>
         ) : null}
 
-        {ws.tab === "tasks" ? <p className="muted wx-empty">按状态查看当前可见任务。</p> : null}
+        {ws.tab === "tasks" ? <p className="muted wx-empty">{t("按状态查看当前可见任务。")}</p> : null}
       </section>
 
       <section className="wx-main">
@@ -203,17 +202,17 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
 
         {ws.tab === "messages" && !ws.chat ? (
           <div className="wx-placeholder">
-            <h2>消息</h2>
-            <p>点开左侧会话或通讯录里的头像，即可聊天并沟通任务。</p>
-            <p className="muted">AI 会话预览聊天内容；任务请到任务模块查看。老板可选择隐藏 AI 消息。</p>
+            <h2>{t("消息")}</h2>
+            <p>{t("点开左侧会话或通讯录里的头像，即可聊天并沟通任务。")}</p>
+            <p className="muted">{t("AI 会话预览聊天内容；任务请到任务模块查看。老板可选择隐藏 AI 消息。")}</p>
           </div>
         ) : null}
 
         {ws.tab === "contacts" ? (
           <div className="wx-placeholder">
-            <h2>通讯录</h2>
-            <p>每个账号都像一位联系人。点开头像进入聊天。</p>
-            <p className="muted">老板 / 经理 / 前台进入客房 AI 会话后，可下达开放与退房指令。</p>
+            <h2>{t("通讯录")}</h2>
+            <p>{t("每个账号都像一位联系人。点开头像进入聊天。")}</p>
+            <p className="muted">{t("老板 / 经理 / 前台进入客房 AI 会话后，可下达开放与退房指令。")}</p>
           </div>
         ) : null}
 
@@ -241,7 +240,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
             className={ws.tab === item.id ? "active" : ""}
             onClick={() => ws.selectTab(item.id, { closeChat: true })}
           >
-            {item.label}
+            {t(item.label)}
             {badgeFor(item.id)}
           </button>
         ))}

@@ -1,9 +1,9 @@
 import { Pressable, Text, TextInput, View } from "react-native";
-import type { AiVoicePickerState } from "@hotel/client-core";
+import { t, tk, type AiVoicePickerState } from "@hotel/client-core";
 import { Field } from "./Field";
 import { orgStyles as styles } from "./orgStyles";
 
-const GENDER_TEXT = { female: "女声", male: "男声", other: "其他" } as const;
+const GENDER_TEXT = { female: tk("女声"), male: tk("男声"), other: tk("其他") } as const;
 
 /**
  * 对客音色：外面常驻显示「当前音色」（名称 / 性别 / 场景 + 试听），点「更换音色」才展开选择面板。
@@ -17,13 +17,13 @@ export function AiVoicePicker(props: {
   const { picker, value, onChange } = props;
   const current = picker.selectedVoice;
   return (
-    <Field label="对客音色">
+    <Field label={t("对客音色")}>
       <View style={styles.voiceCurrent}>
         <View style={{ flex: 1 }}>
           <Text style={styles.voiceName}>{picker.labelOf(value)}</Text>
           {current ? (
             <Text style={styles.muted}>
-              {GENDER_TEXT[current.gender]} · {current.scene}
+              {t(GENDER_TEXT[current.gender])} · {current.scene}
             </Text>
           ) : null}
         </View>
@@ -32,10 +32,10 @@ export function AiVoicePicker(props: {
           disabled={!value || picker.previewingId === value}
           onPress={() => void picker.preview(value)}
         >
-          <Text style={styles.filterChipText}>{picker.previewingId === value ? "试听中…" : "▶ 试听"}</Text>
+          <Text style={styles.filterChipText}>{picker.previewingId === value ? t("试听中…") : t("▶ 试听")}</Text>
         </Pressable>
         <Pressable style={styles.actionChip} onPress={() => picker.setOpen(!picker.open)}>
-          <Text style={styles.actionChipText}>{picker.open ? "收起" : "更换音色"}</Text>
+          <Text style={styles.actionChipText}>{picker.open ? t("收起") : t("更换音色")}</Text>
         </Pressable>
       </View>
       {picker.previewNotice && !picker.open ? (
@@ -46,7 +46,7 @@ export function AiVoicePicker(props: {
         <View style={{ gap: 8 }}>
           <TextInput
             style={styles.input}
-            placeholder="搜索音色名称 / 场景"
+            placeholder={t("搜索音色名称 / 场景")}
             value={picker.filter.query}
             onChangeText={picker.setQuery}
             autoCapitalize="none"
@@ -77,7 +77,7 @@ export function AiVoicePicker(props: {
                   onPress={() => picker.setScene(scene)}
                 >
                   <Text style={active ? styles.filterChipTextActive : styles.filterChipText}>
-                    {scene === "all" ? "全部场景" : scene}
+                    {scene === "all" ? t("全部场景") : scene}
                   </Text>
                 </Pressable>
               );
@@ -85,7 +85,7 @@ export function AiVoicePicker(props: {
           </View>
           {picker.languages.length > 0 ? (
             <>
-              <Text style={styles.muted}>试听语言</Text>
+              <Text style={styles.muted}>{t("试听语言")}</Text>
               <View style={styles.chipRow}>
                 {picker.languages.map((lang) => {
                   const active = picker.previewLanguage === lang.code;
@@ -121,10 +121,10 @@ export function AiVoicePicker(props: {
                 >
                   <Text style={styles.voiceName}>
                     {voice.label}
-                    {voice.id === value ? "（当前）" : ""}
+                    {voice.id === value ? t("（当前）") : ""}
                   </Text>
                   <Text style={styles.muted}>
-                    {GENDER_TEXT[voice.gender]} · {voice.scene}
+                    {t(GENDER_TEXT[voice.gender])} · {voice.scene}
                   </Text>
                 </Pressable>
                 <Pressable
@@ -133,13 +133,13 @@ export function AiVoicePicker(props: {
                   onPress={() => void picker.preview(voice.id)}
                 >
                   <Text style={styles.filterChipText}>
-                    {picker.previewingId === voice.id ? "试听中…" : "▶ 试听"}
+                    {picker.previewingId === voice.id ? t("试听中…") : t("▶ 试听")}
                   </Text>
                 </Pressable>
               </View>
             ))}
             {picker.loaded && picker.voices.length === 0 ? (
-              <Text style={[styles.muted, { padding: 10 }]}>没有符合条件的音色</Text>
+              <Text style={[styles.muted, { padding: 10 }]}>{t("没有符合条件的音色")}</Text>
             ) : null}
           </View>
           {picker.pageCount > 1 ? (
@@ -149,7 +149,7 @@ export function AiVoicePicker(props: {
                 disabled={!picker.hasPrevPage}
                 onPress={() => picker.goPage(picker.page - 1)}
               >
-                <Text style={styles.actionChipText}>上一页</Text>
+                <Text style={styles.actionChipText}>{t("上一页")}</Text>
               </Pressable>
               <Text style={styles.muted}>{picker.pageText}</Text>
               <Pressable
@@ -157,7 +157,7 @@ export function AiVoicePicker(props: {
                 disabled={!picker.hasNextPage}
                 onPress={() => picker.goPage(picker.page + 1)}
               >
-                <Text style={styles.actionChipText}>下一页</Text>
+                <Text style={styles.actionChipText}>{t("下一页")}</Text>
               </Pressable>
             </View>
           ) : null}

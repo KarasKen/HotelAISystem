@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../../client";
 import { useDraftState } from "../../drafts";
+import { t } from "../../i18n";
 import { roleLabel } from "../../labels";
 import type { Session } from "../../session";
 import {
@@ -49,7 +50,7 @@ export function useOrgPlatformAccounts(session: Session) {
       setItems(res.items);
       setError(null);
     } catch (err) {
-      setError(errorMessage(err, "加载失败"));
+      setError(errorMessage(err, t("加载失败")));
     }
   }, [api, setError]);
 
@@ -60,7 +61,7 @@ export function useOrgPlatformAccounts(session: Session) {
   const submit = useCallback(async () => {
     if (!displayName.trim() || !loginName.trim()) {
       setMessage(null);
-      setError("请填写姓名和登录账号");
+      setError(t("请填写姓名和登录账号"));
       return;
     }
     const passwordError = passwordFields.validate();
@@ -82,25 +83,27 @@ export function useOrgPlatformAccounts(session: Session) {
       setDisplayName("");
       setLoginName("");
       passwordFields.clear();
-      const text = createRole === "ops_admin" ? "运营管理员已创建" : "子运营管理员已创建";
+      const text = createRole === "ops_admin" ? t("运营管理员已创建") : t("子运营管理员已创建");
       await reload();
       return text;
-    }, "创建失败");
+    }, t("创建失败"));
   }, [api, run, reload, setError, setMessage, displayName, loginName, passwordFields, createRole]);
 
   const resetPassword = useCallback(
     async (row: OrgPlatformAccountRow) => {
-      const next = await platform.ui.prompt(`为「${row.display_name}」设置新密码（至少 6 位）`);
+      const next = await platform.ui.prompt(
+        t("为「{name}」设置新密码（至少 {n} 位）", { name: row.display_name, n: 6 }),
+      );
       if (!next) return;
       await run(async () => {
         await api(`/v1/organization/platform-accounts/${row.id}/reset-password`, {
           method: "POST",
           body: { password: next },
         });
-        const text = `已重置 ${row.display_name} 的密码`;
+        const text = t("已重置 {name} 的密码", { name: row.display_name });
         await reload();
         return text;
-      }, "重置密码失败");
+      }, t("重置密码失败"));
     },
     [api, platform, run, reload],
   );
@@ -108,7 +111,7 @@ export function useOrgPlatformAccounts(session: Session) {
   const resetLogin = useCallback(
     async (row: OrgPlatformAccountRow) => {
       const next = await platform.ui.prompt(
-        `为「${row.display_name}」设置新的登录账号`,
+        t("为「{name}」设置新的登录账号", { name: row.display_name }),
         row.login_name ?? "",
       );
       if (!next) return;
@@ -117,23 +120,23 @@ export function useOrgPlatformAccounts(session: Session) {
           method: "POST",
           body: { login_name: next.trim() },
         });
-        const text = `已重置 ${row.display_name} 的登录账号`;
+        const text = t("已重置 {name} 的登录账号", { name: row.display_name });
         await reload();
         return text;
-      }, "重置账号失败");
+      }, t("重置账号失败"));
     },
     [api, platform, run, reload],
   );
 
   const removeAccount = useCallback(
     async (row: OrgPlatformAccountRow) => {
-      if (!(await platform.ui.confirm(`确认删除「${row.display_name}」？`))) return;
+      if (!(await platform.ui.confirm(t("确认删除「{name}」？", { name: row.display_name })))) return;
       await run(async () => {
         await api(`/v1/organization/platform-accounts/${row.id}`, { method: "DELETE" });
-        const text = `已删除 ${row.display_name}`;
+        const text = t("已删除 {name}", { name: row.display_name });
         await reload();
         return text;
-      }, "删除失败");
+      }, t("删除失败"));
     },
     [api, platform, run, reload],
   );
@@ -152,10 +155,10 @@ export function useOrgPlatformAccounts(session: Session) {
   }));
 
   return {
-    title: "平台账号",
+    title: t("平台账号"),
     description: orgPlatformAccountsDescription(session),
     canCreate,
-    createTitle: `新建${createRoleLabel}`,
+    createTitle: t("新建{role}", { role: createRoleLabel }),
     createRoleLabel,
     displayName,
     setDisplayName,

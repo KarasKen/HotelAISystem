@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useSettingsMenu, type ArchiveTaskItem, type Session } from "@hotel/client-core";
+import { t, useSettingsMenu, type ArchiveTaskItem, type Session } from "@hotel/client-core";
 import { FinancePage } from "./FinancePage";
 import { HomePage } from "./HomePage";
 import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
@@ -43,7 +43,7 @@ export function SettingsMenu(props: {
 
   const backButton = (
     <button type="button" className="linkish" onClick={menu.back}>
-      ← 返回设置
+      {t("← 返回设置")}
     </button>
   );
 
@@ -103,7 +103,7 @@ export function SettingsMenu(props: {
           {menu.recycleChats.map((chat) => (
             <article key={chat.id} className="wx-task-row">
               <div className="wx-task-main">
-                <strong>回收聊天</strong>
+                <strong>{t("回收聊天")}</strong>
                 <p className="wx-task-summary">{chat.previewText}</p>
                 {chat.meta.length > 0 ? (
                   <div className="wx-task-meta">
@@ -133,7 +133,7 @@ export function SettingsMenu(props: {
               disabled={menu.purgeDisabled}
               onClick={() => void menu.purgeCompleted()}
             >
-              清除已完成库
+              {t("清除已完成库")}
             </button>
           ) : null}
           {menu.archiveError ? <p className="error">{menu.archiveError}</p> : null}
@@ -172,7 +172,7 @@ export function SettingsMenu(props: {
           {menu.footerHint ? <p className="muted">{menu.footerHint}</p> : null}
           {props.onLogout ? (
             <button type="button" className="primary" onClick={props.onLogout}>
-              退出登录
+              {t("退出登录")}
             </button>
           ) : null}
         </>

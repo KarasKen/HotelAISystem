@@ -1,59 +1,63 @@
 /** 全端共用的文案/标签/格式化。UI 只负责摆放，不再各端复制一份。 */
+import { t, tk } from "./i18n";
 
 export const ROLE_LABEL: Record<string, string> = {
-  system_admin: "系统管理员",
-  ops_admin: "运营管理员",
-  sub_ops_admin: "子运营管理员",
-  hotel_owner: "酒店老板",
-  hotel_vp: "副总",
-  branch_admin: "酒店经理",
-  staff: "服务员",
-  front_desk: "前台",
+  system_admin: tk("系统管理员"),
+  ops_admin: tk("运营管理员"),
+  sub_ops_admin: tk("子运营管理员"),
+  hotel_owner: tk("酒店老板"),
+  hotel_vp: tk("副总"),
+  branch_admin: tk("酒店经理"),
+  staff: tk("服务员"),
+  front_desk: tk("前台"),
   ai: "AI",
-  guest: "旅客",
+  guest: tk("旅客"),
 };
 
 export function roleLabel(role: string): string {
-  return ROLE_LABEL[role] ?? role;
+  const label = ROLE_LABEL[role];
+  return label ? t(label) : role;
 }
 
 export const AI_KIND_LABEL: Record<string, string> = {
-  room: "客房 AI",
-  front_desk: "前台 AI",
-  broadcast: "播报 AI",
+  room: tk("客房 AI"),
+  front_desk: tk("前台 AI"),
+  broadcast: tk("播报 AI"),
 };
 
 export function aiRoleLabel(aiKind?: string | null): string {
-  if (aiKind && AI_KIND_LABEL[aiKind]) return AI_KIND_LABEL[aiKind]!;
+  if (aiKind && AI_KIND_LABEL[aiKind]) return t(AI_KIND_LABEL[aiKind]!);
   return "AI";
 }
 
 /** 任务看板/播报用的服务名 */
 export const SERVICE_LABEL: Record<string, string> = {
-  delivery: "客房送物",
-  cleaning: "客房清扫",
-  dining: "餐饮",
-  guest_service: "客房服务",
-  repair: "维修报修",
-  question: "酒店咨询",
+  delivery: tk("客房送物"),
+  cleaning: tk("客房清扫"),
+  dining: tk("餐饮"),
+  guest_service: tk("客房服务"),
+  repair: tk("维修报修"),
+  question: tk("酒店咨询"),
 };
 
 export function serviceLabel(code: string): string {
-  return SERVICE_LABEL[code] ?? code;
+  const label = SERVICE_LABEL[code];
+  return label ? t(label) : code;
 }
 
 export const STATUS_LABEL: Record<string, string> = {
-  pending_confirm: "待确认",
-  pending_accept: "待接单",
-  in_service: "服务中",
-  manual_handle: "人工处理",
-  pending_review: "待评价",
-  completed: "已完成",
-  closed: "已关闭",
+  pending_confirm: tk("待确认"),
+  pending_accept: tk("待接单"),
+  in_service: tk("服务中"),
+  manual_handle: tk("人工处理"),
+  pending_review: tk("待评价"),
+  completed: tk("已完成"),
+  closed: tk("已关闭"),
 };
 
 export function statusLabel(status: string): string {
-  return STATUS_LABEL[status] ?? status;
+  const label = STATUS_LABEL[status];
+  return label ? t(label) : status;
 }
 
 /** 视为「进行中」的任务状态 */
@@ -65,7 +69,29 @@ export const OPEN_TASK_STATUS = new Set([
   "pending_review",
 ]);
 
-export function avatarText(name: string, fallback = "聊"): string {
+/** 服务端写死的中文系统文案（群名、空会话占位、语音消息正文），按当前语言显示 */
+const SYSTEM_TEXT: Record<string, string> = {
+  全员群: tk("全员群"),
+  经理群: tk("经理群"),
+  副总群: tk("副总群"),
+  分店: tk("分店"),
+  群聊: tk("群聊"),
+  会话: tk("会话"),
+  暂无消息: tk("暂无消息"),
+  人员沟通: tk("人员沟通"),
+};
+
+export function systemText(text: string): string {
+  const exact = SYSTEM_TEXT[text];
+  if (exact) return t(exact);
+  const branchGroup = text.match(/^(.+) · 分店群$/);
+  if (branchGroup?.[1]) return t("{branch} · 分店群", { branch: systemText(branchGroup[1]) });
+  const voice = text.match(/^语音 (\d+)″$/);
+  if (voice?.[1]) return t("语音 {sec}″", { sec: voice[1] });
+  return text;
+}
+
+export function avatarText(name: string, fallback = t("聊")): string {
   return name.trim().slice(0, 1) || fallback;
 }
 
@@ -127,65 +153,65 @@ export function navForRole(role: string): NavItem[] {
     case "system_admin":
     case "ops_admin":
       return [
-        nav("home", "工作台"),
-        nav("org", "组织与账号", "组织"),
-        nav("llm", "大模型", "模型"),
-        nav("profile", "个人设置", "设置"),
-        nav("audit", "审计"),
+        nav("home", t("工作台")),
+        nav("org", t("组织与账号"), t("组织")),
+        nav("llm", t("大模型"), t("模型")),
+        nav("profile", t("个人设置"), t("设置")),
+        nav("audit", t("审计")),
       ];
     case "sub_ops_admin":
       return [
-        nav("home", "工作台"),
-        nav("org", "组织与账号", "组织"),
-        nav("profile", "个人设置", "设置"),
-        nav("audit", "审计"),
+        nav("home", t("工作台")),
+        nav("org", t("组织与账号"), t("组织")),
+        nav("profile", t("个人设置"), t("设置")),
+        nav("audit", t("审计")),
       ];
     case "hotel_owner":
       return [
-        nav("workbench", "工作台"),
-        nav("org", "组织与账号", "组织"),
-        nav("rooms", "房间与设备", "房间"),
-        nav("config", "服务配置", "配置"),
-        nav("tasks", "任务"),
-        nav("chat", "聊天"),
-        nav("finance", "积分与余额", "财务"),
-        nav("profile", "个人设置", "设置"),
+        nav("workbench", t("工作台")),
+        nav("org", t("组织与账号"), t("组织")),
+        nav("rooms", t("房间与设备"), t("房间")),
+        nav("config", t("服务配置"), t("配置")),
+        nav("tasks", t("任务")),
+        nav("chat", t("聊天")),
+        nav("finance", t("积分与余额"), t("财务")),
+        nav("profile", t("个人设置"), t("设置")),
       ];
     case "hotel_vp":
       return [
-        nav("workbench", "工作台"),
-        nav("org", "组织与账号", "组织"),
-        nav("rooms", "房间与设备", "房间"),
-        nav("config", "服务配置", "配置"),
-        nav("tasks", "任务"),
-        nav("chat", "聊天"),
-        nav("profile", "个人设置", "设置"),
+        nav("workbench", t("工作台")),
+        nav("org", t("组织与账号"), t("组织")),
+        nav("rooms", t("房间与设备"), t("房间")),
+        nav("config", t("服务配置"), t("配置")),
+        nav("tasks", t("任务")),
+        nav("chat", t("聊天")),
+        nav("profile", t("个人设置"), t("设置")),
       ];
     case "branch_admin":
       return [
-        nav("workbench", "工作台"),
-        nav("org", "本店账号", "账号"),
-        nav("rooms", "房间与设备", "房间"),
-        nav("config", "服务配置", "配置"),
-        nav("tasks", "任务"),
-        nav("chat", "聊天"),
-        nav("profile", "个人设置", "设置"),
+        nav("workbench", t("工作台")),
+        nav("org", t("本店账号"), t("账号")),
+        nav("rooms", t("房间与设备"), t("房间")),
+        nav("config", t("服务配置"), t("配置")),
+        nav("tasks", t("任务")),
+        nav("chat", t("聊天")),
+        nav("profile", t("个人设置"), t("设置")),
       ];
     case "staff":
-      return [nav("tasks", "任务"), nav("chat", "聊天"), nav("profile", "个人设置", "设置")];
+      return [nav("tasks", t("任务")), nav("chat", t("聊天")), nav("profile", t("个人设置"), t("设置"))];
     case "front_desk":
       return [
-        nav("workbench", "工作台"),
-        nav("tasks", "任务"),
-        nav("chat", "聊天"),
-        nav("profile", "个人设置", "设置"),
+        nav("workbench", t("工作台")),
+        nav("tasks", t("任务")),
+        nav("chat", t("聊天")),
+        nav("profile", t("个人设置"), t("设置")),
       ];
     case "ai":
-      return [nav("pad", "客房")];
+      return [nav("pad", t("客房"))];
     case "guest":
-      return [nav("guest", "服务")];
+      return [nav("guest", t("服务"))];
     default:
-      return [nav("home", "工作台")];
+      return [nav("home", t("工作台"))];
   }
 }
 

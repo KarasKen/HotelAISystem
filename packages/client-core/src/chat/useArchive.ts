@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../client";
+import { t, tk } from "../i18n";
 import type { Session } from "../session";
 import type { ChatRecycleChat, ChatTask } from "./types";
 
@@ -10,7 +11,7 @@ export function archiveBranchId(session: Session, activeRegion = "all"): string 
   return session.branchId ?? undefined;
 }
 
-export const PURGE_COMPLETED_CONFIRM = "确认清除当前可见范围内的已完成内容库？此操作不可恢复。";
+export const PURGE_COMPLETED_CONFIRM = tk("确认清除当前可见范围内的已完成内容库？此操作不可恢复。");
 
 /**
  * 归档（回收站 / 已完成内容库）取数与清除，全端只此一份：
@@ -55,7 +56,7 @@ export function useArchive(session: Session, activeRegion = "all") {
     try {
       await loader();
     } catch (err) {
-      setError(errorMessage(err, "加载失败"));
+      setError(errorMessage(err, t("加载失败")));
     } finally {
       setLoading(false);
     }
@@ -66,7 +67,7 @@ export function useArchive(session: Session, activeRegion = "all") {
 
   /** 清除当前范围内的已完成库（二次确认后 DELETE，再重新拉取） */
   const purgeCompleted = useCallback(async () => {
-    const ok = await ui.confirm(PURGE_COMPLETED_CONFIRM);
+    const ok = await ui.confirm(t(PURGE_COMPLETED_CONFIRM));
     if (!ok) return;
     setError(null);
     setPurging(true);
@@ -74,7 +75,7 @@ export function useArchive(session: Session, activeRegion = "all") {
       await api("/v1/archive/completed", { method: "DELETE", body: scope });
       await fetchCompleted();
     } catch (err) {
-      setError(errorMessage(err, "清除失败"));
+      setError(errorMessage(err, t("清除失败")));
     } finally {
       setPurging(false);
     }

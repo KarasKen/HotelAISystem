@@ -1,11 +1,11 @@
-import { useTasksPage, type Session } from "@hotel/client-core";
+import { t, useTasksPage, type Session } from "@hotel/client-core";
 
 export function TasksPage(props: { session: Session }) {
   const tasks = useTasksPage(props.session);
   return (
     <section className="panel">
       <h2>{tasks.title}</h2>
-      {tasks.loading ? <p>加载中…</p> : null}
+      {tasks.loading ? <p>{t("加载中…")}</p> : null}
       {tasks.error ? <p className="error">{tasks.error}</p> : null}
       <ul className="list">
         {tasks.items.map((task) => (

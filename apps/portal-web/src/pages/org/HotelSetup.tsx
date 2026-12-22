@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { useOrgHotelSetup, type Session } from "@hotel/client-core";
+import { t, useOrgHotelSetup, type Session } from "@hotel/client-core";
 import { PasswordPair } from "./PasswordPair";
 
 /** 老板「酒店账号设置」+ 生成副总/经理；副总仅生成经理 */
@@ -29,17 +29,17 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
       {state.isOwner ? (
         <form className="form-grid" onSubmit={onSave}>
           <label>
-            老板姓名
+            {t("老板姓名")}
             <input value={state.ownerName} onChange={(e) => state.setOwnerName(e.target.value)} />
           </label>
           <label>
-            酒店名称
+            {t("酒店名称")}
             <input value={state.hotelTitle} onChange={(e) => state.setHotelTitle(e.target.value)} />
           </label>
           <div className="hotel-id-view">
-            <span>酒店 ID</span>
+            <span>{t("酒店 ID")}</span>
             <strong className="hotel-id">{state.hotelIdText}</strong>
-            <span className="muted">酒店账号只能查看，不能修改。</span>
+            <span className="muted">{t("酒店账号只能查看，不能修改。")}</span>
             {state.hasHotelId ? (
               <button type="button" className="linkish" onClick={() => void state.copyHotelId()}>
                 {state.copyLabel}
@@ -47,7 +47,7 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
             ) : null}
           </div>
           <button type="submit" className="primary" disabled={state.busy}>
-            保存账号设置
+            {t("保存账号设置")}
           </button>
         </form>
       ) : null}
@@ -56,16 +56,16 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
         <form className="form-grid" onSubmit={onCreateVp}>
           <p className="muted">{state.vpIntro}</p>
           <label>
-            副总姓名
+            {t("副总姓名")}
             <input value={state.vpName} onChange={(e) => state.setVpName(e.target.value)} />
           </label>
           <label>
-            登录账号
+            {t("登录账号")}
             <input value={state.vpLogin} onChange={(e) => state.setVpLogin(e.target.value)} />
           </label>
           <PasswordPair fields={state.vpPasswordFields} />
           <button type="submit" className="primary" disabled={state.busy}>
-            生成副总账号
+            {t("生成副总账号")}
           </button>
         </form>
       ) : null}
@@ -73,23 +73,23 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
       <form className="form-grid" onSubmit={onCreateManager}>
         <p className="muted">{state.managerIntro}</p>
         <label>
-          分店酒店名称
+          {t("分店酒店名称")}
           <input
             value={state.branchHotelName}
             onChange={(e) => state.setBranchHotelName(e.target.value)}
           />
         </label>
         <label>
-          酒店经理姓名
+          {t("酒店经理姓名")}
           <input value={state.managerName} onChange={(e) => state.setManagerName(e.target.value)} />
         </label>
         <label>
-          登录账号
+          {t("登录账号")}
           <input value={state.managerLogin} onChange={(e) => state.setManagerLogin(e.target.value)} />
         </label>
         <PasswordPair fields={state.passwordFields} />
         <button type="submit" className="primary" disabled={state.busy}>
-          生成酒店经理账号
+          {t("生成酒店经理账号")}
         </button>
       </form>
 

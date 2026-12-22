@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Avatar } from "./Avatar";
+import { MicIcon, SendIcon, SpeakerIcon } from "./icons";
+import { LanguageSelect } from "./LanguagePicker";
 import {
   buildChatTimelineRows,
+  t,
   useAiAvatarImages,
   useChatMessageWindow,
   useChatStickState,
@@ -120,24 +123,16 @@ export function GuestAiSurface(props: {
           </div>
         </div>
         <div className="guest-ai-head-actions">
-          <label className="guest-ai-voice-toggle">
-            <input
-              type="checkbox"
-              checked={ai.voiceEnabled}
-              disabled={ai.stayClosed}
-              onChange={ai.toggleVoiceEnabled}
-            />
-            语音播报
-          </label>
+          <LanguageSelect className="on-dark" />
           <button type="button" className="linkish" onClick={props.onLogout}>
-            退出
+            {t("退出")}
           </button>
         </div>
       </header>
 
       <div className="guest-ai-stage">
         <div className="guest-ai-messages" ref={listRef} onScroll={onScroll}>
-          {windowed.hasOlder ? <p className="chat-stamp muted">上滑查看更早消息</p> : null}
+          {windowed.hasOlder ? <p className="chat-stamp muted">{t("上滑查看更早消息")}</p> : null}
           {rows.map((row) =>
             row.kind === "stamp" ? (
               <div key={row.id} className="chat-stamp">
@@ -213,19 +208,39 @@ export function GuestAiSurface(props: {
             placeholder={ai.placeholder}
           />
           <div className="guest-ai-composer-actions">
+            <button
+              type="button"
+              className={`icon-btn${ai.voiceEnabled ? " active" : ""}`}
+              aria-pressed={ai.voiceEnabled}
+              aria-label={ai.voiceToggleLabel}
+              title={ai.voiceToggleLabel}
+              onClick={ai.toggleVoiceEnabled}
+            >
+              <SpeakerIcon muted={!ai.voiceEnabled} />
+            </button>
             {ai.voiceSupported ? (
               <button
                 type="button"
-                className={`ghost mic-toggle${ai.voiceInputOn ? " mic-on" : ""}`}
+                className={`icon-btn mic${ai.voiceInputOn ? " mic-on" : ""}${
+                  !ai.asrReady && !ai.voiceInputOn ? " connecting" : ""
+                }`}
+                aria-pressed={ai.voiceInputOn}
+                aria-label={ai.micButtonLabel}
+                title={ai.micButtonLabel}
                 disabled={ai.micDisabled}
-                title="开房后语音服务已可接；此按钮只开/关麦克风，说完停顿约 1 秒自动发送"
                 onClick={() => void ai.toggleVoiceInput()}
               >
-                {ai.micButtonLabel}
+                <MicIcon off={!ai.voiceInputOn} />
               </button>
             ) : null}
-            <button type="submit" className="primary" disabled={ai.sendDisabled}>
-              发送
+            <button
+              type="submit"
+              className="icon-btn send"
+              aria-label={ai.sendLabel}
+              title={ai.sendLabel}
+              disabled={ai.sendDisabled}
+            >
+              <SendIcon />
             </button>
           </div>
           {ai.voiceInputOn ? (

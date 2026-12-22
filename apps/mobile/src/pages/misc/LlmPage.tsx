@@ -1,5 +1,5 @@
 import { Pressable, Text, TextInput, View } from "react-native";
-import { useLlmPage, type LlmProviderView, type Session } from "@hotel/client-core";
+import { t, useLlmPage, type LlmProviderView, type Session } from "@hotel/client-core";
 import { miscStyles as s } from "./miscStyles";
 
 type LlmState = ReturnType<typeof useLlmPage>;
@@ -44,17 +44,17 @@ function ProviderCard(props: { view: LlmProviderView; llm: LlmState }) {
         ),
       )}
       <View style={s.buttonRow}>
-        <ActionButton primary label="保存" disabled={view.busy} onPress={() => void llm.save(view.provider)} />
+        <ActionButton primary label={t("保存")} disabled={view.busy} onPress={() => void llm.save(view.provider)} />
         <ActionButton
-          label="设为默认并启用"
+          label={t("设为默认并启用")}
           disabled={view.busy}
           onPress={() => void llm.saveAsDefault(view.provider)}
         />
         {view.canProbe ? (
           <>
-            <ActionButton label="探测调用" disabled={view.busy} onPress={() => void llm.probe(view.provider)} />
+            <ActionButton label={t("探测调用")} disabled={view.busy} onPress={() => void llm.probe(view.provider)} />
             <ActionButton
-              label="刷新费用"
+              label={t("刷新费用")}
               disabled={view.busy}
               onPress={() => void llm.refreshUsage(view.provider)}
             />
@@ -71,7 +71,7 @@ export function LlmPage(props: { session: Session }) {
     <View style={s.card}>
       <Text style={s.cardTitle}>{llm.title}</Text>
       <Text style={s.muted}>{llm.intro}</Text>
-      {llm.loading ? <Text style={s.muted}>加载中…</Text> : null}
+      {llm.loading ? <Text style={s.muted}>{t("加载中…")}</Text> : null}
       {llm.error ? <Text style={s.error}>{llm.error}</Text> : null}
       {llm.message ? <Text style={s.muted}>{llm.message}</Text> : null}
       {llm.providers.map((view) => (

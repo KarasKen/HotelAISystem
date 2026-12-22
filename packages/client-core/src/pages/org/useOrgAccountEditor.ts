@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, useApi } from "../../client";
+import { t } from "../../i18n";
 import { roleLabel } from "../../labels";
 import type { Session } from "../../session";
 import type { OrgManagedAccount } from "./orgRules";
@@ -62,7 +63,7 @@ export function useOrgAccountEditor(
         id: item.id,
         display_name: item.display_name,
         branch_id: item.branch_id as string,
-        branch_display_name: item.branch_display_name?.trim() || "未命名分店",
+        branch_display_name: item.branch_display_name?.trim() || t("未命名分店"),
         managed_by_account_id: item.managed_by_account_id ?? null,
         managed_by_display_name: item.managed_by_display_name ?? null,
       }));
@@ -95,7 +96,7 @@ export function useOrgAccountEditor(
   useEffect(() => {
     selectionSeeded.current = false;
     setLoaded(false);
-    reloadOptions().catch((err: unknown) => setError(errorMessage(err, "加载失败")));
+    reloadOptions().catch((err: unknown) => setError(errorMessage(err, t("加载失败"))));
   }, [reloadOptions, setError]);
 
   const toggleBranch = useCallback((branchId: string) => {
@@ -110,15 +111,15 @@ export function useOrgAccountEditor(
         method: "PUT",
         body: { branch_ids: selectedBranchIds },
       });
-      const text = `已更新「${account.display_name}」负责的分店与经理`;
+      const text = t("已更新「{name}」负责的分店与经理", { name: account.display_name });
       options.onSaved(text);
       return text;
-    }, "保存失败");
+    }, t("保存失败"));
   }, [api, account.id, account.display_name, selectedBranchIds, feedback, options]);
 
   const saveManagerVp = useCallback(async () => {
     if (!account.branch_id) {
-      feedback.setError("该经理没有分店归属，无法划给副总");
+      feedback.setError(t("该经理没有分店归属，无法划给副总"));
       return;
     }
     await feedback.run(async () => {
@@ -128,15 +129,15 @@ export function useOrgAccountEditor(
       });
       const vpName = vps.find((item) => item.id === selectedVpId)?.display_name;
       const text = selectedVpId
-        ? `「${account.display_name}」已划归副总「${vpName ?? selectedVpId}」`
-        : `「${account.display_name}」已取消副总归属`;
+        ? t("「{name}」已划归副总「{vp}」", { name: account.display_name, vp: vpName ?? selectedVpId })
+        : t("「{name}」已取消副总归属", { name: account.display_name });
       options.onSaved(text);
       return text;
-    }, "保存失败");
+    }, t("保存失败"));
   }, [api, account, selectedVpId, vps, feedback, options]);
 
   const headline = useMemo(
-    () => `编辑 · ${account.display_name} · ${roleLabel(account.role)}`,
+    () => t("编辑 · {name} · {role}", { name: account.display_name, role: roleLabel(account.role) }),
     [account.display_name, account.role],
   );
 
@@ -163,7 +164,7 @@ export function useOrgAccountEditor(
     resetCredentials: () => options.resetCredentials(account),
     removeAccount: async () => {
       const ok = await options.removeAccount(account);
-      if (ok) options.onDeleted(`已删除 ${account.display_name}`);
+      if (ok) options.onDeleted(t("已删除 {name}", { name: account.display_name }));
     },
     close: options.onClose,
     busy: feedback.busy,

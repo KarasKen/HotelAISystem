@@ -5,6 +5,7 @@
  */
 
 import { io, type Socket } from "socket.io-client";
+import { t } from "../i18n";
 import { DUPLEX_FRAME_SAMPLES } from "./duplexGate";
 import { getVoiceEnv } from "./env";
 
@@ -29,23 +30,25 @@ function friendlyMediaError(error: unknown): string {
     /Permission denied|NotAllowedError|PermissionDeniedError/i.test(message) ||
     name === "NotAllowedError"
   ) {
-    return "浏览器未授权麦克风：请点地址栏锁头允许麦克风后重试";
+    return t("浏览器未授权麦克风：请点地址栏锁头允许麦克风后重试");
   }
   if (/NotFoundError|DevicesNotFound/i.test(message) || name === "NotFoundError") {
-    return "未检测到麦克风设备";
+    return t("未检测到麦克风设备");
   }
   if (/NotReadableError|TrackStartError/i.test(message) || name === "NotReadableError") {
-    return "麦克风被其他程序占用，请关闭后重试";
+    return t("麦克风被其他程序占用，请关闭后重试");
   }
-  return message || "无法开启麦克风";
+  return message || t("无法开启麦克风");
 }
 
 /** 上游 ASR 报错转中文：45000081=开麦后没持续收到音频（多半采到虚拟麦静音） */
 function friendlyAsrError(raw: string): string {
   if (/45000081/.test(raw)) {
-    return "语音识别等包超时：开麦后没有持续收到麦克风数据（常见于虚拟麦无声）。请改用系统默认实体麦后重开麦";
+    return t(
+      "语音识别等包超时：开麦后没有持续收到麦克风数据（常见于虚拟麦无声）。请改用系统默认实体麦后重开麦",
+    );
   }
-  return raw || "语音识别失败";
+  return raw || t("语音识别失败");
 }
 
 function base64ToBytes(b64: string): Uint8Array {
@@ -108,15 +111,15 @@ function createVoiceSocket(token: string): Socket {
 async function waitSocketConnected(socket: Socket): Promise<void> {
   if (socket.connected) return;
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("语音通道连接超时")), 8_000);
+    const timer = setTimeout(() => reject(new Error(t("语音通道连接超时"))), 8_000);
     socket.once("connect", () => {
       clearTimeout(timer);
       resolve();
     });
     socket.once("connect_error", (error) => {
       clearTimeout(timer);
-      const msg = error instanceof Error ? error.message : "语音通道连接失败";
-      reject(new Error(/unauthorized/i.test(msg) ? "语音通道鉴权失败，请重新登录" : msg));
+      const msg = error instanceof Error ? error.message : t("语音通道连接失败");
+      reject(new Error(/unauthorized/i.test(msg) ? t("语音通道鉴权失败，请重新登录") : msg));
     });
   });
 }
@@ -173,6 +176,7 @@ export function releaseSharedVoiceSocket(): void {
 }
 
 /** 虚拟/透传麦：Chrome 常把「通讯默认」指到这里，和系统「讲话/录制」设备不一致 */
+// i18n-ignore 设备名匹配
 const VIRTUAL_MIC_RE =
   /oculus|virtual audio|oray|meta virtual|vb-?audio|cable|steam streaming|nvidia broadcast|idd|virtual microphone|虚拟/i;
 
@@ -189,7 +193,7 @@ function scoreMicLabel(label: string): number {
   if (!name) return 0;
   if (isVirtualMicLabel(name)) return -100;
   if (/realtek/i.test(name)) return 80;
-  if (/microphone|麦克风/i.test(name)) return 40;
+  if (/microphone|麦克风/i.test(name)) return 40; // i18n-ignore 设备名匹配
   return 10;
 }
 
@@ -265,15 +269,15 @@ async function resolveSystemActiveMic(): Promise<{ deviceId: string; label: stri
 
   // Windows 默认落在虚拟麦（或读不到名）→ 选最佳非虚拟实体麦
   if (bestPhysical) {
-    return { deviceId: bestPhysical.deviceId, label: bestPhysical.label || "麦克风" };
+    return { deviceId: bestPhysical.deviceId, label: bestPhysical.label || t("麦克风") };
   }
 
   // 实在没有任何实体麦 → 用任意可用项兜底（可能是虚拟麦）
   const fallback = defaultEntry ?? physical[0] ?? inputs[0];
-  if (!fallback?.deviceId) throw new Error("未检测到可用麦克风");
+  if (!fallback?.deviceId) throw new Error(t("未检测到可用麦克风"));
   return {
     deviceId: fallback.deviceId,
-    label: stripDefaultPrefix(fallback.label || "") || "麦克风",
+    label: stripDefaultPrefix(fallback.label || "") || t("麦克风"),
   };
 }
 
@@ -307,7 +311,7 @@ async function openExactMic(
       stream.getTracks().forEach((t) => t.stop());
       return null;
     }
-    return { stream, deviceId, label: track?.label?.trim() || "麦克风" };
+    return { stream, deviceId, label: track?.label?.trim() || t("麦克风") };
   } catch {
     return null;
   }
@@ -333,7 +337,7 @@ async function openMicStream(): Promise<{ stream: MediaStream; deviceId: string;
   }
 
   const track = permStream.getAudioTracks()[0];
-  const label = track?.label?.trim() || "麦克风";
+  const label = track?.label?.trim() || t("麦克风");
   const deviceId = track?.getSettings?.().deviceId || "default";
   const currentIsVirtual = isVirtualMicLabel(label);
 
@@ -430,7 +434,7 @@ export class PcmMicStreamer {
     onDevice?: (label: string) => void,
     onGateFrame?: (pcm: Int16Array) => void,
   ): Promise<void> {
-    if (!canUseBrowserVoice()) throw new Error("当前环境不支持麦克风流式采集");
+    if (!canUseBrowserVoice()) throw new Error(t("当前环境不支持麦克风流式采集"));
     this.stopped = false;
     this.liveFrame = onFrame ?? null;
     this.onLevel = onLevel ?? null;
@@ -440,7 +444,7 @@ export class PcmMicStreamer {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) throw new Error("当前浏览器不支持音频采集");
+    if (!AudioCtx) throw new Error(t("当前浏览器不支持音频采集"));
     const context = new AudioCtx();
     this.context = context;
     const resumePromise = context.resume().catch(() => undefined);
@@ -467,7 +471,7 @@ export class PcmMicStreamer {
       await context.close().catch(() => undefined);
       this.context = null;
       this.stopped = true;
-      throw new Error("音频上下文未能启动，请再点一次「开麦」");
+      throw new Error(t("音频上下文未能启动，请再点一次麦克风图标"));
     }
 
     this.dest = context.createMediaStreamDestination();
@@ -483,10 +487,10 @@ export class PcmMicStreamer {
   private bindStream(stream: MediaStream, deviceId: string) {
     if (!this.context || !this.dest) return;
     const track = stream.getAudioTracks()[0];
-    const label = track?.label?.trim() || "麦克风";
+    const label = track?.label?.trim() || t("麦克风");
     if (track && track.readyState !== "live") {
-      stream.getTracks().forEach((t) => t.stop());
-      throw new Error(`麦克风轨道未激活（${label}）`);
+      stream.getTracks().forEach((tr) => tr.stop());
+      throw new Error(t("麦克风轨道未激活（{label}）", { label }));
     }
 
     try {
@@ -721,7 +725,7 @@ export async function prepareAsrSession(opts: {
   /** 会话意外断开（可在外部自动重连） */
   onLost?: (error: Error) => void;
 }): Promise<PreparedAsrSession> {
-  if (!canUseBrowserVoice()) throw new Error("当前环境不支持流式语音输入");
+  if (!canUseBrowserVoice()) throw new Error(t("当前环境不支持流式语音输入"));
   const socket = await ensureSharedVoiceSocket(opts.token);
 
   let finalText = "";
@@ -812,7 +816,7 @@ export async function prepareAsrSession(opts: {
       phase = "buffering";
       upstreamReady = false;
       if (!closed) {
-        opts.onLost?.(error instanceof Error ? error : new Error("无法启动语音识别"));
+        opts.onLost?.(error instanceof Error ? error : new Error(t("无法启动语音识别")));
       }
     }
   };
@@ -835,7 +839,7 @@ export async function prepareAsrSession(opts: {
   };
 
   const ensureUpstream = async () => {
-    if (closed) throw new Error("识别会话已关闭");
+    if (closed) throw new Error(t("识别会话已关闭"));
     if (upstreamReady) return;
     if (armingPromise) {
       await armingPromise;
@@ -850,16 +854,16 @@ export async function prepareAsrSession(opts: {
       // 重连不能清掉它，否则火山把旧句加新句一起返回时会整段送出去。
       socket.emit("asr.start", { sample_rate: 16000 }, (ack?: { ok?: boolean; error?: string }) => {
         if (ack && ack.ok === false) {
-          rejectReady(new Error(ack.error || "无法启动语音识别"));
+          rejectReady(new Error(ack.error || t("无法启动语音识别")));
         }
       });
       await Promise.race([
         ready,
         new Promise<void>((_, reject) => {
-          setTimeout(() => reject(new Error("语音识别连接超时，请重试")), 10_000);
+          setTimeout(() => reject(new Error(t("语音识别连接超时，请重试"))), 10_000);
         }),
       ]);
-      if (closed) throw new Error("识别会话已关闭");
+      if (closed) throw new Error(t("识别会话已关闭"));
       upstreamReady = true;
     })();
     try {
@@ -955,7 +959,7 @@ export async function prepareAsrSession(opts: {
     }
   };
   const onDisconnect = () => {
-    lose(new Error("语音通道已断开"));
+    lose(new Error(t("语音通道已断开")));
   };
   const onReady = () => resolveReady();
 
@@ -967,7 +971,7 @@ export async function prepareAsrSession(opts: {
 
   // 开房返回前识别会话已经 ready。没开麦时静音保活，避免 8 秒无音频被火山掐断。
   await ensureUpstream();
-  if (closed) throw new Error("语音识别未能就绪");
+  if (closed) throw new Error(t("语音识别未能就绪"));
   phase = "streaming";
   startKeepalive();
 
@@ -1057,9 +1061,9 @@ export async function speakTextStream(opts: {
   }
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new Error(detail || `TTS 失败（${res.status}）`);
+    throw new Error(detail || t("TTS 失败（{status}）", { status: res.status }));
   }
-  if (!res.body) throw new Error("无 TTS 响应体");
+  if (!res.body) throw new Error(t("无 TTS 响应体"));
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let carry = "";
@@ -1554,7 +1558,7 @@ export async function createStreamingSpeaker(opts: {
     await Promise.race([
       ready,
       new Promise<void>((_, reject) => {
-        setTimeout(() => reject(new Error("TTS 连接超时")), 12_000);
+        setTimeout(() => reject(new Error(t("TTS 连接超时"))), 12_000);
       }),
     ]);
   } catch {

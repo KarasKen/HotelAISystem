@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useApi } from "../../client";
+import { t } from "../../i18n";
 import { roleLabel } from "../../labels";
 import type { Session } from "../../session";
 
@@ -37,9 +38,9 @@ export function useHomePage(session: Session): HomePageState {
   }, [api, accessToken, hotelId, role]);
 
   return {
-    greeting: `你好，${session.displayName}`,
-    identityText: `当前身份：${roleLabel(role)}。消息、通讯录和任务按这个身份的可见范围展示。`,
+    greeting: t("你好，{name}", { name: session.displayName }),
+    identityText: t("当前身份：{role}。消息、通讯录和任务按这个身份的可见范围展示。", { role: roleLabel(role) }),
     hotelPublicId: role === "hotel_owner" && hotelPublicId ? hotelPublicId.toUpperCase() : null,
-    hotelIdHint: "由系统分配，生成后不能修改。酒店经理、服务员和 AI 账号登录时使用。",
+    hotelIdHint: t("由系统分配，生成后不能修改。酒店经理、服务员和 AI 账号登录时使用。"),
   };
 }

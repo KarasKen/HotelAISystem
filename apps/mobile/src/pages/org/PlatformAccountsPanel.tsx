@@ -1,5 +1,5 @@
 import { Pressable, Text, TextInput, View } from "react-native";
-import { useOrgPlatformAccounts, type Session } from "@hotel/client-core";
+import { t, useOrgPlatformAccounts, type Session } from "@hotel/client-core";
 import { Field } from "./Field";
 import { PasswordPair } from "./PasswordPair";
 import { orgStyles as styles } from "./orgStyles";
@@ -16,14 +16,14 @@ export function PlatformAccountsPanel(props: { session: Session }) {
       {state.canCreate ? (
         <>
           <Text style={styles.sectionTitle}>{state.createTitle}</Text>
-          <Field label="姓名">
+          <Field label={t("姓名")}>
             <TextInput
               style={styles.input}
               value={state.displayName}
               onChangeText={state.setDisplayName}
             />
           </Field>
-          <Field label="登录账号">
+          <Field label={t("登录账号")}>
             <TextInput
               style={styles.input}
               value={state.loginName}
@@ -33,7 +33,7 @@ export function PlatformAccountsPanel(props: { session: Session }) {
           </Field>
           <PasswordPair fields={state.passwordFields} />
           <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.submit()}>
-            <Text style={styles.buttonText}>创建</Text>
+            <Text style={styles.buttonText}>{t("创建")}</Text>
           </Pressable>
         </>
       ) : null}
@@ -55,7 +55,7 @@ export function PlatformAccountsPanel(props: { session: Session }) {
                   disabled={state.busy}
                   onPress={() => void state.resetPassword(row.account)}
                 >
-                  <Text style={styles.actionChipText}>重置密码</Text>
+                  <Text style={styles.actionChipText}>{t("重置密码")}</Text>
                 </Pressable>
               ) : null}
               {row.canResetLogin ? (
@@ -64,7 +64,7 @@ export function PlatformAccountsPanel(props: { session: Session }) {
                   disabled={state.busy}
                   onPress={() => void state.resetLogin(row.account)}
                 >
-                  <Text style={styles.actionChipText}>重置账号</Text>
+                  <Text style={styles.actionChipText}>{t("重置账号")}</Text>
                 </Pressable>
               ) : null}
               {row.canDelete ? (
@@ -73,7 +73,7 @@ export function PlatformAccountsPanel(props: { session: Session }) {
                   disabled={state.busy}
                   onPress={() => void state.removeAccount(row.account)}
                 >
-                  <Text style={styles.actionChipTextDanger}>删除</Text>
+                  <Text style={styles.actionChipTextDanger}>{t("删除")}</Text>
                 </Pressable>
               ) : null}
             </View>

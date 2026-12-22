@@ -1,5 +1,5 @@
 import { Text, View } from "react-native";
-import { useFinancePage, type Session } from "@hotel/client-core";
+import { t, useFinancePage, type Session } from "@hotel/client-core";
 import { miscStyles as s } from "./miscStyles";
 
 export function FinancePage(props: { session: Session }) {
@@ -7,12 +7,12 @@ export function FinancePage(props: { session: Session }) {
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>{finance.title}</Text>
-      {finance.loading ? <Text style={s.muted}>加载中…</Text> : null}
+      {finance.loading ? <Text style={s.muted}>{t("加载中…")}</Text> : null}
       {finance.error ? <Text style={s.error}>{finance.error}</Text> : null}
       {finance.summary ? (
         <>
-          <Text>积分：{finance.summary.pointsText}</Text>
-          <Text>余额（分）：{finance.summary.moneyCentsText}</Text>
+          <Text>{t("积分：{points}", { points: finance.summary.pointsText })}</Text>
+          <Text>{t("余额（分）：{cents}", { cents: finance.summary.moneyCentsText })}</Text>
         </>
       ) : null}
     </View>

@@ -1,5 +1,5 @@
 import { Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
-import { HotelClientProvider, roleLabel, useAppShell } from "@hotel/client-core";
+import { HotelClientProvider, roleLabel, t, useAppShell, useLocale } from "@hotel/client-core";
 import { AiSurfaceRouter } from "./src/AiSurfaceRouter";
 import { hotelClient } from "./src/client";
 import { GuestAiSurface } from "./src/GuestAiSurface";
@@ -18,7 +18,7 @@ function Shell() {
         <StatusBar />
         {app.phase === "quick-logging-in" ? (
           <View style={styles.body}>
-            <Text style={styles.hero}>正在登录…</Text>
+            <Text style={styles.hero}>{t("正在登录…")}</Text>
           </View>
         ) : (
           <LoginScreen onEnter={app.enter} initialError={app.quickError} />
@@ -69,7 +69,7 @@ function Shell() {
       <ScrollView contentContainerStyle={styles.body}>
         <PageBody blocks={app.blocks} session={session} />
         <Pressable onPress={app.logout}>
-          <Text style={styles.link}>退出登录</Text>
+          <Text style={styles.link}>{t("退出登录")}</Text>
         </Pressable>
       </ScrollView>
       <View style={styles.tabs}>
@@ -84,9 +84,11 @@ function Shell() {
 }
 
 export default function App() {
+  const locale = useLocale();
   return (
     <HotelClientProvider client={hotelClient}>
-      <Shell />
+      {/* 切换语言时整棵重建，状态里缓存的文案也随之换成新语言 */}
+      <Shell key={locale} />
       <DialogHost />
     </HotelClientProvider>
   );

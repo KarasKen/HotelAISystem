@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi, usePlatform } from "../../client";
 import { useDraftState } from "../../drafts";
+import { t } from "../../i18n";
 import type { Session } from "../../session";
 import type { OrgHotelProfileItem } from "./orgRules";
 import { usePasswordFields } from "./usePasswordFields";
@@ -90,7 +91,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
 
   useEffect(() => {
     if (!enabled) return;
-    reload().catch((err: unknown) => setError(errorMessage(err, "加载失败")));
+    reload().catch((err: unknown) => setError(errorMessage(err, t("加载失败"))));
   }, [enabled, reload, session.accountId]);
 
   const saveProfile = useCallback(async () => {
@@ -107,11 +108,11 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
       if (ownerName.trim()) body.display_name = ownerName.trim();
       if (hotelTitle.trim()) body.hotel_display_name = hotelTitle.trim();
       await api("/v1/organization/hotel-profile", { method: "PUT", body });
-      setMessage("账号设置已保存");
+      setMessage(t("账号设置已保存"));
       await reload();
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err, "保存失败"));
+      setError(errorMessage(err, t("保存失败")));
     } finally {
       setBusy(false);
     }
@@ -121,7 +122,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
     setError(null);
     setMessage(null);
     if (!branchHotelName.trim() || !managerName.trim() || !managerLogin.trim()) {
-      setError("请填写分店酒店名称、酒店经理姓名和登录账号");
+      setError(t("请填写分店酒店名称、酒店经理姓名和登录账号"));
       return;
     }
     const passwordError = passwordFields.validate();
@@ -130,7 +131,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
       return;
     }
     if (!session.hotelId) {
-      setError("缺少酒店归属，无法创建");
+      setError(t("缺少酒店归属，无法创建"));
       return;
     }
     setBusy(true);
@@ -150,11 +151,11 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
       setManagerName("");
       setManagerLogin("");
       passwordFields.clear();
-      setMessage("酒店经理账号已生成，并已建立其所代表的分店酒店");
+      setMessage(t("酒店经理账号已生成，并已建立其所代表的分店酒店"));
       await reload();
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err, "创建失败"));
+      setError(errorMessage(err, t("创建失败")));
     } finally {
       setBusy(false);
     }
@@ -177,7 +178,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
     setError(null);
     setMessage(null);
     if (!vpName.trim() || !vpLogin.trim()) {
-      setError("请填写副总姓名和登录账号");
+      setError(t("请填写副总姓名和登录账号"));
       return;
     }
     const passwordError = vpPasswordFields.validate();
@@ -186,7 +187,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
       return;
     }
     if (!session.hotelId) {
-      setError("缺少酒店归属，无法创建");
+      setError(t("缺少酒店归属，无法创建"));
       return;
     }
     setBusy(true);
@@ -204,11 +205,11 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
       setVpName("");
       setVpLogin("");
       vpPasswordFields.clear();
-      setMessage("副总账号已生成；可在下方为其划定管辖分店");
+      setMessage(t("副总账号已生成；可在下方为其划定管辖分店"));
       await reload();
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err, "创建失败"));
+      setError(errorMessage(err, t("创建失败")));
     } finally {
       setBusy(false);
     }
@@ -253,12 +254,12 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
         method: "PUT",
         body: { branch_ids: selectedBranchIds },
       });
-      setMessage("副总分店管辖范围已更新（对方权限即时生效）");
+      setMessage(t("副总分店管辖范围已更新（对方权限即时生效）"));
       setEditingVpId(null);
       await reload();
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err, "保存管辖范围失败"));
+      setError(errorMessage(err, t("保存管辖范围失败")));
     } finally {
       setBusy(false);
     }
@@ -268,7 +269,7 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
     if (!publicId) return;
     const ok = await platform.copyText(publicId.toUpperCase());
     if (ok) setCopied(true);
-    else platform.ui.alert("复制失败", "请手动记录酒店 ID");
+    else platform.ui.alert(t("复制失败"), t("请手动记录酒店 ID"));
   }, [platform, publicId]);
 
   const current = hotels.find((item) => item.hotel_id === session.hotelId) ?? hotels[0];
@@ -276,23 +277,30 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
   return {
     isOwner,
     isVp,
-    title: isVp ? "副总账号设置" : "酒店账号设置",
+    title: isVp ? t("副总账号设置") : t("酒店账号设置"),
     description: isVp
-      ? "可生成酒店经理（同时建立分店，初始归您管辖）。查看与管理范围仅限老板划定的分店。"
-      : `${current ? `${current.display_name}。` : ""}酒店 ID 由系统分配，生成后不能修改。副总、酒店经理、服务员和 AI 账号登录时按规则使用。`,
+      ? t("可生成酒店经理（同时建立分店，初始归您管辖）。查看与管理范围仅限老板划定的分店。")
+      : current
+        ? t(
+            "{hotel}。酒店 ID 由系统分配，生成后不能修改。副总、酒店经理、服务员和 AI 账号登录时按规则使用。",
+            { hotel: current.display_name },
+          )
+        : t("酒店 ID 由系统分配，生成后不能修改。副总、酒店经理、服务员和 AI 账号登录时按规则使用。"),
     managerIntro: isVp
-      ? "生成经理时会同时建立分店酒店，并自动划入您的管辖范围（除非老板之后移交给其他副总）。"
-      : "酒店经理代表一间具体的分店酒店。生成经理账号时会同时建立该分店酒店。",
-    vpIntro: "副总拥有接近老板的管理能力，但只能查看与管理其管辖分店。生成后请到「账号列表」点编辑，划定负责的分店与经理。",
+      ? t("生成经理时会同时建立分店酒店，并自动划入您的管辖范围（除非老板之后移交给其他副总）。")
+      : t("酒店经理代表一间具体的分店酒店。生成经理账号时会同时建立该分店酒店。"),
+    vpIntro: t(
+      "副总拥有接近老板的管理能力，但只能查看与管理其管辖分店。生成后请到「账号列表」点编辑，划定负责的分店与经理。",
+    ),
     ownerName,
     setOwnerName,
     hotelTitle,
     setHotelTitle,
-    hotelIdText: publicId ? publicId.toUpperCase() : isVp ? "—" : "正在分配",
+    hotelIdText: publicId ? publicId.toUpperCase() : isVp ? "—" : t("正在分配"),
     hasHotelId: Boolean(publicId),
     copied,
     copyHotelId,
-    copyLabel: copied ? "已复制" : "复制酒店 ID",
+    copyLabel: copied ? t("已复制") : t("复制酒店 ID"),
     saveProfile,
     branchHotelName,
     setBranchHotelName,

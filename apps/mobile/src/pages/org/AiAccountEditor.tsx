@@ -1,5 +1,5 @@
 import { Pressable, Text, TextInput, View } from "react-native";
-import { useOrgAiEditor, type OrgManagedAccount } from "@hotel/client-core";
+import { t, useOrgAiEditor, type OrgManagedAccount } from "@hotel/client-core";
 import { AiAvatarField } from "./AiAvatarField";
 import { AiVoicePicker } from "./AiVoicePicker";
 import { Field } from "./Field";
@@ -16,15 +16,15 @@ export function AiAccountEditor(props: {
   return (
     <View style={styles.editorCard}>
       <Text style={styles.settingsItemTitle}>{state.title}</Text>
-      <Text style={styles.muted}>AI 类型：{state.kindLabel}（创建后不可修改）</Text>
-      <Field label="名称">
+      <Text style={styles.muted}>{t("AI 类型：{kind}（创建后不可修改）", { kind: state.kindLabel })}</Text>
+      <Field label={t("名称")}>
         <TextInput
           style={styles.input}
           value={state.displayName}
           onChangeText={state.setDisplayName}
         />
       </Field>
-      <Field label="年龄（岁）">
+      <Field label={t("年龄（岁）")}>
         <TextInput
           style={styles.input}
           value={state.profile.age}
@@ -33,7 +33,7 @@ export function AiAccountEditor(props: {
           maxLength={3}
         />
       </Field>
-      <Field label="性别">
+      <Field label={t("性别")}>
         <View style={styles.modeRow}>
           {state.genderOptions.map((item) => (
             <Pressable key={item.id} onPress={() => state.setProfileField("gender", item.id)}>
@@ -44,7 +44,7 @@ export function AiAccountEditor(props: {
           ))}
         </View>
       </Field>
-      <Field label="身高（厘米）">
+      <Field label={t("身高（厘米）")}>
         <TextInput
           style={styles.input}
           value={state.profile.heightCm}
@@ -53,7 +53,7 @@ export function AiAccountEditor(props: {
           maxLength={3}
         />
       </Field>
-      <Field label="性格">
+      <Field label={t("性格")}>
         <TextInput
           style={styles.input}
           value={state.profile.personality}
@@ -62,7 +62,7 @@ export function AiAccountEditor(props: {
         />
       </Field>
       {state.showRoomNumber ? (
-        <Field label="房间号">
+        <Field label={t("房间号")}>
           <TextInput
             style={styles.input}
             value={state.profile.roomNumber}
@@ -81,10 +81,10 @@ export function AiAccountEditor(props: {
       {state.error ? <Text style={styles.error}>{state.error}</Text> : null}
       <View style={styles.actionStrip}>
         <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.save()}>
-          <Text style={styles.buttonText}>保存</Text>
+          <Text style={styles.buttonText}>{t("保存")}</Text>
         </Pressable>
         <Pressable style={styles.actionChip} disabled={state.busy} onPress={state.cancel}>
-          <Text style={styles.actionChipText}>取消</Text>
+          <Text style={styles.actionChipText}>{t("取消")}</Text>
         </Pressable>
       </View>
     </View>

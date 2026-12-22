@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import {
+  t,
   useOrgAccountList,
   type OrgAccountChildGroupView,
   type OrgAccountGroupView,
@@ -40,7 +41,7 @@ function AccountRows(props: {
                   disabled={state.busy}
                   onClick={() => state.startEdit(row.account)}
                 >
-                  编辑
+                  {t("编辑")}
                 </button>
               ) : null}
               {!row.actionsInEditor && row.canResetPassword ? (
@@ -50,7 +51,7 @@ function AccountRows(props: {
                   disabled={state.busy}
                   onClick={() => void state.resetPassword(row.account)}
                 >
-                  重置密码
+                  {t("重置密码")}
                 </button>
               ) : null}
               {!row.actionsInEditor && row.canResetCredentials ? (
@@ -60,7 +61,7 @@ function AccountRows(props: {
                   disabled={state.busy}
                   onClick={() => void state.resetCredentials(row.account)}
                 >
-                  重置账号
+                  {t("重置账号")}
                 </button>
               ) : null}
               {!row.actionsInEditor && row.canDelete ? (
@@ -70,10 +71,10 @@ function AccountRows(props: {
                   disabled={state.busy}
                   onClick={() => void state.removeAccount(row.account)}
                 >
-                  删除
+                  {t("删除")}
                 </button>
               ) : null}
-              {row.noActions ? <span className="muted">当前账号</span> : null}
+              {row.noActions ? <span className="muted">{t("当前账号")}</span> : null}
             </div>
           </div>
           {state.editingId === row.id && row.canEditAi ? (
@@ -104,7 +105,7 @@ function ChildGroup(props: {
         <strong>
           {child.collapsed ? "▸" : "▾"} {child.title}
         </strong>
-        <span className="muted">{child.count} 人</span>
+        <span className="muted">{t("{count} 人", { count: child.count })}</span>
       </button>
       {child.collapsed ? null : <AccountRows state={state} rows={child.rows} />}
     </div>
@@ -138,13 +139,13 @@ export function HotelManagedAccountList(props: {
   return (
     <section className="panel">
       <button type="button" className="linkish" onClick={props.onBack}>
-        ← 返回组织与账号
+        {t("← 返回组织与账号")}
       </button>
       <h2>{state.title}</h2>
       <p className="muted">{state.description}</p>
       {state.extraNote ? <p className="muted">{state.extraNote}</p> : null}
       <label>
-        搜索
+        {t("搜索")}
         <input
           value={state.query}
           onChange={(event) => state.setQuery(event.target.value)}
@@ -164,7 +165,7 @@ export function HotelManagedAccountList(props: {
               <strong>
                 {group.collapsed ? "▸" : "▾"} {group.title}
               </strong>
-              <span className="muted">{group.count} 人</span>
+              <span className="muted">{t("{count} 人", { count: group.count })}</span>
             </button>
             {group.collapsed ? null : (
               <>
@@ -186,11 +187,11 @@ export function HotelManagedAccountList(props: {
             disabled={!state.canPrev}
             onClick={state.prevPage}
           >
-            上一页
+            {t("上一页")}
           </button>
           <div className="pager-jump">
             <label className="pager-jump-label">
-              第
+              {t("第")}
               <input
                 className="pager-input"
                 type="number"
@@ -205,14 +206,14 @@ export function HotelManagedAccountList(props: {
                     state.goToPage(state.pageInput);
                   }
                 }}
-                aria-label="跳转到页码"
+                aria-label={t("跳转到页码")}
               />
-              / {state.totalPages} 页
+              {t("/ {total} 页", { total: state.totalPages })}
             </label>
             <button type="button" className="linkish" onClick={() => state.goToPage(state.pageInput)}>
-              跳转
+              {t("跳转")}
             </button>
-            <span className="muted">共 {state.totalCount} 人</span>
+            <span className="muted">{t("共 {count} 人", { count: state.totalCount })}</span>
           </div>
           <button
             type="button"
@@ -220,7 +221,7 @@ export function HotelManagedAccountList(props: {
             disabled={!state.canNext}
             onClick={state.nextPage}
           >
-            下一页
+            {t("下一页")}
           </button>
         </div>
       ) : null}

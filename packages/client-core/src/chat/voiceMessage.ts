@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 /** 真人聊天语音：浏览器 Opus 低码率，最长 1 分钟，体积贴近微信量级 */
 
 export const CHAT_VOICE_MAX_MS = 60_000;
@@ -30,7 +32,7 @@ export function pickVoiceMime(): string {
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("语音读取失败"));
+    reader.onerror = () => reject(new Error("语音读取失败")); // i18n-ignore 内部吞掉，不显示
     reader.onload = () => {
       const result = String(reader.result ?? "");
       const comma = result.indexOf(",");
@@ -73,7 +75,7 @@ export class ChatVoiceRecorder {
   }
 
   async start(): Promise<void> {
-    if (!canRecordChatVoice()) throw new Error("当前环境不能录音");
+    if (!canRecordChatVoice()) throw new Error(t("当前环境不能录音"));
     this.discarded = false;
     this.startGate = this.boot();
     try {

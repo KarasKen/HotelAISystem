@@ -1,6 +1,6 @@
-import type { AiVoicePickerState } from "@hotel/client-core";
+import { t, tk, type AiVoicePickerState } from "@hotel/client-core";
 
-const GENDER_TEXT = { female: "女声", male: "男声", other: "其他" } as const;
+const GENDER_TEXT = { female: tk("女声"), male: tk("男声"), other: tk("其他") } as const;
 
 /**
  * 对客音色：外面常驻显示「当前音色」（名称 / 性别 / 场景 + 试听），点「更换音色」才展开选择面板。
@@ -16,13 +16,13 @@ export function AiVoicePicker(props: {
   const current = picker.selectedVoice;
   return (
     <div className="field-block">
-      <span className="field-label">对客音色</span>
+      <span className="field-label">{t("对客音色")}</span>
       <div className="voice-current">
         <div className="voice-current-info">
           <strong>{picker.labelOf(value)}</strong>
           {current ? (
             <span className="muted">
-              {GENDER_TEXT[current.gender]} · {current.scene}
+              {t(GENDER_TEXT[current.gender])} · {current.scene}
             </span>
           ) : null}
         </div>
@@ -33,14 +33,14 @@ export function AiVoicePicker(props: {
             disabled={!value || picker.previewingId === value}
             onClick={() => void picker.preview(value)}
           >
-            {picker.previewingId === value ? "试听中…" : "▶ 试听"}
+            {picker.previewingId === value ? t("试听中…") : t("▶ 试听")}
           </button>
           <button
             type="button"
             className="action-chip"
             onClick={() => picker.setOpen(!picker.open)}
           >
-            {picker.open ? "收起" : "更换音色"}
+            {picker.open ? t("收起") : t("更换音色")}
           </button>
         </div>
       </div>
@@ -50,7 +50,7 @@ export function AiVoicePicker(props: {
         <div className="voice-panel">
           <input
             value={picker.filter.query}
-            placeholder="搜索音色名称 / 场景"
+            placeholder={t("搜索音色名称 / 场景")}
             onChange={(e) => picker.setQuery(e.target.value)}
           />
           <div className="chip-row">
@@ -71,7 +71,7 @@ export function AiVoicePicker(props: {
               className={picker.filter.scene === "all" ? "filter-chip active" : "filter-chip"}
               onClick={() => picker.setScene("all")}
             >
-              全部场景
+              {t("全部场景")}
             </button>
             {picker.scenes.map((scene) => (
               <button
@@ -86,7 +86,7 @@ export function AiVoicePicker(props: {
           </div>
           {picker.languages.length > 0 ? (
             <>
-              <span className="muted">试听语言</span>
+              <span className="muted">{t("试听语言")}</span>
               <div className="chip-row">
                 {picker.languages.map((lang) => (
                   <button
@@ -103,7 +103,7 @@ export function AiVoicePicker(props: {
           ) : null}
           <p className="muted">{picker.countText}</p>
           {picker.previewNotice ? <p className="voice-notice">{picker.previewNotice}</p> : null}
-          <div className="voice-list" role="listbox" aria-label="对客音色">
+          <div className="voice-list" role="listbox" aria-label={t("对客音色")}>
             {picker.pageVoices.map((voice) => (
               <div
                 key={voice.id}
@@ -121,10 +121,10 @@ export function AiVoicePicker(props: {
                 >
                   <strong>
                     {voice.label}
-                    {voice.id === value ? "（当前）" : ""}
+                    {voice.id === value ? t("（当前）") : ""}
                   </strong>
                   <span className="muted">
-                    {GENDER_TEXT[voice.gender]} · {voice.scene}
+                    {t(GENDER_TEXT[voice.gender])} · {voice.scene}
                   </span>
                 </button>
                 <button
@@ -133,12 +133,12 @@ export function AiVoicePicker(props: {
                   disabled={picker.previewingId === voice.id}
                   onClick={() => void picker.preview(voice.id)}
                 >
-                  {picker.previewingId === voice.id ? "试听中…" : "▶ 试听"}
+                  {picker.previewingId === voice.id ? t("试听中…") : t("▶ 试听")}
                 </button>
               </div>
             ))}
             {picker.loaded && picker.voices.length === 0 ? (
-              <p className="muted">没有符合条件的音色</p>
+              <p className="muted">{t("没有符合条件的音色")}</p>
             ) : null}
           </div>
           {picker.pageCount > 1 ? (
@@ -149,7 +149,7 @@ export function AiVoicePicker(props: {
                 disabled={!picker.hasPrevPage}
                 onClick={() => picker.goPage(picker.page - 1)}
               >
-                上一页
+                {t("上一页")}
               </button>
               <span className="muted">{picker.pageText}</span>
               <button
@@ -158,7 +158,7 @@ export function AiVoicePicker(props: {
                 disabled={!picker.hasNextPage}
                 onClick={() => picker.goPage(picker.page + 1)}
               >
-                下一页
+                {t("下一页")}
               </button>
             </div>
           ) : null}

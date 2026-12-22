@@ -1,5 +1,5 @@
 import { Pressable, Text, View } from "react-native";
-import { resolveOrgScope, type Session } from "@hotel/client-core";
+import { resolveOrgScope, t, type Session } from "@hotel/client-core";
 import { BranchAccountCreate } from "./BranchAccountCreate";
 import { HotelSetup } from "./HotelSetup";
 import { orgStyles as styles } from "./orgStyles";
@@ -15,9 +15,9 @@ export function OrgCreatePage(props: {
   return (
     <View style={styles.card}>
       <Pressable onPress={props.onBack}>
-        <Text style={styles.link}>← 返回组织与账号</Text>
+        <Text style={styles.link}>{t("← 返回组织与账号")}</Text>
       </Pressable>
-      <Text style={styles.cardTitle}>生成账号</Text>
+      <Text style={styles.cardTitle}>{t("生成账号")}</Text>
       {scope.showHotelSetup ? <HotelSetup session={props.session} /> : null}
       {scope.showBranchCreate ? (
         <BranchAccountCreate

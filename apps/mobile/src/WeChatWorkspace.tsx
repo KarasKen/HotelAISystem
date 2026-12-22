@@ -1,5 +1,5 @@
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { useChatWorkspace, type ChatTab, type Session } from "@hotel/client-core";
+import { t, tk, useChatWorkspace, type ChatTab, type Session } from "@hotel/client-core";
 import { Avatar } from "./Avatar";
 import { ChatPane } from "./chat/ChatPane";
 import { TaskBoard } from "./chat/TaskBoard";
@@ -8,10 +8,10 @@ import { MobileSettingsMenu } from "./pages/misc/MobileSettingsMenu";
 import { OrgPage } from "./pages/org/OrgPage";
 
 const TABS: ReadonlyArray<{ id: ChatTab; label: string }> = [
-  { id: "messages", label: "消息" },
-  { id: "contacts", label: "通讯录" },
-  { id: "tasks", label: "任务" },
-  { id: "settings", label: "设置" },
+  { id: "messages", label: tk("消息") },
+  { id: "contacts", label: tk("通讯录") },
+  { id: "tasks", label: tk("任务") },
+  { id: "settings", label: tk("设置") },
 ];
 
 export function WeChatWorkspace(props: { session: Session; onLogout: () => void; initialTab?: ChatTab }) {
@@ -21,7 +21,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
   return (
     <View style={styles.shell}>
       <View style={styles.header}>
-        <Pressable style={styles.me} accessibilityLabel="切换区域" onPress={ws.toggleRegionMenu}>
+        <Pressable style={styles.me} accessibilityLabel={t("切换区域")} onPress={ws.toggleRegionMenu}>
           <Avatar url={ws.meAvatarUrl} text={ws.meText} style={styles.meAvatar} />
         </Pressable>
         <View style={styles.headerText}>
@@ -62,10 +62,10 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
             {ws.isOwner ? (
               <View style={styles.modes}>
                 <Pressable onPress={() => ws.setOwnerHideAi(false)}>
-                  <Text style={!ws.ownerHideAi ? styles.active : styles.muted}>全部消息</Text>
+                  <Text style={!ws.ownerHideAi ? styles.active : styles.muted}>{t("全部消息")}</Text>
                 </Pressable>
                 <Pressable onPress={() => ws.setOwnerHideAi(true)}>
-                  <Text style={ws.ownerHideAi ? styles.active : styles.muted}>隐藏 AI 消息</Text>
+                  <Text style={ws.ownerHideAi ? styles.active : styles.muted}>{t("隐藏 AI 消息")}</Text>
                 </Pressable>
               </View>
             ) : null}
@@ -80,8 +80,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
                   />
                   <View style={styles.rowMain}>
                     <Text style={styles.name}>
-                      {row.pinned ? "置顶 · " : ""}
-                      {row.title}
+                      {row.pinned ? t("置顶 · {title}", { title: row.title }) : row.title}
                     </Text>
                     <Text style={row.isAi ? styles.aiPreview : styles.muted} numberOfLines={1}>
                       {row.preview}
@@ -90,12 +89,12 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
                   {row.unread > 0 ? <Text style={styles.badge}>{row.unread}</Text> : null}
                 </Pressable>
                 <Pressable onPress={() => ws.togglePin(row.key)}>
-                  <Text style={row.userPinned ? styles.active : styles.muted}>{row.userPinned ? "取消置顶" : "置顶"}</Text>
+                  <Text style={row.userPinned ? styles.active : styles.muted}>{row.userPinned ? t("取消置顶") : t("置顶")}</Text>
                 </Pressable>
               </View>
             ))}
             {ws.sessions.length === 0 ? (
-              <Text style={styles.muted}>还没有会话。到通讯录点开头像即可聊天。</Text>
+              <Text style={styles.muted}>{t("还没有会话。到通讯录点开头像即可聊天。")}</Text>
             ) : null}
           </View>
         ) : null}
@@ -111,21 +110,21 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
             />
             <View style={styles.modes}>
               <Pressable onPress={() => ws.setContactMode("all")}>
-                <Text style={ws.contactMode === "all" ? styles.active : styles.muted}>全员</Text>
+                <Text style={ws.contactMode === "all" ? styles.active : styles.muted}>{t("全员")}</Text>
               </Pressable>
               <Pressable onPress={() => ws.setContactMode("branch")}>
-                <Text style={ws.contactMode === "branch" ? styles.active : styles.muted}>分店模式</Text>
+                <Text style={ws.contactMode === "branch" ? styles.active : styles.muted}>{t("分店模式")}</Text>
               </Pressable>
             </View>
-            <Text style={styles.muted}>群聊只包含人员账号，用于人员沟通。AI 账号以联系人形式出现。</Text>
+            <Text style={styles.muted}>{t("群聊只包含人员账号，用于人员沟通。AI 账号以联系人形式出现。")}</Text>
             {ws.groups.map((row) => (
               <Pressable key={row.key} style={styles.row} onPress={() => void ws.openSession(row.session)}>
                 <View style={[styles.avatar, styles.group]}>
-                  <Text style={styles.avatarText}>群</Text>
+                  <Text style={styles.avatarText}>{t("群")}</Text>
                 </View>
                 <View>
                   <Text style={styles.name}>{row.title}</Text>
-                  <Text style={styles.muted}>人员群</Text>
+                  <Text style={styles.muted}>{t("人员群")}</Text>
                 </View>
               </Pressable>
             ))}
@@ -168,7 +167,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
       <View style={styles.tabs}>
         {TABS.map((item) => (
           <Pressable key={item.id} style={styles.tab} onPress={() => ws.selectTab(item.id, { closeChat: true })}>
-            <Text style={[styles.tabText, ws.tab === item.id ? styles.active : null]}>{item.label}</Text>
+            <Text style={[styles.tabText, ws.tab === item.id ? styles.active : null]}>{t(item.label)}</Text>
             {item.id === "messages" && ws.unreadBadge ? <Text style={styles.tabBadge}>{ws.unreadBadge}</Text> : null}
             {item.id === "tasks" && ws.openTaskBadge ? <Text style={styles.tabBadge}>{ws.openTaskBadge}</Text> : null}
           </Pressable>

@@ -1,11 +1,11 @@
-import type { ChatWorkspace } from "@hotel/client-core";
+import { t, type ChatWorkspace } from "@hotel/client-core";
 import { RecycleChatRow, TaskRow } from "./TaskParts";
 
 export function TaskBoard({ ws }: { ws: ChatWorkspace }) {
   const { pager } = ws;
   return (
     <div className="wx-board">
-      <h2>任务看板</h2>
+      <h2>{t("任务看板")}</h2>
       <div className="wx-task-filters">
         {ws.taskFilters.map((item) => (
           <button
@@ -31,18 +31,18 @@ export function TaskBoard({ ws }: { ws: ChatWorkspace }) {
           <TaskRow key={row.id} row={row} avatarUrl={ws.avatarUrlOf(row.aiAvatarId)} showPriority onAct={(action) => void ws.actOnTask(row.task, action)} />
         ))}
       </div>
-      {ws.visibleTaskCount === 0 ? <p className="muted">当前没有可见任务。</p> : null}
+      {ws.visibleTaskCount === 0 ? <p className="muted">{t("当前没有可见任务。")}</p> : null}
       {ws.visibleTaskCount > 0 ? (
         <div className="wx-task-pager">
           <button type="button" disabled={!pager.canPrev} onClick={pager.prev}>
-            上一页
+            {t("上一页")}
           </button>
           <span>{pager.summaryText}</span>
           <button type="button" disabled={!pager.canNext} onClick={pager.next}>
-            下一页
+            {t("下一页")}
           </button>
           <label className="wx-task-goto">
-            跳至
+            {t("跳至")}
             <input
               type="number"
               min={1}
@@ -54,7 +54,7 @@ export function TaskBoard({ ws }: { ws: ChatWorkspace }) {
               }}
             />
             <button type="button" onClick={() => pager.goto()}>
-              确定
+              {t("确定")}
             </button>
           </label>
         </div>

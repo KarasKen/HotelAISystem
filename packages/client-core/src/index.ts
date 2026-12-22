@@ -1,3 +1,4 @@
+export * from "./i18n";
 export * from "./platform";
 export * from "./session";
 export * from "./drafts";

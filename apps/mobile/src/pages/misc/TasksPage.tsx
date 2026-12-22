@@ -1,5 +1,5 @@
 import { Pressable, Text, View } from "react-native";
-import { useTasksPage, type Session } from "@hotel/client-core";
+import { t, useTasksPage, type Session } from "@hotel/client-core";
 import { miscStyles as s } from "./miscStyles";
 
 export function TasksPage(props: { session: Session }) {
@@ -7,7 +7,7 @@ export function TasksPage(props: { session: Session }) {
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>{tasks.title}</Text>
-      {tasks.loading ? <Text style={s.muted}>加载中…</Text> : null}
+      {tasks.loading ? <Text style={s.muted}>{t("加载中…")}</Text> : null}
       {tasks.error ? <Text style={s.error}>{tasks.error}</Text> : null}
       {tasks.items.map((task) => (
         <View key={task.id} style={s.listRow}>

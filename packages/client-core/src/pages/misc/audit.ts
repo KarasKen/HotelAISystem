@@ -1,4 +1,5 @@
 import { useMiscLoad } from "./useMiscLoad";
+import { t } from "../../i18n";
 import { formatDateTime } from "../../labels";
 import type { Session } from "../../session";
 
@@ -37,11 +38,11 @@ export function useAuditPage(session: Session): AuditPageState {
     timeText: formatDateTime(row.created_at),
   }));
   return {
-    title: "审计",
+    title: t("审计"),
     items,
     loading,
     error,
-    emptyText: !loading && !error && items.length === 0 ? "暂无审计记录" : null,
+    emptyText: !loading && !error && items.length === 0 ? t("暂无审计记录") : null,
     reload,
   };
 }

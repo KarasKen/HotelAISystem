@@ -1,4 +1,4 @@
-import { useOrgHotelAccounts, type Session } from "@hotel/client-core";
+import { t, useOrgHotelAccounts, type Session } from "@hotel/client-core";
 
 /** 平台角色：全部酒店账号总览（只读表格） */
 export function HotelAccountsPanel(props: { session: Session }) {
@@ -7,19 +7,19 @@ export function HotelAccountsPanel(props: { session: Session }) {
     <section className="panel">
       <h2>{state.title}</h2>
       <p className="muted">{state.description}</p>
-      {state.loading ? <p>加载中…</p> : null}
+      {state.loading ? <p>{t("加载中…")}</p> : null}
       {state.error ? <p className="error">{state.error}</p> : null}
       {!state.loading && !state.error ? (
         <table>
           <thead>
             <tr>
-              <th>姓名</th>
-              <th>登录账号</th>
-              <th>角色</th>
-              <th>酒店</th>
-              <th>酒店 ID</th>
-              <th>分店</th>
-              <th>状态</th>
+              <th>{t("姓名")}</th>
+              <th>{t("登录账号")}</th>
+              <th>{t("角色")}</th>
+              <th>{t("酒店")}</th>
+              <th>{t("酒店 ID")}</th>
+              <th>{t("分店")}</th>
+              <th>{t("状态")}</th>
             </tr>
           </thead>
           <tbody>

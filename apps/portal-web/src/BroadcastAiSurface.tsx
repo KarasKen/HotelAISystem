@@ -1,4 +1,4 @@
-import { useBroadcastAi, type Session } from "@hotel/client-core";
+import { t, useBroadcastAi, type Session } from "@hotel/client-core";
 
 /**
  * 播报 AI（网页）：任务列表与其它账号看板字段一致；逻辑全在 client-core 的 useBroadcastAi。
@@ -15,17 +15,17 @@ export function BroadcastAiSurface(props: { session: Session; onLogout: () => vo
         </div>
         <div className="guest-ai-actions">
           <label className="muted">
-            <input type="checkbox" checked={ai.voiceEnabled} onChange={ai.toggleVoiceEnabled} /> 语音播报
+            <input type="checkbox" checked={ai.voiceEnabled} onChange={ai.toggleVoiceEnabled} /> {t("语音播报")}
           </label>
           <button type="button" onClick={props.onLogout}>
-            退出
+            {t("退出")}
           </button>
         </div>
       </header>
 
       <div className="broadcast-banner" role="status">
         {ai.bannerText}
-        {ai.lastAnnounced ? <div className="muted">最近播报：{ai.lastAnnounced}</div> : null}
+        {ai.lastAnnounced ? <div className="muted">{t("最近播报：{text}", { text: ai.lastAnnounced })}</div> : null}
         {ai.error ? <p className="error">{ai.error}</p> : null}
       </div>
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi } from "../../client";
+import { t, tk } from "../../i18n";
 import type { Session } from "../../session";
 
 export type LlmProviderRow = {
@@ -101,9 +102,10 @@ export function buildLlmSaveBody(
   return body;
 }
 
-export const LLM_PAGE_TITLE = "大模型配置";
-export const LLM_PAGE_INTRO =
-  "系统管理员和运营管理员可在这里配置火山方舟（豆包）和 DeepSeek。火山方舟请按用途填写不同接入点 ID（ep-xxxxxxxx）：用户端只用于对话，系统端用于经理建造 AI 账号时的形象/素材生产。DeepSeek 可查剩余余额；火山余额需另配费用中心 AK/SK。";
+export const LLM_PAGE_TITLE = tk("大模型配置");
+export const LLM_PAGE_INTRO = tk(
+  "系统管理员和运营管理员可在这里配置火山方舟（豆包）和 DeepSeek。火山方舟请按用途填写不同接入点 ID（ep-xxxxxxxx）：用户端只用于对话，系统端用于经理建造 AI 账号时的形象/素材生产。DeepSeek 可查剩余余额；火山余额需另配费用中心 AK/SK。",
+);
 
 export type LlmFieldSpec = {
   key: LlmDraftKey;
@@ -149,48 +151,52 @@ function field(draft: LlmDraft, spec: LlmFieldSpec): LlmBlock {
 }
 
 function usageTextOf(bill: LlmUsageRow | undefined): string {
-  if (!bill) return "费用信息加载中…";
+  if (!bill) return t("费用信息加载中…");
   if (!bill.queryable) return bill.message;
-  return `剩余：${bill.remaining ?? "—"} ${bill.currency ?? ""}；花费：${bill.spent ?? "接口未提供"}`;
+  return t("剩余：{remaining} {currency}；花费：{spent}", {
+    remaining: bill.remaining ?? "—",
+    currency: bill.currency ?? "",
+    spent: bill.spent ?? t("接口未提供"),
+  });
 }
 
 function blocksOf(row: LlmProviderRow, draft: LlmDraft): LlmBlock[] {
   const blocks: LlmBlock[] = [field(draft, { key: "base_url", label: "Base URL", secret: false })];
   if (row.provider === "volcano") {
-    blocks.push({ kind: "note", text: "Model / Endpoint 分类" });
+    blocks.push({ kind: "note", text: t("Model / Endpoint 分类") });
     blocks.push(
       field(draft, {
         key: "endpoint_user",
-        label: "用户端 · 对话（AI 账户 ↔ 客人）",
-        placeholder: "ep-xxxxxxxx（文本对话接入点，无需图/视频模型）",
+        label: t("用户端 · 对话（AI 账户 ↔ 客人）"),
+        placeholder: t("ep-xxxxxxxx（文本对话接入点，无需图/视频模型）"),
         secret: false,
       }),
       field(draft, {
         key: "endpoint_system_image",
-        label: "系统端 · 图片/数字人形象",
-        placeholder: "ep-xxxxxxxx（经理建 AI 账号时生成形象）",
+        label: t("系统端 · 图片/数字人形象"),
+        placeholder: t("ep-xxxxxxxx（经理建 AI 账号时生成形象）"),
         secret: false,
       }),
       field(draft, {
         key: "endpoint_system_video",
-        label: "系统端 · 视频素材",
-        placeholder: "ep-xxxxxxxx（可选，相关视频素材）",
+        label: t("系统端 · 视频素材"),
+        placeholder: t("ep-xxxxxxxx（可选，相关视频素材）"),
         secret: false,
       }),
     );
     blocks.push({
       kind: "note",
-      text: `对客语音鉴权（openspeech /plan，不是 ep 接入点）${
-        row.speech_api_key_configured
-          ? ` · 已配置：${row.speech_api_key_masked}`
-          : " · 未单独配置时回落对话 Key（需已开通 Agent Plan 语音）"
-      }`,
+      text: row.speech_api_key_configured
+        ? t("对客语音鉴权（openspeech /plan，不是 ep 接入点） · 已配置：{masked}", {
+            masked: row.speech_api_key_masked ?? "",
+          })
+        : t("对客语音鉴权（openspeech /plan，不是 ep 接入点） · 未单独配置时回落对话 Key（需已开通 Agent Plan 语音）"),
     });
     blocks.push(
       field(draft, {
         key: "speech_api_key",
-        label: "语音 API Key（留空不改；音色在生成 AI 账号时选择）",
-        placeholder: "Agent Plan 语音可用的 Key",
+        label: t("语音 API Key（留空不改；音色在生成 AI 账号时选择）"),
+        placeholder: t("Agent Plan 语音可用的 Key"),
         secret: true,
       }),
     );
@@ -205,24 +211,24 @@ function blocksOf(row: LlmProviderRow, draft: LlmDraft): LlmBlock[] {
     );
   }
   if (row.provider !== "mock") {
-    blocks.push(field(draft, { key: "api_key", label: "API Key（留空表示不改）", secret: true }));
+    blocks.push(field(draft, { key: "api_key", label: t("API Key（留空表示不改）"), secret: true }));
   }
   if (row.provider === "volcano") {
     blocks.push({
       kind: "note",
-      text: `费用查询 IAM AK${
-        row.billing_ak_configured ? `（已配置：${row.billing_ak_masked ?? "****"}）` : "（可选）"
-      }`,
+      text: row.billing_ak_configured
+        ? t("费用查询 IAM AK（已配置：{masked}）", { masked: row.billing_ak_masked ?? "****" })
+        : t("费用查询 IAM AK（可选）"),
     });
     blocks.push(
       field(draft, {
         key: "billing_access_key_id",
-        label: "Billing Access Key ID（留空不改）",
+        label: t("Billing Access Key ID（留空不改）"),
         secret: false,
       }),
       field(draft, {
         key: "billing_secret_access_key",
-        label: "Billing Secret Access Key（留空不改）",
+        label: t("Billing Secret Access Key（留空不改）"),
         secret: true,
       }),
     );
@@ -262,7 +268,7 @@ export function useLlmPage(session: Session): LlmPageState {
                   currency: null,
                   remaining: null,
                   spent: null,
-                  message: errorMessage(err, "费用查询失败"),
+                  message: errorMessage(err, t("费用查询失败")),
                 },
               ];
             }
@@ -285,7 +291,7 @@ export function useLlmPage(session: Session): LlmPageState {
       setError(null);
       void loadUsage(list.map((row) => row.provider));
     } catch (err) {
-      setError(errorMessage(err, "加载失败"));
+      setError(errorMessage(err, t("加载失败")));
     } finally {
       setLoading(false);
     }
@@ -305,10 +311,10 @@ export function useLlmPage(session: Session): LlmPageState {
         method: "PUT",
         body: buildLlmSaveBody(provider, draft, makeDefault),
       });
-      setMessage(makeDefault ? `${provider} 已设为默认并启用` : `${provider} 已保存`);
+      setMessage(makeDefault ? t("{provider} 已设为默认并启用", { provider }) : t("{provider} 已保存", { provider }));
       await reload();
     } catch (err) {
-      setError(errorMessage(err, "保存失败"));
+      setError(errorMessage(err, t("保存失败")));
     } finally {
       setBusy(null);
     }
@@ -322,14 +328,14 @@ export function useLlmPage(session: Session): LlmPageState {
         `/v1/system/llm-providers/${provider}/test`,
         { method: "POST" },
       );
-      if (!res.ok) setError(res.error ?? "探测失败");
+      if (!res.ok) setError(res.error ?? t("探测失败"));
       else {
         setError(null);
-        setMessage(`探测成功：intent=${res.sample_intent ?? "ok"}`);
+        setMessage(t("探测成功：intent={intent}", { intent: res.sample_intent ?? "ok" }));
       }
       await reload();
     } catch (err) {
-      setError(errorMessage(err, "探测失败"));
+      setError(errorMessage(err, t("探测失败")));
     } finally {
       setBusy(null);
     }
@@ -346,10 +352,12 @@ export function useLlmPage(session: Session): LlmPageState {
     const draft = drafts[row.provider] ?? emptyLlmDraft();
     return {
       provider: row.provider,
-      title: `${row.display_name}${row.is_default ? " · 当前默认" : ""}${row.enabled ? " · 已启用" : " · 未启用"}`,
+      title: [row.display_name, row.is_default ? t("当前默认") : "", row.enabled ? t("已启用") : t("未启用")]
+        .filter(Boolean)
+        .join(" · "),
       keyStatusText: row.api_key_configured
-        ? `推理密钥已配置：${row.api_key_masked}`
-        : "尚未配置推理密钥",
+        ? t("推理密钥已配置：{masked}", { masked: row.api_key_masked ?? "" })
+        : t("尚未配置推理密钥"),
       usageText: row.provider !== "mock" ? usageTextOf(usage[row.provider]) : null,
       blocks: blocksOf(row, draft),
       busy: busy === row.provider,
@@ -358,8 +366,8 @@ export function useLlmPage(session: Session): LlmPageState {
   });
 
   return {
-    title: LLM_PAGE_TITLE,
-    intro: LLM_PAGE_INTRO,
+    title: t(LLM_PAGE_TITLE),
+    intro: t(LLM_PAGE_INTRO),
     providers,
     loading,
     error,

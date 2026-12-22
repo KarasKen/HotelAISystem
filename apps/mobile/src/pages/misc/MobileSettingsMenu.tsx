@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { useSettingsMenu, type ArchiveTaskItem, type Session } from "@hotel/client-core";
+import { t, useSettingsMenu, type ArchiveTaskItem, type Session } from "@hotel/client-core";
 import { FinancePage } from "./FinancePage";
 import { HomePage } from "./HomePage";
 import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
@@ -36,7 +36,7 @@ export function MobileSettingsMenu(props: {
 
   const backLink = (
     <Pressable onPress={menu.back}>
-      <Text style={s.link}>← 返回设置</Text>
+      <Text style={s.link}>{t("← 返回设置")}</Text>
     </Pressable>
   );
 
@@ -96,7 +96,7 @@ export function MobileSettingsMenu(props: {
           {menu.recycleChats.map((chat) => (
             <View key={chat.id} style={s.settingsItem}>
               <View style={s.settingsItemText}>
-                <Text style={s.settingsItemTitle}>回收聊天</Text>
+                <Text style={s.settingsItemTitle}>{t("回收聊天")}</Text>
                 <Text style={s.muted}>{[chat.previewText, ...chat.meta].join(" · ")}</Text>
               </View>
             </View>
@@ -118,7 +118,7 @@ export function MobileSettingsMenu(props: {
               disabled={menu.purgeDisabled}
               onPress={() => void menu.purgeCompleted()}
             >
-              <Text style={s.settingsItemTitle}>清除已完成库</Text>
+              <Text style={s.settingsItemTitle}>{t("清除已完成库")}</Text>
             </Pressable>
           ) : null}
           {menu.archiveError ? <Text style={s.error}>{menu.archiveError}</Text> : null}
@@ -145,7 +145,7 @@ export function MobileSettingsMenu(props: {
           {menu.footerHint ? <Text style={s.muted}>{menu.footerHint}</Text> : null}
           {props.onLogout ? (
             <Pressable onPress={props.onLogout}>
-              <Text style={s.link}>退出登录</Text>
+              <Text style={s.link}>{t("退出登录")}</Text>
             </Pressable>
           ) : null}
         </View>

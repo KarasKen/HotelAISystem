@@ -1,4 +1,5 @@
-import { roleLabel } from "../../labels";
+import { t } from "../../i18n";
+import { roleLabel, systemText } from "../../labels";
 import type { Session } from "../../session";
 import { useMiscLoad } from "./useMiscLoad";
 
@@ -52,7 +53,9 @@ export function useChatListPage(session: Session): ChatListState {
   }));
   const conversationItems = (conversations.data ?? []).map((c) => ({
     id: c.conversation_id,
-    text: `${c.type} · ${c.last_message?.body ?? "暂无消息"}${c.can_send ? "" : " · 只读"}`,
+    text: [c.type, c.last_message ? systemText(c.last_message.body) : t("暂无消息"), c.can_send ? "" : t("只读")]
+      .filter(Boolean)
+      .join(" · "),
   }));
 
   const errors: string[] = [];
@@ -60,21 +63,21 @@ export function useChatListPage(session: Session): ChatListState {
   if (conversations.error) errors.push(conversations.error);
 
   return {
-    title: "聊天",
+    title: t("聊天"),
     hint:
       role === "staff"
-        ? "服务员可以查看 AI 消息，但不能向 AI 发送消息。"
-        : "按当前身份显示可见联系人。",
+        ? t("服务员可以查看 AI 消息，但不能向 AI 发送消息。")
+        : t("按当前身份显示可见联系人。"),
     contacts: contactItems,
     conversations: conversationItems,
     contactsLoading: contacts.loading,
     conversationsLoading: conversations.loading,
     errors,
     contactsEmptyText:
-      !contacts.loading && !contacts.error && contactItems.length === 0 ? "暂无联系人" : null,
+      !contacts.loading && !contacts.error && contactItems.length === 0 ? t("暂无联系人") : null,
     conversationsEmptyText:
       !conversations.loading && !conversations.error && conversationItems.length === 0
-        ? "暂无会话"
+        ? t("暂无会话")
         : null,
   };
 }

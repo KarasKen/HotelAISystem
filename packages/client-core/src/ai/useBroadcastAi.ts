@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { errorMessage, useApi } from "../client";
+import { t } from "../i18n";
 import { formatDateTime, serviceLabel, statusLabel } from "../labels";
 import type { Session } from "../session";
 import { speakTextStream } from "../voice";
@@ -46,12 +47,12 @@ function buildAnnouncement(task: BroadcastTask): string {
   const service = serviceLabel(task.service_code);
   // 有房间号才报房间号，没有就不提
   const roomNumber = task.room_number?.trim();
-  const room = roomNumber ? `房间 ${roomNumber}，` : "";
-  const ai = task.source_ai_name ? `，来自 ${task.source_ai_name}` : "";
+  const room = roomNumber ? t("房间 {room}，", { room: roomNumber }) : "";
+  const ai = task.source_ai_name ? t("，来自 {name}", { name: task.source_ai_name }) : "";
   const summary = task.summary?.trim();
   return summary
-    ? `新任务提醒。${room}${service}${ai}。${summary}。请相关同事尽快处理。`
-    : `新任务提醒。${room}${service}${ai}。请相关同事尽快处理。`;
+    ? t("新任务提醒。{room}{service}{ai}。{summary}。请相关同事尽快处理。", { room, service, ai, summary })
+    : t("新任务提醒。{room}{service}{ai}。请相关同事尽快处理。", { room, service, ai });
 }
 
 function toRow(task: BroadcastTask): BroadcastRow {
@@ -63,10 +64,10 @@ function toRow(task: BroadcastTask): BroadcastRow {
     aiName,
     aiInitial: (aiName || "AI").slice(0, 1),
     aiNameText: aiName || "—",
-    aiHint: aiName ? `来源 ${aiName}` : "未记录来源 AI",
+    aiHint: aiName ? t("来源 {name}", { name: aiName }) : t("未记录来源 AI"),
     room,
-    roomLabel: room ? "房间" : "未绑房",
-    branchText: task.branch_name?.trim() || "未分店",
+    roomLabel: room ? t("房间") : t("未绑房"),
+    branchText: task.branch_name?.trim() || t("未分店"),
     serviceText,
     statusText: statusLabel(task.status),
     metaParts: [
@@ -123,7 +124,7 @@ export function useBroadcastAi(session: Session) {
             }
             setLastAnnounced(text);
           } catch (err) {
-            setError(errorMessage(err, "播报失败"));
+            setError(errorMessage(err, t("播报失败")));
           } finally {
             setSpeaking(false);
           }
@@ -170,11 +171,11 @@ export function useBroadcastAi(session: Session) {
 
   return {
     title: session.displayName,
-    subtitle: "播报 AI · 任务列表",
+    subtitle: t("播报 AI · 任务列表"),
     rows: tasks.map(toRow),
-    sectionTitle: `当前任务${tasks.length ? ` · ${tasks.length}` : ""}`,
-    emptyText: "当前没有可见任务。",
-    bannerText: speaking ? "正在播报新任务…" : "监听本店新任务；详细播报只播一遍，多单排队逐条播报。",
+    sectionTitle: tasks.length ? t("当前任务 · {count}", { count: tasks.length }) : t("当前任务"),
+    emptyText: t("当前没有可见任务。"),
+    bannerText: speaking ? t("正在播报新任务…") : t("监听本店新任务；详细播报只播一遍，多单排队逐条播报。"),
     lastAnnounced,
     speaking,
     error,

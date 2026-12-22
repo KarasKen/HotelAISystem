@@ -1,4 +1,5 @@
-import { HotelClientProvider, roleLabel, useAppShell } from "@hotel/client-core";
+import { useEffect } from "react";
+import { HotelClientProvider, roleLabel, t, useAppShell, useLocale } from "@hotel/client-core";
 import { AiSurfaceRouter } from "./AiSurfaceRouter";
 import { hotelClient } from "./client";
 import { GuestAiSurface } from "./GuestAiSurface";
@@ -15,7 +16,7 @@ function Shell() {
       return (
         <div className="web-shell" data-channel="web">
           <main style={{ padding: 24 }}>
-            <p className="muted">正在登录…</p>
+            <p className="muted">{t("正在登录…")}</p>
           </main>
         </div>
       );
@@ -31,7 +32,7 @@ function Shell() {
   return (
     <div className="web-shell" data-channel="web">
       <aside>
-        <h1>酒店服务平台</h1>
+        <h1>{t("酒店服务平台")}</h1>
         <p className="who">
           {session.displayName}
           <br />
@@ -48,13 +49,13 @@ function Shell() {
           </button>
         ))}
         <button type="button" className="logout" onClick={app.logout}>
-          退出登录
+          {t("退出登录")}
         </button>
       </aside>
       <main>
         <header>
           <div>
-            <div className="channel">网页版</div>
+            <div className="channel">{t("网页版")}</div>
             <h2>{app.pageTitle}</h2>
           </div>
           <span className="muted">{who}</span>
@@ -66,9 +67,15 @@ function Shell() {
 }
 
 export function App() {
+  const locale = useLocale();
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    document.title = t("酒店服务平台");
+  }, [locale]);
   return (
     <HotelClientProvider client={hotelClient}>
-      <Shell />
+      {/* 切换语言时整棵重建，状态里缓存的文案也随之换成新语言 */}
+      <Shell key={locale} />
     </HotelClientProvider>
   );
 }

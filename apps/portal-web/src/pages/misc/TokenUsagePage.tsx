@@ -1,4 +1,5 @@
 import {
+  t,
   useTokenUsagePage,
   type Session,
   type TokenUsageHistoryState,
@@ -52,14 +53,16 @@ function Filters({ usage }: { usage: TokenUsagePageState }) {
   return (
     <>
       <label>
-        智能归类查询
+        {t("智能归类查询")}
         <input
           value={usage.query}
-          placeholder="例如：客房、前台、知识整理、某个 AI 名称"
+          placeholder={t("例如：客房、前台、知识整理、某个 AI 名称")}
           onChange={(event) => usage.setQuery(event.target.value)}
         />
       </label>
-      {usage.classifiedHint ? <p className="muted">已归类：{usage.classifiedHint}</p> : null}
+      {usage.classifiedHint ? (
+        <p className="muted">{t("已归类：{hint}", { hint: usage.classifiedHint })}</p>
+      ) : null}
       <Chips items={usage.periods} onPick={(id) => usage.setPeriod(id as TokenUsagePeriod)} allKey="all" />
       <Chips items={usage.kindChips} onPick={usage.setKind} allKey="all-kind" />
       <Chips items={usage.purposeChips} onPick={usage.setPurpose} allKey="all-purpose" />
@@ -72,11 +75,11 @@ function Pager({ pager }: { pager: TokenUsagePagerState | null }) {
   return (
     <div className="pager">
       <button type="button" className="linkish" disabled={!pager.canPrev} onClick={pager.prevPage}>
-        上一页
+        {t("上一页")}
       </button>
       <div className="pager-jump">
         <label className="pager-jump-label">
-          第
+          {t("第")}
           <input
             className="pager-input"
             type="number"
@@ -91,17 +94,17 @@ function Pager({ pager }: { pager: TokenUsagePagerState | null }) {
                 pager.goToPage(pager.pageInput);
               }
             }}
-            aria-label="跳转到页码"
+            aria-label={t("跳转到页码")}
           />
-          / {pager.totalPages} 页
+          {t("/ {total} 页", { total: pager.totalPages })}
         </label>
         <button type="button" className="linkish" onClick={() => pager.goToPage(pager.pageInput)}>
-          跳转
+          {t("跳转")}
         </button>
         <span className="muted">{pager.totalText}</span>
       </div>
       <button type="button" className="linkish" disabled={!pager.canNext} onClick={pager.nextPage}>
-        下一页
+        {t("下一页")}
       </button>
     </div>
   );
@@ -135,7 +138,7 @@ function Overview({ usage }: { usage: TokenUsagePageState }) {
       </div>
       {usage.kindRows.length > 0 ? (
         <>
-          <h3>按 AI 类型</h3>
+          <h3>{t("按 AI 类型")}</h3>
           {usage.kindRows.map((row) => (
             <p key={row.id}>
               {row.title} · {row.tokensText}
@@ -145,7 +148,7 @@ function Overview({ usage }: { usage: TokenUsagePageState }) {
       ) : null}
       {usage.purposeRows.length > 0 ? (
         <>
-          <h3>按用途</h3>
+          <h3>{t("按用途")}</h3>
           {usage.purposeRows.map((row) => (
             <p key={row.id}>
               {row.title} · {row.tokensText}
@@ -163,7 +166,7 @@ function UsageList({ usage, list }: { usage: TokenUsagePageState; list: TokenUsa
       <Filters usage={usage} />
       <p className="muted">{list.hint}</p>
       {list.error ? <p className="error">{list.error}</p> : null}
-      {list.loading && list.rows.length === 0 ? <p className="muted">加载中…</p> : null}
+      {list.loading && list.rows.length === 0 ? <p className="muted">{t("加载中…")}</p> : null}
       {list.emptyText ? <p className="muted">{list.emptyText}</p> : null}
       <ol className={`token-list${list.loading ? " is-loading" : ""}`}>
         {list.rows.map((row) => (
@@ -194,7 +197,7 @@ function History({ history }: { history: TokenUsageHistoryState }) {
         <p className="token-target">
           {history.targetText}
           <button type="button" className="linkish" onClick={history.clearTarget}>
-            看全部
+            {t("看全部")}
           </button>
         </p>
       ) : null}
@@ -263,7 +266,7 @@ function History({ history }: { history: TokenUsageHistoryState }) {
       <Chips items={history.kindChips} onPick={history.setKind} allKey="all-kind" />
       <Chips items={history.purposeChips} onPick={history.setPurpose} allKey="all-purpose" />
       {history.error ? <p className="error">{history.error}</p> : null}
-      {history.loading && history.groups.length === 0 ? <p className="muted">加载中…</p> : null}
+      {history.loading && history.groups.length === 0 ? <p className="muted">{t("加载中…")}</p> : null}
       {history.emptyText ? <p className="muted">{history.emptyText}</p> : null}
       <div className={`token-statement${history.loading ? " is-loading" : ""}`}>
         {history.groups.map((group) => (

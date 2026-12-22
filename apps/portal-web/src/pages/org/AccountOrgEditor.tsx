@@ -1,4 +1,4 @@
-import { useOrgAccountEditor, type OrgManagedAccount, type Session } from "@hotel/client-core";
+import { t, useOrgAccountEditor, type OrgManagedAccount, type Session } from "@hotel/client-core";
 
 /** 老板编辑副总管辖分店/经理，或编辑经理归属副总；含重置与删除 */
 export function AccountOrgEditor(props: {
@@ -23,7 +23,7 @@ export function AccountOrgEditor(props: {
   return (
     <section className="panel">
       <button type="button" className="linkish" onClick={state.close}>
-        ← 返回账号列表
+        {t("← 返回账号列表")}
       </button>
       <h2>{state.headline}</h2>
       <p className="muted">{state.subtitle}</p>
@@ -32,17 +32,17 @@ export function AccountOrgEditor(props: {
 
       {state.isVp ? (
         <div className="form-grid">
-          <h3>负责的分店与经理</h3>
-          <p className="muted">每个分店对应一位酒店经理。勾选即划入该副总管辖，可从其他副总移交。</p>
-          {!state.loaded ? <p className="muted">加载中…</p> : null}
+          <h3>{t("负责的分店与经理")}</h3>
+          <p className="muted">{t("每个分店对应一位酒店经理。勾选即划入该副总管辖，可从其他副总移交。")}</p>
+          {!state.loaded ? <p className="muted">{t("加载中…")}</p> : null}
           {state.loaded && state.managers.length === 0 ? (
-            <p className="muted">暂无酒店经理可划定。</p>
+            <p className="muted">{t("暂无酒店经理可划定。")}</p>
           ) : null}
           {state.managers.map((row) => {
             const checked = state.selectedBranchIds.includes(row.branch_id);
             const otherVp =
               row.managed_by_account_id && row.managed_by_account_id !== props.account.id
-                ? row.managed_by_display_name?.trim() || "其他副总"
+                ? row.managed_by_display_name?.trim() || t("其他副总")
                 : "";
             return (
               <label key={row.branch_id} className="check-row">
@@ -53,7 +53,7 @@ export function AccountOrgEditor(props: {
                 />
                 <span>
                   {row.branch_display_name} · {row.display_name}
-                  {otherVp ? <span className="muted">（现属副总 {otherVp}）</span> : null}
+                  {otherVp ? <span className="muted">{t("（现属副总 {name}）", { name: otherVp })}</span> : null}
                 </span>
               </label>
             );
@@ -64,16 +64,16 @@ export function AccountOrgEditor(props: {
             disabled={state.busy || !state.loaded}
             onClick={() => void state.saveVpScope()}
           >
-            保存管辖范围
+            {t("保存管辖范围")}
           </button>
         </div>
       ) : null}
 
       {state.isManager ? (
         <div className="form-grid">
-          <h3>归属副总</h3>
-          <p className="muted">经理即分店；点选后划入对应副总管辖。</p>
-          {!state.loaded ? <p className="muted">加载中…</p> : null}
+          <h3>{t("归属副总")}</h3>
+          <p className="muted">{t("经理即分店；点选后划入对应副总管辖。")}</p>
+          {!state.loaded ? <p className="muted">{t("加载中…")}</p> : null}
           <label className="check-row">
             <input
               type="radio"
@@ -81,7 +81,7 @@ export function AccountOrgEditor(props: {
               checked={!state.selectedVpId}
               onChange={() => state.setSelectedVpId("")}
             />
-            <span>不归属副总（仅老板管辖）</span>
+            <span>{t("不归属副总（仅老板管辖）")}</span>
           </label>
           {state.vps.map((vp) => (
             <label key={vp.id} className="check-row">
@@ -103,22 +103,22 @@ export function AccountOrgEditor(props: {
             disabled={state.busy || !state.loaded}
             onClick={() => void state.saveManagerVp()}
           >
-            保存归属
+            {t("保存归属")}
           </button>
         </div>
       ) : null}
 
       <div className="form-grid">
-        <h3>账号操作</h3>
+        <h3>{t("账号操作")}</h3>
         <div className="row-actions">
           {state.canResetPassword ? (
             <button type="button" disabled={state.busy} onClick={() => void state.resetPassword()}>
-              重置密码
+              {t("重置密码")}
             </button>
           ) : null}
           {state.canResetCredentials ? (
             <button type="button" disabled={state.busy} onClick={() => void state.resetCredentials()}>
-              重置账号
+              {t("重置账号")}
             </button>
           ) : null}
           {state.canDelete ? (
@@ -128,7 +128,7 @@ export function AccountOrgEditor(props: {
               disabled={state.busy}
               onClick={() => void state.removeAccount()}
             >
-              删除
+              {t("删除")}
             </button>
           ) : null}
         </div>

@@ -1,3 +1,4 @@
+import { t } from "../../i18n";
 import { useMiscLoad } from "./useMiscLoad";
 import type { Session } from "../../session";
 
@@ -22,7 +23,7 @@ export function useFinancePage(session: Session): FinancePageState {
     [accessToken, hotelId],
   );
   return {
-    title: "积分与余额",
+    title: t("积分与余额"),
     loading,
     error,
     summary: data

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import type { ApiQuery } from "@hotel/api-client";
 import { errorMessage, useApi } from "../../client";
+import { t, tk } from "../../i18n";
 import type { Session } from "../../session";
 import {
   formatTokens,
   TOKEN_KIND_CHIPS,
   TOKEN_PURPOSE_CHIPS,
+  tokenChipsView,
   useTokenUsageHistory,
   useTokenUsagePager,
   type TokenUsageHistoryState,
@@ -94,11 +96,11 @@ type BranchItem = {
 };
 
 const PERIODS: Array<{ id: TokenUsagePeriod; label: string }> = [
-  { id: "all", label: "全部" },
-  { id: "day", label: "今天" },
-  { id: "week", label: "近一周" },
-  { id: "month", label: "近一月" },
-  { id: "year", label: "近一年" },
+  { id: "all", label: tk("全部") },
+  { id: "day", label: tk("今天") },
+  { id: "week", label: tk("近一周") },
+  { id: "month", label: tk("近一月") },
+  { id: "year", label: tk("近一年") },
 ];
 
 const LIST_PAGE_SIZE = 10;
@@ -136,7 +138,7 @@ function usePagedList<T>(path: string, enabled: boolean, query: ApiQuery, reload
         setError(null);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(errorMessage(err, "列表加载失败"));
+        if (!cancelled) setError(errorMessage(err, t("列表加载失败")));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -224,7 +226,7 @@ export function useTokenUsagePage(session: Session, activeRegion = "all"): Token
       setData(summary);
       setError(null);
     } catch (err: unknown) {
-      setError(errorMessage(err, "用量加载失败"));
+      setError(errorMessage(err, t("用量加载失败")));
     } finally {
       setLoading(false);
     }
@@ -249,13 +251,15 @@ export function useTokenUsagePage(session: Session, activeRegion = "all"): Token
     filterQuery,
     tick,
   );
-  const aiPager = useTokenUsagePager(ais.page, ais.setPage, ais.data?.total ?? 0, LIST_PAGE_SIZE, "个 AI");
+  const aiPager = useTokenUsagePager(ais.page, ais.setPage, ais.data?.total ?? 0, LIST_PAGE_SIZE, (n) =>
+    t("共 {n} 个 AI", { n }),
+  );
   const branchPager = useTokenUsagePager(
     branches.page,
     branches.setPage,
     branches.data?.total ?? 0,
     LIST_PAGE_SIZE,
-    "项",
+    (n) => t("共 {n} 项", { n }),
   );
 
   const history = useTokenUsageHistory({
@@ -271,23 +275,27 @@ export function useTokenUsagePage(session: Session, activeRegion = "all"): Token
 
   const totals = data?.totals;
   const totalTokens = totals?.total_tokens ?? 0;
-  const shareText = (n: number) => (totalTokens > 0 && n > 0 ? `占 ${Math.round((n / totalTokens) * 100)}%` : "");
-  const periodLabel = PERIODS.find((item) => item.id === period)?.label ?? "全部";
+  const shareText = (n: number) =>
+    totalTokens > 0 && n > 0 ? t("占 {pct}%", { pct: Math.round((n / totalTokens) * 100) }) : "";
+  const periodLabel = t(PERIODS.find((item) => item.id === period)?.label ?? tk("全部"));
   const ready = !loading && !error && Boolean(data);
   const statValue = (n: number | undefined) => (ready ? formatTokens(n) : "—");
+  const callsText = (n: number | undefined) => t("{n} 次", { n: n ?? 0 });
 
   const description =
     view === "hotel"
-      ? "当前看全酒店总量。左上角切到某个分店后，查询范围与该店经理相同。"
+      ? t("当前看全酒店总量。左上角切到某个分店后，查询范围与该店经理相同。")
       : view === "vp_region"
-        ? "当前看管辖区域用量。切到某个分店后，查询范围与该店经理相同。"
-        : "可查看本分店每个 AI 和整体的 Token 调用量。";
+        ? t("当前看管辖区域用量。切到某个分店后，查询范围与该店经理相同。")
+        : t("可查看本分店每个 AI 和整体的 Token 调用量。");
 
   const entries: TokenUsageEntry[] = [
     {
       id: "ais",
-      title: "各 AI 用量",
-      subtitle: data ? `共 ${data.ai_count ?? 0} 个 AI · 按用量从高到低` : "按用量从高到低",
+      title: t("各 AI 用量"),
+      subtitle: data
+        ? t("共 {n} 个 AI · 按用量从高到低", { n: data.ai_count ?? 0 })
+        : t("按用量从高到低"),
       open: () => push("ais"),
     },
     ...(view === "branch"
@@ -295,15 +303,17 @@ export function useTokenUsagePage(session: Session, activeRegion = "all"): Token
       : [
           {
             id: "branches" as const,
-            title: "分店用量",
-            subtitle: data ? `共 ${data.branch_count ?? 0} 家分店 · 按用量从高到低` : "按用量从高到低",
+            title: t("分店用量"),
+            subtitle: data
+              ? t("共 {n} 家分店 · 按用量从高到低", { n: data.branch_count ?? 0 })
+              : t("按用量从高到低"),
             open: () => push("branches"),
           },
         ]),
     {
       id: "history",
-      title: "历史记录",
-      subtitle: "按日历查每天的调用明细",
+      title: t("历史记录"),
+      subtitle: t("按日历查每天的调用明细"),
       open: () => openHistory(null),
     },
   ];
@@ -312,7 +322,7 @@ export function useTokenUsagePage(session: Session, activeRegion = "all"): Token
     id: row.ai_instance_id,
     rank: (ais.data!.page - 1) * ais.data!.page_size + index + 1,
     title: row.ai_name,
-    subtitle: [row.ai_kind_label ?? "AI", view === "branch" ? "" : row.branch_name ?? "", `${row.call_count} 次`]
+    subtitle: [row.ai_kind_label ?? "AI", view === "branch" ? "" : row.branch_name ?? "", callsText(row.call_count)]
       .filter(Boolean)
       .join(" · "),
     tokensText: formatTokens(row.total_tokens),
@@ -324,7 +334,9 @@ export function useTokenUsagePage(session: Session, activeRegion = "all"): Token
     id: row.id,
     rank: (branches.data!.page - 1) * branches.data!.page_size + index + 1,
     title: row.name,
-    subtitle: row.is_layer ? `${row.call_count} 次 · 不属于具体分店（多为知识整理）` : `${row.call_count} 次`,
+    subtitle: row.is_layer
+      ? t("{n} 次 · 不属于具体分店（多为知识整理）", { n: row.call_count })
+      : callsText(row.call_count),
     tokensText: formatTokens(row.total_tokens),
     shareText: shareText(row.total_tokens),
     open:
@@ -333,69 +345,84 @@ export function useTokenUsagePage(session: Session, activeRegion = "all"): Token
         : null,
   }));
 
-  const listHint = `${periodLabel}${data?.query?.classified ? ` · ${data.query.classified}` : ""} · 点一行查看它的历史明细`;
+  const listHint = [periodLabel, data?.query?.classified, t("点一行查看它的历史明细")].filter(Boolean).join(" · ");
 
   const screenTitle =
-    screen === "ais" ? "各 AI 用量" : screen === "branches" ? "分店用量" : screen === "history" ? "历史记录" : "Token 用量";
+    screen === "ais"
+      ? t("各 AI 用量")
+      : screen === "branches"
+        ? t("分店用量")
+        : screen === "history"
+          ? t("历史记录")
+          : t("Token 用量");
+  const scopeLabel = data?.scope?.label;
 
   return {
     screen,
     back: () => setStack((cur) => (cur.length > 1 ? cur.slice(0, -1) : cur)),
-    backText: stack.length > 2 ? `← 返回${stack[stack.length - 2] === "ais" ? "各 AI 用量" : "分店用量"}` : "← 返回用量概览",
+    backText:
+      stack.length > 2
+        ? stack[stack.length - 2] === "ais"
+          ? t("← 返回各 AI 用量")
+          : t("← 返回分店用量")
+        : t("← 返回用量概览"),
     title: screenTitle,
-    description: `${data?.scope?.label ?? ""}。${description}`.replace(/^。/, ""),
+    description: scopeLabel ? t("{scope}。{text}", { scope: scopeLabel, text: description }) : description,
     loading,
     error,
     query,
     setQuery,
     classifiedHint: data?.query?.classified ?? null,
-    periods: PERIODS.map((item) => ({ ...item, active: item.id === period })),
+    periods: PERIODS.map((item) => ({ id: item.id, label: t(item.label), active: item.id === period })),
     setPeriod,
-    kindChips: TOKEN_KIND_CHIPS.map((item) => ({ ...item, active: item.id === kind })),
+    kindChips: tokenChipsView(TOKEN_KIND_CHIPS, kind),
     setKind,
-    purposeChips: TOKEN_PURPOSE_CHIPS.map((item) => ({ ...item, active: item.id === purpose })),
+    purposeChips: tokenChipsView(TOKEN_PURPOSE_CHIPS, purpose),
     setPurpose,
     stats: [
-      { label: "总量", value: statValue(totals?.total_tokens) },
-      { label: "平均一天", value: statValue(totals?.avg_per_day) },
-      { label: "一周消耗", value: statValue(totals?.week_tokens) },
-      { label: "平均一周", value: statValue(totals?.avg_per_week) },
-      { label: "一月消耗", value: statValue(totals?.month_tokens) },
-      { label: "平均一月", value: statValue(totals?.avg_per_month) },
-      { label: "一年消耗", value: statValue(totals?.year_tokens) },
-      { label: "平均一年", value: statValue(totals?.avg_per_year) },
+      { label: t("总量"), value: statValue(totals?.total_tokens) },
+      { label: t("平均一天"), value: statValue(totals?.avg_per_day) },
+      { label: t("一周消耗"), value: statValue(totals?.week_tokens) },
+      { label: t("平均一周"), value: statValue(totals?.avg_per_week) },
+      { label: t("一月消耗"), value: statValue(totals?.month_tokens) },
+      { label: t("平均一月"), value: statValue(totals?.avg_per_month) },
+      { label: t("一年消耗"), value: statValue(totals?.year_tokens) },
+      { label: t("平均一年"), value: statValue(totals?.avg_per_year) },
     ],
     entries,
     unassignedText:
       (data?.without_ai?.call_count ?? 0) > 0
-        ? `未挂到具体 AI · ${formatTokens(data?.without_ai?.total_tokens)} · ${data?.without_ai?.call_count} 次（多为知识整理）`
+        ? t("未挂到具体 AI · {tokens} · {n} 次（多为知识整理）", {
+            tokens: formatTokens(data?.without_ai?.total_tokens),
+            n: data?.without_ai?.call_count ?? 0,
+          })
         : null,
     purposeRows: (data?.by_purpose ?? []).map((row) => ({
       id: row.purpose,
       title: row.label,
-      tokensText: `${formatTokens(row.total_tokens)} · ${row.call_count} 次`,
+      tokensText: `${formatTokens(row.total_tokens)} · ${callsText(row.call_count)}`,
     })),
     kindRows: (data?.by_kind ?? []).map((row) => ({
       id: row.kind,
       title: row.label,
-      tokensText: `${formatTokens(row.total_tokens)} · ${row.call_count} 次`,
+      tokensText: `${formatTokens(row.total_tokens)} · ${callsText(row.call_count)}`,
     })),
     aiList: {
-      title: "各 AI 用量",
+      title: t("各 AI 用量"),
       hint: listHint,
       rows: aiRows,
       loading: ais.loading,
       error: ais.error,
-      emptyText: !ais.loading && ais.data && ais.data.total === 0 ? "没有符合条件的 AI。" : null,
+      emptyText: !ais.loading && ais.data && ais.data.total === 0 ? t("没有符合条件的 AI。") : null,
       pager: aiPager,
     },
     branchList: {
-      title: "分店用量",
+      title: t("分店用量"),
       hint: listHint,
       rows: branchRows,
       loading: branches.loading,
       error: branches.error,
-      emptyText: !branches.loading && branches.data && branches.data.total === 0 ? "没有可查看的分店。" : null,
+      emptyText: !branches.loading && branches.data && branches.data.total === 0 ? t("没有可查看的分店。") : null,
       pager: branchPager,
     },
     history,

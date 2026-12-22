@@ -1,5 +1,5 @@
 import { Pressable, Text, View } from "react-native";
-import { useOrgPage, type Session } from "@hotel/client-core";
+import { t, useOrgPage, type Session } from "@hotel/client-core";
 import { HotelAccountsPanel } from "./HotelAccountsPanel";
 import { OrgAccountListPage } from "./OrgAccountListPage";
 import { OrgCreatePage } from "./OrgCreatePage";
@@ -38,18 +38,18 @@ export function OrgPage(props: { session: Session; activeRegion?: string }) {
 
   return (
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>组织与账号</Text>
+      <Text style={styles.cardTitle}>{t("组织与账号")}</Text>
       <Text style={styles.muted}>{scope.headline}</Text>
       <Pressable style={styles.settingsItem} onPress={openList}>
         <View>
-          <Text style={styles.settingsItemTitle}>账号列表</Text>
+          <Text style={styles.settingsItemTitle}>{t("账号列表")}</Text>
           <Text style={styles.muted}>{scope.listHint}</Text>
         </View>
         <Text style={styles.muted}>›</Text>
       </Pressable>
       <Pressable style={styles.settingsItem} onPress={openCreate}>
         <View>
-          <Text style={styles.settingsItemTitle}>生成账号</Text>
+          <Text style={styles.settingsItemTitle}>{t("生成账号")}</Text>
           <Text style={styles.muted}>{scope.createHint}</Text>
         </View>
         <Text style={styles.muted}>›</Text>

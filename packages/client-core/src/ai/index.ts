@@ -6,6 +6,7 @@ export {
   avatarLetter,
   buildNotices,
   STATUS_HINT,
+  statusHint,
   subtitleFor,
   welcomeFor,
   type ChatTurn,

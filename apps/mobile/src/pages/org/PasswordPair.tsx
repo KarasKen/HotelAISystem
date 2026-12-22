@@ -1,14 +1,15 @@
 import { Pressable, Text, TextInput } from "react-native";
-import type { PasswordFieldsState } from "@hotel/client-core";
+import { t, type PasswordFieldsState } from "@hotel/client-core";
 import { Field } from "./Field";
 import { orgStyles as styles } from "./orgStyles";
 
 /** 创建账号时的「初始密码 + 确认密码 + 显示/隐藏」。逻辑在 usePasswordFields。 */
 export function PasswordPair(props: { fields: PasswordFieldsState; label?: string }) {
-  const { fields, label = "初始密码" } = props;
+  const { fields } = props;
+  const label = props.label ?? t("初始密码");
   return (
     <>
-      <Field label={`${label}（至少 6 位）`}>
+      <Field label={t("{label}（至少 6 位）", { label })}>
         <TextInput
           style={styles.input}
           value={fields.password}
@@ -18,7 +19,7 @@ export function PasswordPair(props: { fields: PasswordFieldsState; label?: strin
           autoCorrect={false}
         />
       </Field>
-      <Field label="确认密码">
+      <Field label={t("确认密码")}>
         <TextInput
           style={styles.input}
           value={fields.confirmPassword}
@@ -26,7 +27,7 @@ export function PasswordPair(props: { fields: PasswordFieldsState; label?: strin
           secureTextEntry={!fields.visible}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholder="再输入一次初始密码"
+          placeholder={t("再输入一次初始密码")}
         />
       </Field>
       <Pressable onPress={fields.toggleVisible}>

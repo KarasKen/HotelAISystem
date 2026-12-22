@@ -1,5 +1,5 @@
 import { Pressable, Text, TextInput, View } from "react-native";
-import { KNOWLEDGE_FILE_ACCEPT, useHotelKnowledge, useServicePolicy, type Session } from "@hotel/client-core";
+import { KNOWLEDGE_FILE_ACCEPT, t, useHotelKnowledge, useServicePolicy, type Session } from "@hotel/client-core";
 import { miscStyles as s } from "./miscStyles";
 
 const KIND_COLOR = {
@@ -10,7 +10,7 @@ const KIND_COLOR = {
 
 function pickKnowledgeFile(onReady: (name: string, dataUrl: string) => void, onError: (message: string) => void) {
   if (typeof document === "undefined") {
-    onError("当前环境请先用粘贴文本或网页链接");
+    onError(t("当前环境请先用粘贴文本或网页链接"));
     return;
   }
   const input = document.createElement("input");
@@ -20,16 +20,16 @@ function pickKnowledgeFile(onReady: (name: string, dataUrl: string) => void, onE
     const file = input.files?.[0];
     if (!file) return;
     if (file.size > 6 * 1024 * 1024) {
-      onError("文件请小于 6MB");
+      onError(t("文件请小于 6MB"));
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === "string" ? reader.result : "";
-      if (!result) onError("文件读取失败");
+      if (!result) onError(t("文件读取失败"));
       else onReady(file.name, result);
     };
-    reader.onerror = () => onError("文件读取失败");
+    reader.onerror = () => onError(t("文件读取失败"));
     reader.readAsDataURL(file);
   };
   input.click();
@@ -42,14 +42,16 @@ function HotelKnowledgePanel(props: { session: Session; activeRegion?: string | 
       <Text style={s.sectionTitle}>{kb.title}</Text>
       <Text style={s.muted}>{kb.hint}</Text>
       {kb.canCompose ? (
-        <Text style={s.muted}>每次整理生成一条记录。可上传文本、图片、PDF、Word、Excel、PPT、思维导图，或填网页链接。</Text>
+        <Text style={s.muted}>
+          {t("每次整理生成一条记录。可上传文本、图片、PDF、Word、Excel、PPT、思维导图，或填网页链接。")}
+        </Text>
       ) : null}
       {kb.canCompose ? (
         <Pressable
           style={s.buttonGhost}
           onPress={() => pickKnowledgeFile(kb.setFile, () => undefined)}
         >
-          <Text style={s.buttonGhostText}>{kb.fileName ? `已选 ${kb.fileName}` : "上传文件"}</Text>
+          <Text style={s.buttonGhostText}>{kb.fileName ? t("已选 {name}", { name: kb.fileName }) : t("上传文件")}</Text>
         </Pressable>
       ) : null}
       {kb.error ? <Text style={s.error}>{kb.error}</Text> : null}
@@ -60,13 +62,13 @@ function HotelKnowledgePanel(props: { session: Session; activeRegion?: string | 
         style={[s.input, { minHeight: 96 }]}
         multiline
         value={kb.text}
-        placeholder="粘贴酒店介绍、特色，或客人常问问题的答案"
+        placeholder={t("粘贴酒店介绍、特色，或客人常问问题的答案")}
         onChangeText={kb.setText}
       />
       <TextInput
         style={s.input}
         value={kb.url}
-        placeholder="网页链接 https://"
+        placeholder={t("网页链接 https://")}
         autoCapitalize="none"
         onChangeText={kb.setUrl}
       />
@@ -75,25 +77,25 @@ function HotelKnowledgePanel(props: { session: Session; activeRegion?: string | 
         disabled={!kb.canSubmit}
         onPress={() => void kb.submit()}
       >
-        <Text style={s.buttonGhostText}>{kb.busy ? "整理中…" : "整理进知识库"}</Text>
+        <Text style={s.buttonGhostText}>{kb.busy ? t("整理中…") : t("整理进知识库")}</Text>
       </Pressable>
       </>
       ) : null}
-      <Text style={s.sectionTitle}>生成记录</Text>
-      {kb.records.length === 0 ? <Text style={s.muted}>还没有生成记录。</Text> : null}
+      <Text style={s.sectionTitle}>{t("生成记录")}</Text>
+      {kb.records.length === 0 ? <Text style={s.muted}>{t("还没有生成记录。")}</Text> : null}
       {kb.records.map((record) => (
         <View key={record.id} style={{ gap: 4 }}>
           <Pressable onPress={() => void kb.openSource(record.id)}>
             <Text style={s.settingsItemTitle}>{record.timeText}</Text>
             <Text style={s.muted}>
               {record.scopeText ? `${record.scopeText} · ` : ""}
-              {record.fileLabel ? `文件：${record.fileLabel}` : record.title}
+              {record.fileLabel ? t("文件：{name}", { name: record.fileLabel }) : record.title}
             </Text>
             <Text style={s.muted}>{record.summary}</Text>
           </Pressable>
           {record.can_delete ? (
             <Pressable onPress={() => void kb.removeSource(record.id)}>
-              <Text style={s.link}>删除</Text>
+              <Text style={s.link}>{t("删除")}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -101,19 +103,21 @@ function HotelKnowledgePanel(props: { session: Session; activeRegion?: string | 
       {kb.preview ? (
         <View style={{ gap: 6 }}>
           <Pressable onPress={kb.closePreview}>
-            <Text style={s.link}>← 返回记录列表</Text>
+            <Text style={s.link}>{t("← 返回记录列表")}</Text>
           </Pressable>
           <Text style={s.sectionTitle}>{kb.preview.timeText}</Text>
-          {kb.preview.fileName ? <Text style={s.muted}>文件：{kb.preview.fileName}</Text> : null}
+          {kb.preview.fileName ? (
+            <Text style={s.muted}>{t("文件：{name}", { name: kb.preview.fileName })}</Text>
+          ) : null}
           {kb.preview.text ? <Text style={s.muted}>{kb.preview.text}</Text> : null}
-          <Text style={s.sectionTitle}>这次产出的知识点</Text>
-          {kb.preview.facts.length === 0 ? <Text style={s.muted}>这条记录没有留下知识点。</Text> : null}
+          <Text style={s.sectionTitle}>{t("这次产出的知识点")}</Text>
+          {kb.preview.facts.length === 0 ? <Text style={s.muted}>{t("这条记录没有留下知识点。")}</Text> : null}
           {kb.preview.facts.map((fact) => (
             <Text key={fact.id} style={s.muted}>{fact.line}</Text>
           ))}
           {kb.preview.canDelete ? (
             <Pressable onPress={() => void kb.removeSource(kb.preview!.id)}>
-              <Text style={s.link}>删除这条记录</Text>
+              <Text style={s.link}>{t("删除这条记录")}</Text>
             </Pressable>
           ) : null}
         </View>

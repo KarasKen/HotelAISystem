@@ -1,4 +1,14 @@
-import { aiRoleLabel, avatarText, formatDateTime, formatTime, roleLabel, serviceLabel, statusLabel } from "../labels";
+import { t, tk } from "../i18n";
+import {
+  aiRoleLabel,
+  avatarText,
+  formatDateTime,
+  formatTime,
+  roleLabel,
+  serviceLabel,
+  statusLabel,
+  systemText,
+} from "../labels";
 import type {
   ChatPerson,
   ChatTask,
@@ -14,15 +24,15 @@ import type {
 export const TASK_PAGE_SIZE = 10;
 
 export const TASK_FILTERS: ReadonlyArray<{ value: ChatTaskFilter; label: string }> = [
-  { value: "all", label: "进行中" },
-  { value: "pending_accept", label: "待接单" },
-  { value: "in_service", label: "服务中" },
-  { value: "manual_handle", label: "人工处理" },
-  { value: "completed_library", label: "已完成库" },
-  { value: "recycle", label: "回收站" },
+  { value: "all", label: tk("进行中") },
+  { value: "pending_accept", label: tk("待接单") },
+  { value: "in_service", label: tk("服务中") },
+  { value: "manual_handle", label: tk("人工处理") },
+  { value: "completed_library", label: tk("已完成库") },
+  { value: "recycle", label: tk("回收站") },
 ];
 
-export const RECYCLE_HINT = "退房后未完成任务与对客聊天在此只读留存，满一个月自动清除。";
+export const RECYCLE_HINT = tk("退房后未完成任务与对客聊天在此只读留存，满一个月自动清除。");
 
 export function newId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
@@ -94,6 +104,7 @@ export function findPeerPerson(
 export function sessionInRegion(item: ChatInboxSession, region: string, people: ChatPerson[]): boolean {
   if (region === "all") return true;
   if (item.kind === "group") {
+    // i18n-ignore 与服务端群名比较
     if (item.title === "全员群" || item.title === "经理群" || item.title === "副总群") return false;
     return item.branch_id === region;
   }
@@ -120,16 +131,16 @@ export function sessionRowView(item: ChatInboxSession, pinnedKeys: string[]): Ch
   return {
     key: item.session_key,
     session: item,
-    title: item.title,
+    title: systemText(item.title),
     isGroup,
     isAi: isAiSession(item),
-    avatarText: isGroup ? "群" : avatarText(item.title),
+    avatarText: isGroup ? t("群") : avatarText(item.title),
     avatarId: isGroup ? null : (item.avatar_id ?? null),
     roleClass: isGroup ? "group" : roleClass(item.role),
     closed: isStayClosedAi(item),
     pinned: userPinned || item.pinned,
     userPinned,
-    preview: previewSessionMessage(item),
+    preview: systemText(previewSessionMessage(item)),
     timeLabel: formatTime(item.last_message_at),
     unread: item.unread_count,
     unreadLabel: badgeLabel(item.unread_count),
@@ -138,7 +149,7 @@ export function sessionRowView(item: ChatInboxSession, pinnedKeys: string[]): Ch
 
 export function matchSessionKeyword(item: ChatInboxSession, keyword: string): boolean {
   if (!keyword) return true;
-  return [item.title, item.subtitle, item.last_message, item.branch_name ?? ""]
+  return [item.title, systemText(item.title), item.subtitle, item.last_message, systemText(item.last_message), item.branch_name ?? ""]
     .join(" ")
     .toLowerCase()
     .includes(keyword);
@@ -154,11 +165,12 @@ export function sortSessionRows(rows: ChatSessionRowView[]): ChatSessionRowView[
 }
 
 export function personSubtitle(person: ChatPerson): string {
-  const base =
+  const parts =
     person.kind === "ai"
-      ? `${aiRoleLabel(person.ai_kind)}${person.stay_open === false ? " · 未开放" : ""}`
-      : roleLabel(person.role);
-  return `${base}${person.branch_name ? ` · ${person.branch_name}` : ""}`;
+      ? [aiRoleLabel(person.ai_kind), person.stay_open === false ? t("未开放") : ""]
+      : [roleLabel(person.role)];
+  if (person.branch_name) parts.push(person.branch_name);
+  return parts.filter(Boolean).join(" · ");
 }
 
 export function personRowView(person: ChatPerson): ChatPersonRowView {
@@ -200,11 +212,11 @@ export function taskRowView(task: ChatTask, canAct: boolean): ChatTaskRowView {
     aiName,
     aiAvatar: avatarText(aiName || "AI"),
     aiAvatarId: task.source_ai_avatar_id ?? null,
-    aiTitle: aiName || "未记录来源 AI",
+    aiTitle: aiName || t("未记录来源 AI"),
     roomNumber: room,
     roomBadge: room || "—",
-    roomLabel: room ? "房间" : "未绑房",
-    roomTitle: room ? `房间 ${room}` : "未绑定房间",
+    roomLabel: room ? t("房间") : t("未绑房"),
+    roomTitle: room ? t("房间 {room}", { room }) : t("未绑定房间"),
     roomMissing: !room,
     canAct,
   };
@@ -213,10 +225,10 @@ export function taskRowView(task: ChatTask, canAct: boolean): ChatTaskRowView {
 export function recycleChatView(row: ChatRecycleChat): ChatRecycleChatView {
   return {
     id: row.id,
-    roomText: row.room_number?.trim() ? `房 ${row.room_number.trim()}` : "",
+    roomText: row.room_number?.trim() ? t("房 {room}", { room: row.room_number.trim() }) : "",
     timeLabel: row.recycled_at ? formatDateTime(row.recycled_at) : "",
     branchName: row.branch_name ?? "",
-    previewText: row.preview.map((item) => item.body).join(" / ") || "（无预览）",
+    previewText: row.preview.map((item) => item.body).join(" / ") || t("（无预览）"),
   };
 }
 
@@ -228,5 +240,9 @@ export function clampPage(raw: number | string, pageCount: number): number | nul
 }
 
 export function completedLibraryHint(role: string, canPurge: boolean): string {
-  return `已完成任务进入历史库便于统计。${role === "staff" ? "员工仅可见近一个月。" : ""}${canPurge ? "老板可清除。" : ""}`;
+  const staff = role === "staff";
+  if (staff && canPurge) return t("已完成任务进入历史库便于统计。员工仅可见近一个月。老板可清除。");
+  if (staff) return t("已完成任务进入历史库便于统计。员工仅可见近一个月。");
+  if (canPurge) return t("已完成任务进入历史库便于统计。老板可清除。");
+  return t("已完成任务进入历史库便于统计。");
 }

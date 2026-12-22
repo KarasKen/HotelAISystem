@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi } from "../../client";
 import { useDraftState } from "../../drafts";
+import { t } from "../../i18n";
 import type { Session } from "../../session";
 import { useAiVoicePicker } from "./useAiVoicePicker";
 import { usePasswordFields } from "./usePasswordFields";
@@ -13,6 +14,7 @@ import {
   ORG_EMPTY_AI_PROFILE,
   orgAiProfileError,
   orgBranchCreateSuccessText,
+  orgLocalizedOptions,
   type OrgAiProfileForm,
   type OrgBranchAiKind,
   type OrgBranchCreateRole,
@@ -102,7 +104,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
     setMessage(null);
     const targetBranch = isOwnerBranch ? lockedBranchId || branchId : session.branchId;
     if (!targetBranch) {
-      setError("请先选择分店");
+      setError(t("请先选择分店"));
       return;
     }
     const passwordError = passwordFields.validate();
@@ -152,7 +154,7 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
       setMessage(orgBranchCreateSuccessText(role, aiKind));
       onChanged?.();
     } catch (err) {
-      setError(errorMessage(err, "创建失败"));
+      setError(errorMessage(err, t("创建失败")));
     } finally {
       setBusy(false);
     }
@@ -176,29 +178,29 @@ export function useOrgBranchCreate(session: Session, options: UseOrgBranchCreate
 
   const description = isOwnerBranch
     ? lockedBranchId
-      ? "当前分店模式下可生成本店服务员、前台与三类 AI（客房 / 前台接待 / 播报）。"
-      : "请先选择分店，再生成服务员、前台与三类 AI。"
-    : "酒店经理在本店生成服务员、前台与 AI 账号。登录时需要填写酒店 ID。";
+      ? t("当前分店模式下可生成本店服务员、前台与三类 AI（客房 / 前台接待 / 播报）。")
+      : t("请先选择分店，再生成服务员、前台与三类 AI。")
+    : t("酒店经理在本店生成服务员、前台与 AI 账号。登录时需要填写酒店 ID。");
 
   return {
-    title: "生成本店账号",
+    title: t("生成本店账号"),
     description,
     showBranchPicker,
     branches,
     branchId,
     setBranchId,
-    roleOptions: ORG_BRANCH_CREATE_ROLE_OPTIONS,
+    roleOptions: orgLocalizedOptions(ORG_BRANCH_CREATE_ROLE_OPTIONS),
     role,
     setRole,
     showAiOptions: role === "ai",
-    aiKindOptions: ORG_BRANCH_AI_KIND_OPTIONS,
+    aiKindOptions: orgLocalizedOptions(ORG_BRANCH_AI_KIND_OPTIONS),
     aiKind,
     setAiKind,
     voiceSpeaker,
     setVoiceSpeaker,
     voicePicker,
     avatar,
-    genderOptions: ORG_AI_GENDER_OPTIONS,
+    genderOptions: orgLocalizedOptions(ORG_AI_GENDER_OPTIONS),
     aiProfile,
     /** 客房 AI 才需要房间号 */
     showRoomNumber: role === "ai" && aiKind === "room",

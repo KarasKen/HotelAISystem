@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { useDraftState } from "../../drafts";
+import { t } from "../../i18n";
 import { orgPasswordError } from "./orgRules";
 
 /**
@@ -25,12 +26,12 @@ export function usePasswordFields(draftKey: string) {
     setConfirmPassword,
     visible,
     toggleVisible,
-    toggleLabel: visible ? "隐藏密码" : "显示密码",
+    toggleLabel: visible ? t("隐藏密码") : t("显示密码"),
     /** 提交前校验：长度 + 两次一致；通过返回 null */
     validate: () => orgPasswordError(password, confirmPassword),
     /** 输入中的即时提示：确认框已有内容且与密码不一致 */
     liveHint:
-      confirmPassword.length > 0 && password !== confirmPassword ? "两次输入的密码不一致" : null,
+      confirmPassword.length > 0 && password !== confirmPassword ? t("两次输入的密码不一致") : null,
     clear,
   };
 }

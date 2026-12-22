@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, isAbortError, useApi, useHotelClient } from "../client";
+import { t } from "../i18n";
 import { useAccountRealtime } from "../realtime";
 import type { Session } from "../session";
 import {
@@ -21,6 +22,7 @@ import {
   CLOSED_STAY_SUBTITLE,
   CLOSED_STAY_WELCOME,
   isTrivialUtterance,
+  markInterrupted,
   MIC_METER_HINT,
   replyFromDone,
   subtitleFor,
@@ -40,9 +42,14 @@ export type UseGuestAiOptions = {
 
 type SpeakerHandle = Awaited<ReturnType<typeof createStreamingSpeaker>>;
 
+/** 错误提示的来源：麦克风设备/权限、语音通道；用于按来源自动清除，不看文案 */
+type ErrorKind = "mic" | "voice" | "other";
+
 /** 听到的字就是正在播的那句，不当成客人开口。 */
 function isPlaybackEcho(heard: string, spoken: string): boolean {
+  // i18n-ignore 标点集合是比对逻辑
   const a = heard.replace(/[\s，。！？、,.!?]/g, "");
+  // i18n-ignore
   const b = spoken.replace(/[\s，。！？、,.!?]/g, "");
   if (a.length < 4 || b.length < 4) return false;
   if (b.includes(a)) return true;
@@ -83,7 +90,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     {
       id: "welcome",
       role: "ai",
-      body: stayClosed ? CLOSED_STAY_WELCOME : welcomeFor(aiKind, isGuest),
+      body: stayClosed ? t(CLOSED_STAY_WELCOME) : welcomeFor(aiKind, isGuest),
       createdAt: new Date().toISOString(),
     },
   ]);
@@ -95,8 +102,22 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const [speaking, setSpeaking] = useState(false);
   const [micDeviceLabel, setMicDeviceLabel] = useState("");
   const [micLevel, setMicLevel] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorText] = useState<string | null>(null);
   const [noticeIndex, setNoticeIndex] = useState(0);
+  const errorKindRef = useRef<ErrorKind | null>(null);
+
+  function setError(message: string | null, kind: ErrorKind = "other") {
+    errorKindRef.current = message ? kind : null;
+    setErrorText(message);
+  }
+
+  /** 只清掉指定来源的错误，其他错误保留 */
+  function clearErrorOf(...kinds: ErrorKind[]) {
+    const kind = errorKindRef.current;
+    if (!kind || !kinds.includes(kind)) return;
+    errorKindRef.current = null;
+    setErrorText(null);
+  }
 
   const micRef = useRef<PcmMicStreamer | null>(null);
   const asrRef = useRef<PreparedAsrSession | null>(null);
@@ -187,7 +208,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     setMicLevel(level01);
     if (!heardEnergyRef.current && level01 >= 0.02) {
       heardEnergyRef.current = true;
-      setError((prev) => (prev && /几乎无声|允许麦克风|声级计|系统当前/.test(prev) ? null : prev));
+      // 已有声音：之前的「几乎无声 / 麦克风未授权」类提示作废
+      clearErrorOf("mic");
     }
   }
 
@@ -286,7 +308,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
             }
             asrRef.current = null;
             if (voiceInputOnRef.current) {
-              setError(lostErr.message || "语音识别中断，正在重连…");
+              setError(lostErr.message || t("语音识别中断，正在重连…"), "voice");
             }
             setTimeout(() => {
               if (!cancelled && asrBootGenRef.current === bootGen) void bootAsr();
@@ -303,12 +325,13 @@ export function useGuestAi(opts: UseGuestAiOptions) {
         voiceInputOnRef.current = false;
         setVoiceInputOn(false);
         setAsrReady(true);
-        setError((prev) => (prev && /语音|识别|麦克风/.test(prev) ? null : prev));
+        // 识别通道就绪：语音/麦克风相关的旧提示作废
+        clearErrorOf("voice", "mic");
       } catch (err) {
         if (cancelled || asrBootGenRef.current !== bootGen) return;
         setAsrReady(false);
         asrRef.current = null;
-        setError(errorMessage(err, "语音服务预连接失败"));
+        setError(errorMessage(err, t("语音服务预连接失败")), "voice");
         setTimeout(() => {
           if (!cancelled && asrBootGenRef.current === bootGen) void bootAsr();
         }, 2_000);
@@ -320,7 +343,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     void primeMicrophoneAccess().then(async (state) => {
       if (cancelled) return;
       if (state === "denied") {
-        setError("麦克风已被拒绝，请在地址栏锁头允许后重试开麦");
+        setError(t("麦克风已被拒绝，请在地址栏锁头允许后重试开麦"), "mic");
         return;
       }
       // 开房就把设备拉起来。权限查询不到也直接要麦，不拖到第一次开麦
@@ -532,7 +555,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
         {
           id: "welcome",
           role: "ai",
-          body: CLOSED_STAY_WELCOME,
+          body: t(CLOSED_STAY_WELCOME),
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -564,13 +587,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     speakingTextRef.current = "";
     setSpeaking(false);
     if (reason === "barge" && turnId) {
-      setTurns((rows) =>
-        rows.map((row) =>
-          row.id === turnId && !row.body.includes("已打断")
-            ? { ...row, body: `${row.body.replace(/…$/, "").trim() || "好的"}（已打断）` }
-            : row,
-        ),
-      );
+      setTurns((rows) => rows.map((row) => (row.id === turnId ? markInterrupted(row) : row)));
     }
   }
 
@@ -594,7 +611,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     setTurns((rows) => [
       ...rows,
       { id: `g-${Date.now()}`, role: "guest", body: content, createdAt: nowIso },
-      { id: thinkingId, role: "ai", body: "稍等，正在安排…", createdAt: nowIso },
+      { id: thinkingId, role: "ai", body: t("稍等，正在安排…"), createdAt: nowIso },
     ]);
     setText("");
     const abort = new AbortController();
@@ -650,7 +667,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       });
       if (abort.signal.aborted) return;
       if (outcome.error) throw new Error(outcome.error);
-      if (!outcome.done) throw new Error("流式响应未完成");
+      if (!outcome.done) throw new Error(t("流式响应未完成"));
       streamingRef.current = false;
       void loadHistory(() => false).catch(() => undefined);
       const reply = replyFromDone(outcome.done);
@@ -694,7 +711,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       } else {
         speaker?.abort();
         setTurns((rows) => rows.filter((row) => row.id !== thinkingId));
-        setError(errorMessage(err, "发送失败"));
+        setError(errorMessage(err, t("发送失败")));
       }
     } finally {
       if (playback) stopPlayback(playback);
@@ -748,7 +765,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
 
     const asr = asrRef.current;
     if (!asr || !asrReady) {
-      setError("语音服务还在接通，请稍后再开麦");
+      setError(t("语音服务还在接通，请稍后再开麦"), "voice");
       return;
     }
 
@@ -763,9 +780,13 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     heardEnergyRef.current = false;
     const hearWatch = setTimeout(() => {
       if (voiceInputOnRef.current && !heardEnergyRef.current) {
-        const name = micRef.current?.deviceLabel || "未知设备";
+        const name = micRef.current?.deviceLabel || t("未知设备");
         setError(
-          `当前跟到的是「${name}」，但几乎无声。请对照系统「声音 → 输入」是否同一只麦，并确认地址栏已允许麦克风`,
+          t(
+            "当前跟到的是「{name}」，但几乎无声。请对照系统「声音 → 输入」是否同一只麦，并确认地址栏已允许麦克风",
+            { name },
+          ),
+          "mic",
         );
       }
     }, HEAR_WATCH_MS);
@@ -799,7 +820,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       asrRef.current?.setAcceptingMic(false);
       setMicLevel(0);
       setMicDeviceLabel("");
-      setError(errorMessage(err, "无法开启麦克风"));
+      setError(errorMessage(err, t("无法开启麦克风")), "mic");
       await micRef.current?.stop();
       micRef.current = null;
     }
@@ -831,43 +852,43 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const currentNotice = notices[noticeIndex] ?? notices[0] ?? null;
 
   const figureLabel = stayClosed
-    ? "未开放"
+    ? t("未开放")
     : speaking
-      ? "正在说…"
+      ? t("正在说…")
       : voiceInputOn
         ? micDeviceLabel
-          ? `正在听 · ${micDeviceLabel}`
-          : "正在听…"
+          ? t("正在听 · {device}", { device: micDeviceLabel })
+          : t("正在听…")
         : asrReady
-          ? "语音已接通·麦关"
+          ? t("语音已接通·麦关")
           : voiceSupported
-            ? "语音接通中…"
-            : "AI 形象";
+            ? t("语音接通中…")
+            : t("AI 形象");
 
   const placeholder = stayClosed
-    ? "未开放，暂不可输入"
+    ? t("未开放，暂不可输入")
     : voiceInputOn
-      ? "正在听…说完会自动发送"
-      : "直接说需求，例如：送两瓶水";
+      ? t("正在听…说完会自动发送")
+      : t("直接说需求，例如：送两瓶水");
 
-  const micButtonLabel = !asrReady && !voiceInputOn ? "接通中…" : voiceInputOn ? "关麦" : "开麦";
+  const micButtonLabel = !asrReady && !voiceInputOn ? t("接通中…") : voiceInputOn ? t("关麦") : t("开麦");
 
   /** 未开麦时的状态提示（开麦中改显示音量条，见 micInputText / micMeterHint） */
-  const listenHint = voiceInputOn
+  const listenHint = voiceInputOn || stayClosed
     ? null
     : asrReady
-      ? "开房后语音服务已接通，点「开麦」即可说话"
+      ? t("开房后语音服务已接通，点麦克风图标即可说话")
       : voiceSupported
-        ? "正在接通语音服务…"
+        ? t("正在接通语音服务…")
         : null;
 
   return {
     // 头部
     title: session.displayName,
-    subtitle: stayClosed ? CLOSED_STAY_SUBTITLE : subtitleFor(aiKind, isGuest),
+    subtitle: stayClosed ? t(CLOSED_STAY_SUBTITLE) : subtitleFor(aiKind, isGuest),
     avatarLetter: avatarLetter(session.displayName),
     stayClosed,
-    closedBannerText: CLOSED_STAY_BANNER,
+    closedBannerText: t(CLOSED_STAY_BANNER),
     // 对话
     turns,
     text,
@@ -876,6 +897,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     error,
     send,
     sendDisabled: busy || !text.trim() || stayClosed,
+    /** 发送按钮的无障碍标签 */
+    sendLabel: t("发送"),
     placeholder,
     // 公告
     notices,
@@ -887,12 +910,14 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     asrReady,
     voiceEnabled,
     toggleVoiceEnabled: () => setVoiceEnabled((value) => !value),
+    /** 语音播报开关按钮的无障碍标签 */
+    voiceToggleLabel: voiceEnabled ? t("关闭语音播报") : t("开启语音播报"),
     speaking,
     micDeviceLabel,
     micLevel,
     micLevelPercent: Math.round(Math.min(1, micLevel) * 100),
-    micInputText: `跟随系统输入：${micDeviceLabel || "获取中…"}`,
-    micMeterHint: MIC_METER_HINT,
+    micInputText: t("跟随系统输入：{device}", { device: micDeviceLabel || t("获取中…") }),
+    micMeterHint: t(MIC_METER_HINT),
     micDisabled: stayClosed || (!voiceInputOn && !asrReady),
     micButtonLabel,
     listenHint,

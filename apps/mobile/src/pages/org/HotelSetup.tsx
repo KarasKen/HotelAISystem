@@ -1,5 +1,5 @@
 import { Pressable, Text, TextInput } from "react-native";
-import { useOrgHotelSetup, type Session } from "@hotel/client-core";
+import { t, useOrgHotelSetup, type Session } from "@hotel/client-core";
 import { Field } from "./Field";
 import { PasswordPair } from "./PasswordPair";
 import { orgStyles as styles } from "./orgStyles";
@@ -14,13 +14,13 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
 
       {state.isOwner ? (
         <>
-          <Field label="老板姓名">
+          <Field label={t("老板姓名")}>
             <TextInput style={styles.input} value={state.ownerName} onChangeText={state.setOwnerName} />
           </Field>
-          <Field label="酒店名称">
+          <Field label={t("酒店名称")}>
             <TextInput style={styles.input} value={state.hotelTitle} onChangeText={state.setHotelTitle} />
           </Field>
-          <Text style={styles.muted}>酒店 ID（只能查看，不能修改）</Text>
+          <Text style={styles.muted}>{t("酒店 ID（只能查看，不能修改）")}</Text>
           <Text style={styles.hotelId}>{state.hotelIdText}</Text>
           {state.hasHotelId ? (
             <Pressable onPress={() => void state.copyHotelId()}>
@@ -28,14 +28,14 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
             </Pressable>
           ) : null}
           <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.saveProfile()}>
-            <Text style={styles.buttonText}>保存账号设置</Text>
+            <Text style={styles.buttonText}>{t("保存账号设置")}</Text>
           </Pressable>
 
           <Text style={styles.muted}>{state.vpIntro}</Text>
-          <Field label="副总姓名">
+          <Field label={t("副总姓名")}>
             <TextInput style={styles.input} value={state.vpName} onChangeText={state.setVpName} />
           </Field>
-          <Field label="登录账号">
+          <Field label={t("登录账号")}>
             <TextInput
               style={styles.input}
               value={state.vpLogin}
@@ -45,23 +45,23 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
           </Field>
           <PasswordPair fields={state.vpPasswordFields} />
           <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.createVp()}>
-            <Text style={styles.buttonText}>生成副总账号</Text>
+            <Text style={styles.buttonText}>{t("生成副总账号")}</Text>
           </Pressable>
         </>
       ) : null}
 
       <Text style={styles.muted}>{state.managerIntro}</Text>
-      <Field label="分店酒店名称">
+      <Field label={t("分店酒店名称")}>
         <TextInput
           style={styles.input}
           value={state.branchHotelName}
           onChangeText={state.setBranchHotelName}
         />
       </Field>
-      <Field label="酒店经理姓名">
+      <Field label={t("酒店经理姓名")}>
         <TextInput style={styles.input} value={state.managerName} onChangeText={state.setManagerName} />
       </Field>
-      <Field label="登录账号">
+      <Field label={t("登录账号")}>
         <TextInput
           style={styles.input}
           value={state.managerLogin}
@@ -71,7 +71,7 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
       </Field>
       <PasswordPair fields={state.passwordFields} />
       <Pressable style={styles.button} disabled={state.busy} onPress={() => void state.createManager()}>
-        <Text style={styles.buttonText}>生成酒店经理账号</Text>
+        <Text style={styles.buttonText}>{t("生成酒店经理账号")}</Text>
       </Pressable>
 
       {state.message ? <Text>{state.message}</Text> : null}

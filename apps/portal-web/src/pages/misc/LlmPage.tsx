@@ -1,4 +1,4 @@
-import { useLlmPage, type LlmProviderView, type Session } from "@hotel/client-core";
+import { t, useLlmPage, type LlmProviderView, type Session } from "@hotel/client-core";
 
 type LlmState = ReturnType<typeof useLlmPage>;
 
@@ -34,18 +34,18 @@ function ProviderCard(props: { view: LlmProviderView; llm: LlmState }) {
           disabled={view.busy}
           onClick={() => void llm.save(view.provider)}
         >
-          保存
+          {t("保存")}
         </button>
         <button type="button" disabled={view.busy} onClick={() => void llm.saveAsDefault(view.provider)}>
-          设为默认并启用
+          {t("设为默认并启用")}
         </button>
         {view.canProbe ? (
           <>
             <button type="button" disabled={view.busy} onClick={() => void llm.probe(view.provider)}>
-              探测调用
+              {t("探测调用")}
             </button>
             <button type="button" disabled={view.busy} onClick={() => void llm.refreshUsage(view.provider)}>
-              刷新费用
+              {t("刷新费用")}
             </button>
           </>
         ) : null}
@@ -60,7 +60,7 @@ export function LlmPage(props: { session: Session }) {
     <section className="panel">
       <h2>{llm.title}</h2>
       <p className="muted">{llm.intro}</p>
-      {llm.loading ? <p>加载中…</p> : null}
+      {llm.loading ? <p>{t("加载中…")}</p> : null}
       {llm.error ? <p className="error">{llm.error}</p> : null}
       {llm.message ? <p className="muted">{llm.message}</p> : null}
       <div className="form-grid">

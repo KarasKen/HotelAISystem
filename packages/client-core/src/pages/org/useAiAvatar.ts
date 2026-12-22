@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi } from "../../client";
 import { useDraftState } from "../../drafts";
+import { t } from "../../i18n";
 import type { OrgAiGender, OrgAiProfileForm, OrgBranchAiKind } from "./orgRules";
 
 type GenerateResponse = {
@@ -97,11 +98,11 @@ export function useAiAvatar(options: UseAiAvatarOptions) {
       if (res.filled.length > 0) applyProfile(patch);
       setNotice(
         res.filled.length > 0
-          ? "形象已生成；没填的人设项已按描述自动补上，可以直接修改。别忘了保存账号。"
-          : "形象已生成，保存账号后生效。",
+          ? t("形象已生成；没填的人设项已按描述自动补上，可以直接修改。别忘了保存账号。")
+          : t("形象已生成，保存账号后生效。"),
       );
     } catch (err) {
-      setError(errorMessage(err, "形象生成失败"));
+      setError(errorMessage(err, t("形象生成失败")));
     } finally {
       setBusy(false);
     }

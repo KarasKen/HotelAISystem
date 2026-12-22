@@ -1,24 +1,33 @@
 import { useEffect, useState } from "react";
 import { errorMessage, useApi } from "../../client";
+import { intlLocale, t, tk } from "../../i18n";
 import { formatTime } from "../../labels";
 
 export function formatTokens(n: number | undefined): string {
-  return `${Math.round(n ?? 0).toLocaleString("zh-CN")} Token`;
+  return `${Math.round(n ?? 0).toLocaleString(intlLocale())} Token`;
 }
 
 export const TOKEN_KIND_CHIPS = [
-  { id: "", label: "全部类型" },
-  { id: "room", label: "客房 AI" },
-  { id: "front_desk", label: "前台 AI" },
-  { id: "broadcast", label: "播报 AI" },
+  { id: "", label: tk("全部类型") },
+  { id: "room", label: tk("客房 AI") },
+  { id: "front_desk", label: tk("前台 AI") },
+  { id: "broadcast", label: tk("播报 AI") },
 ];
 
 export const TOKEN_PURPOSE_CHIPS = [
-  { id: "", label: "全部用途" },
-  { id: "guest_chat", label: "对客对话" },
-  { id: "staff_judge", label: "任务判断" },
-  { id: "knowledge_graph", label: "知识整理" },
+  { id: "", label: tk("全部用途") },
+  { id: "guest_chat", label: tk("对客对话") },
+  { id: "staff_judge", label: tk("任务判断") },
+  { id: "knowledge_graph", label: tk("知识整理") },
 ];
+
+/** 筛选芯片：翻译 tk() 原文并标出当前选中项 */
+export function tokenChipsView(
+  chips: ReadonlyArray<{ id: string; label: string }>,
+  activeId: string,
+): Array<{ id: string; label: string; active: boolean }> {
+  return chips.map((item) => ({ id: item.id, label: t(item.label), active: item.id === activeId }));
+}
 
 export type TokenUsagePagerState = {
   totalPages: number;
@@ -38,7 +47,8 @@ export function useTokenUsagePager(
   setPage: (page: number) => void,
   total: number,
   pageSize: number,
-  unit: string,
+  /** 总数文案，如 (n) => t("共 {n} 笔", { n }) */
+  totalLabel: (total: number) => string,
 ): TokenUsagePagerState | null {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.min(page, totalPages);
@@ -56,7 +66,7 @@ export function useTokenUsagePager(
   };
   return {
     totalPages,
-    totalText: `共 ${total} ${unit}`,
+    totalText: totalLabel(total),
     pageInput,
     setPageInput,
     goToPage: (raw: string) => {
@@ -71,20 +81,29 @@ export function useTokenUsagePager(
   };
 }
 
-const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const HISTORY_PAGE_SIZE = 20;
-const CALENDAR_HEAD = ["一", "二", "三", "四", "五", "六", "日"];
 const MAX_RANGE_DAYS = 366;
+
+/** 日历表头（周一起）。界面拿它当 React key，窄写法有重复（英文 T/S）时退回短写法 */
+function calendarHead(): string[] {
+  const monday = new Date(2024, 0, 1);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+  const narrow = new Intl.DateTimeFormat(intlLocale(), { weekday: "narrow" });
+  const names = days.map((d) => narrow.format(d));
+  if (new Set(names).size === names.length) return names;
+  const short = new Intl.DateTimeFormat(intlLocale(), { weekday: "short" });
+  return days.map((d) => short.format(d));
+}
 
 type PresetId = "today" | "d7" | "d30" | "month" | "last_month" | "year";
 
 const PRESETS: Array<{ id: PresetId; label: string }> = [
-  { id: "today", label: "今天" },
-  { id: "d7", label: "近7天" },
-  { id: "d30", label: "近30天" },
-  { id: "month", label: "本月" },
-  { id: "last_month", label: "上月" },
-  { id: "year", label: "今年" },
+  { id: "today", label: tk("今天") },
+  { id: "d7", label: tk("近7天") },
+  { id: "d30", label: tk("近30天") },
+  { id: "month", label: tk("本月") },
+  { id: "last_month", label: tk("上月") },
+  { id: "year", label: tk("今年") },
 ];
 
 /** 从 AI / 分店列表点进来时只看该对象 */
@@ -232,10 +251,11 @@ function presetRange(id: PresetId, today: Date): { start: string; end: string } 
 }
 
 function dayTitle(key: string, todayKey: string): string {
-  const d = fromKey(key);
-  const label = `${d.getMonth() + 1}月${d.getDate()}日 周${WEEKDAYS[d.getDay()]}`;
-  if (key === todayKey) return `今天 · ${label}`;
-  if (key === toKey(addDays(fromKey(todayKey), -1))) return `昨天 · ${label}`;
+  const label = new Intl.DateTimeFormat(intlLocale(), { month: "short", day: "numeric", weekday: "short" }).format(
+    fromKey(key),
+  );
+  if (key === todayKey) return t("今天 · {date}", { date: label });
+  if (key === toKey(addDays(fromKey(todayKey), -1))) return t("昨天 · {date}", { date: label });
   return label;
 }
 
@@ -309,7 +329,7 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
         setError(null);
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(errorMessage(err, "历史记录加载失败"));
+        if (!cancelled) setError(errorMessage(err, t("历史记录加载失败")));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -401,7 +421,7 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
       group = {
         key,
         title: dayTitle(key, todayKey),
-        subtotalText: day ? `${formatTokens(day.tokens)} · ${day.calls} 笔` : "",
+        subtotalText: day ? [formatTokens(day.tokens), t("{n} 笔", { n: day.calls })].join(" · ") : "",
         items: [],
       };
       groups.push(group);
@@ -409,19 +429,24 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
     group.items.push({
       id: row.id,
       time: formatTime(row.created_at),
-      title: row.ai_name || row.purpose_label || "调用",
+      title: row.ai_name || row.purpose_label || t("调用"),
       meta: [
         row.purpose_label ?? "",
         row.ai_kind_label ?? "",
         row.branch_name ?? "",
-        `输入 ${row.prompt_tokens ?? 0} / 输出 ${row.completion_tokens ?? 0}`,
-        row.estimated ? "估算" : "",
+        t("输入 {prompt} / 输出 {completion}", {
+          prompt: row.prompt_tokens ?? 0,
+          completion: row.completion_tokens ?? 0,
+        }),
+        row.estimated ? t("估算") : "",
       ].filter(Boolean),
       tokensText: formatTokens(row.total_tokens),
     });
   }
 
-  const pager = useTokenUsagePager(page, setPage, records?.total ?? 0, HISTORY_PAGE_SIZE, "笔");
+  const pager = useTokenUsagePager(page, setPage, records?.total ?? 0, HISTORY_PAGE_SIZE, (n) =>
+    t("共 {n} 笔", { n }),
+  );
   const nowMonth = today.getFullYear() * 12 + today.getMonth();
   const shownMonth = viewMonth.y * 12 + viewMonth.m;
   const ready = Boolean(records) && !error;
@@ -429,19 +454,25 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
   return {
     loading,
     error,
-    targetText: target ? `只看${target.type === "ai" ? " AI" : "分店"}：${target.name}` : null,
+    targetText: target
+      ? target.type === "ai"
+        ? t("只看 AI：{name}", { name: target.name })
+        : t("只看分店：{name}", { name: target.name })
+      : null,
     clearTarget,
     presets: PRESETS.map((item) => {
       const preset = presetRange(item.id, today);
       return {
         id: item.id,
-        label: item.label,
+        label: t(item.label),
         active: !pending && preset.start === range.start && preset.end === range.end,
         apply: () => applyPreset(item.id),
       };
     }),
-    monthTitle: `${viewMonth.y}年${viewMonth.m + 1}月`,
-    weekHead: CALENDAR_HEAD,
+    monthTitle: new Intl.DateTimeFormat(intlLocale(), { year: "numeric", month: "long" }).format(
+      new Date(viewMonth.y, viewMonth.m, 1),
+    ),
+    weekHead: calendarHead(),
     weeks,
     canPrevMonth: shownMonth > nowMonth - 120,
     canNextMonth: shownMonth < nowMonth,
@@ -450,25 +481,28 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
       if (shownMonth >= nowMonth) return;
       setViewMonth(({ y, m }) => (m === 11 ? { y: y + 1, m: 0 } : { y, m: m + 1 }));
     },
-    pickHint: pending ? "再点一天作为另一端，点同一天只看当天" : "点日期只看当天，再点另一天即选出区间",
-    rangeText: range.start === range.end ? range.start : `${range.start} 至 ${range.end}（${spanDays} 天）`,
+    pickHint: pending ? t("再点一天作为另一端，点同一天只看当天") : t("点日期只看当天，再点另一天即选出区间"),
+    rangeText:
+      range.start === range.end
+        ? range.start
+        : t("{start} 至 {end}（{n} 天）", { start: range.start, end: range.end, n: spanDays }),
     summary: [
-      { label: "合计", value: ready ? formatTokens(summary?.total_tokens) : "—" },
-      { label: "笔数", value: ready ? `${summary?.call_count ?? 0} 笔` : "—" },
-      { label: "日均", value: ready ? formatTokens((summary?.total_tokens ?? 0) / spanDays) : "—" },
+      { label: t("合计"), value: ready ? formatTokens(summary?.total_tokens) : "—" },
+      { label: t("笔数"), value: ready ? t("{n} 笔", { n: summary?.call_count ?? 0 }) : "—" },
+      { label: t("日均"), value: ready ? formatTokens((summary?.total_tokens ?? 0) / spanDays) : "—" },
       {
-        label: "输入 / 输出",
+        label: t("输入 / 输出"),
         value: ready
-          ? `${(summary?.prompt_tokens ?? 0).toLocaleString("zh-CN")} / ${(summary?.completion_tokens ?? 0).toLocaleString("zh-CN")}`
+          ? `${(summary?.prompt_tokens ?? 0).toLocaleString(intlLocale())} / ${(summary?.completion_tokens ?? 0).toLocaleString(intlLocale())}`
           : "—",
       },
     ],
-    kindChips: TOKEN_KIND_CHIPS.map((item) => ({ ...item, active: item.id === kind })),
+    kindChips: tokenChipsView(TOKEN_KIND_CHIPS, kind),
     setKind,
-    purposeChips: TOKEN_PURPOSE_CHIPS.map((item) => ({ ...item, active: item.id === purpose })),
+    purposeChips: tokenChipsView(TOKEN_PURPOSE_CHIPS, purpose),
     setPurpose,
     groups,
-    emptyText: !loading && ready && groups.length === 0 ? "这段日期没有调用记录。" : null,
+    emptyText: !loading && ready && groups.length === 0 ? t("这段日期没有调用记录。") : null,
     pager,
     reload: () => setTick((n) => n + 1),
   };

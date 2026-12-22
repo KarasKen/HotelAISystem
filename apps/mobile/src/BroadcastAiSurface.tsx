@@ -1,5 +1,5 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useBroadcastAi, type Session } from "@hotel/client-core";
+import { t, useBroadcastAi, type Session } from "@hotel/client-core";
 
 /**
  * 播报 AI（移动端）：任务列表字段与其它账号看板一致；逻辑全在 client-core 的 useBroadcastAi。
@@ -16,17 +16,17 @@ export function BroadcastAiSurface(props: { session: Session; onLogout: () => vo
         </View>
         <View style={styles.headActions}>
           <Pressable onPress={ai.toggleVoiceEnabled}>
-            <Text style={styles.link}>{ai.voiceEnabled ? "播报开" : "播报关"}</Text>
+            <Text style={styles.link}>{ai.voiceEnabled ? t("播报开") : t("播报关")}</Text>
           </Pressable>
           <Pressable onPress={props.onLogout}>
-            <Text style={styles.link}>退出</Text>
+            <Text style={styles.link}>{t("退出")}</Text>
           </Pressable>
         </View>
       </View>
 
       <View style={styles.banner}>
         <Text style={styles.bannerText}>{ai.bannerText}</Text>
-        {ai.lastAnnounced ? <Text style={styles.bannerMuted}>最近：{ai.lastAnnounced}</Text> : null}
+        {ai.lastAnnounced ? <Text style={styles.bannerMuted}>{t("最近：{text}", { text: ai.lastAnnounced })}</Text> : null}
         {ai.error ? <Text style={styles.error}>{ai.error}</Text> : null}
       </View>
 

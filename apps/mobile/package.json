@@ -14,6 +14,7 @@
     "build": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@expo/vector-icons": "15.1.1",
     "@hotel/client-core": "workspace:*",
     "@hotel/contracts": "workspace:*",
     "expo": "~54.0.20",

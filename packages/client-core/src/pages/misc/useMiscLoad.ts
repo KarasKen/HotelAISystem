@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, useApi, type ApiFn } from "../../client";
+import { t } from "../../i18n";
 
 export type MiscLoadState<T> = {
   data: T | null;
@@ -37,7 +38,7 @@ export function useMiscLoad<T>(
         }
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(errorMessage(err, "加载失败"));
+        if (!cancelled) setError(errorMessage(err, t("加载失败")));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

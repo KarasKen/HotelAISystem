@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage, useApi } from "../client";
+import { t } from "../i18n";
 import type { Session } from "../session";
 import { primeAvatarIcon } from "./avatarIcons";
 
@@ -49,7 +50,7 @@ export function useMyAvatar(session: Session) {
       try {
         apply(await api<MyAvatar>("/v1/account/avatar", { method: "POST", body: { data_url: dataUrl } }));
       } catch (err) {
-        setError(errorMessage(err, "头像上传失败"));
+        setError(errorMessage(err, t("头像上传失败")));
       } finally {
         setBusy(false);
       }
@@ -63,7 +64,7 @@ export function useMyAvatar(session: Session) {
     try {
       apply(await api<MyAvatar>("/v1/account/avatar/clear", { method: "POST", body: {} }));
     } catch (err) {
-      setError(errorMessage(err, "删除头像失败"));
+      setError(errorMessage(err, t("删除头像失败")));
     } finally {
       setBusy(false);
     }

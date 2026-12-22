@@ -1,5 +1,5 @@
 import { Text, View } from "react-native";
-import { useRoomsPage, type Session } from "@hotel/client-core";
+import { t, useRoomsPage, type Session } from "@hotel/client-core";
 import { miscStyles as s } from "./miscStyles";
 
 export function RoomsPage(props: { session: Session }) {
@@ -7,7 +7,7 @@ export function RoomsPage(props: { session: Session }) {
   return (
     <View style={s.card}>
       <Text style={s.cardTitle}>{rooms.title}</Text>
-      {rooms.loading ? <Text style={s.muted}>加载中…</Text> : null}
+      {rooms.loading ? <Text style={s.muted}>{t("加载中…")}</Text> : null}
       {rooms.error ? <Text style={s.error}>{rooms.error}</Text> : null}
       {rooms.items.map((item) => (
         <View key={item.id} style={s.listRow}>
