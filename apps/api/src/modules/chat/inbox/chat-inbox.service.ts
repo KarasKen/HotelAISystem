@@ -12,6 +12,21 @@ import {
 import { PersistenceError } from "../../../common/persistence/errors";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { ChatConversationsService } from "../conversations/chat-conversations.service";
+import { TranslateService } from "../../translate/translate.service";
+
+/**
+ * 列表预览要翻的那一句。AI 通知是多行固定格式，前端只显示其中「摘要：」一行，
+ * 所以只翻摘要，免得每次都翻整段；其余会话翻最后一条消息。
+ */
+function previewSource(session: { kind: string; role: string; last_message: string }): string {
+  const raw = session.last_message ?? "";
+  if (session.kind !== "ai" && session.role !== "ai") return raw;
+  for (const line of raw.split(/\r?\n/)) {
+    const matched = line.trim().match(/^摘要[：:]\s*(.+)$/);
+    if (matched?.[1]) return matched[1].trim();
+  }
+  return raw;
+}
 
 const HUMAN_ROLES = [
   AccountRole.HOTEL_OWNER,
@@ -51,6 +66,7 @@ export class ChatInboxService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly conversations: ChatConversationsService,
+    private readonly translate: TranslateService,
   ) {}
 
   async inbox(actor: AuthPrincipal) {
@@ -60,6 +76,14 @@ export class ChatInboxService {
     const branches = await this.listBranches(actor);
     const sessions = await this.listSessions(actor, people);
     const peopleWithUnread = this.attachPeopleUnread(people, sessions);
+    // 会话预览按看的人的界面语言显示
+    const previews = await this.translate.many(
+      sessions.map((session) => previewSource(session)),
+      this.translate.usageFor(actor),
+    );
+    sessions.forEach((session, i) => {
+      session.last_message = previews[i] ?? session.last_message;
+    });
     return { people: peopleWithUnread, branches, sessions };
   }
 
@@ -850,7 +874,11 @@ export class ChatInboxService {
       actor.role === AccountRole.HOTEL_OWNER
         ? rows
         : rows.filter((task) => task.branchId === actor.branch_id);
-    return scoped.map((task) => ({
+    const summaries = await this.translate.many(
+      scoped.map((task) => this.taskPreviewLine(task)),
+      this.translate.usageFor(actor),
+    );
+    return scoped.map((task, i) => ({
       id: task.id,
       service_code: task.serviceCode,
       status: task.status,
@@ -858,7 +886,7 @@ export class ChatInboxService {
       room_id: task.roomId,
       version: task.version,
       updated_at: task.updatedAt.toISOString(),
-      summary: this.taskPreviewLine(task),
+      summary: summaries[i] ?? this.taskPreviewLine(task),
     }));
   }
 

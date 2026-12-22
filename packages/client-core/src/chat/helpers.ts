@@ -76,9 +76,12 @@ export function previewSessionMessage(item: { kind: string; role: string; last_m
   if (!isAiSession(item) || !raw) return raw;
   const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   for (const line of lines) {
+    // i18n-ignore 与服务端通知原文比较
     const matched = line.match(/^摘要[：:]\s*(.+)$/);
     if (matched?.[1]) return matched[1].trim();
   }
+  // 服务端已按界面语言翻好时，预览就是摘要本身
+  if (lines.length === 1) return raw.length > 48 ? `${raw.slice(0, 48)}…` : raw;
   const useful = lines.find(
     (line) =>
       !/^【/.test(line) &&

@@ -1,4 +1,4 @@
-import { getLocale, setLocale, t, useLocale } from "./core";
+import { getLocale, isLocaleTiedToAccount, setLocale, t, useLocale } from "./core";
 import { LOCALES, localeNativeName, type LocaleCode } from "./locales";
 
 export type LanguageOption = { code: LocaleCode; label: string; selected: boolean };
@@ -14,7 +14,7 @@ export type LanguageSettingState = {
 };
 
 /**
- * 每门语言都用自己的写法列出，选中即生效并记在本机。
+ * 每门语言都用自己的写法列出，选中即生效；登录后记在账号上，未登录记在本设备。
  * fromSettings：在个人设置里切换时传 true，界面重建后回到个人设置；登录页、客房页不用传。
  */
 export function useLanguageSetting(opts: { fromSettings?: boolean } = {}): LanguageSettingState {
@@ -23,7 +23,9 @@ export function useLanguageSetting(opts: { fromSettings?: boolean } = {}): Langu
   const local = t("界面语言");
   return {
     title: current === "en" ? local : `${local} · Language`,
-    hint: t("切换后整个界面立即改用该语言，并记在本设备上。"),
+    hint: isLocaleTiedToAccount()
+      ? t("切换后整个界面立即改用该语言，并记在本账号上。")
+      : t("切换后整个界面立即改用该语言，并记在本设备上。"),
     current,
     currentName: localeNativeName(current),
     options: LOCALES.map((item) => ({

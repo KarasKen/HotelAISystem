@@ -1,5 +1,6 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { t, useBroadcastAi, type Session } from "@hotel/client-core";
+import { LanguageButton } from "./LanguagePicker";
 
 /**
  * 播报 AI（移动端）：任务列表字段与其它账号看板一致；逻辑全在 client-core 的 useBroadcastAi。
@@ -15,6 +16,7 @@ export function BroadcastAiSurface(props: { session: Session; onLogout: () => vo
           <Text style={styles.sub}>{ai.subtitle}</Text>
         </View>
         <View style={styles.headActions}>
+          <LanguageButton />
           <Pressable onPress={ai.toggleVoiceEnabled}>
             <Text style={styles.link}>{ai.voiceEnabled ? t("播报开") : t("播报关")}</Text>
           </Pressable>
@@ -82,7 +84,7 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: 18, fontWeight: "700", color: "#1a1a1a" },
   sub: { marginTop: 2, color: "#6b7280", fontSize: 13 },
-  headActions: { flexDirection: "row", gap: 14 },
+  headActions: { flexDirection: "row", alignItems: "center", gap: 14 },
   link: { color: "#2563eb", fontSize: 14 },
   banner: {
     margin: 12,

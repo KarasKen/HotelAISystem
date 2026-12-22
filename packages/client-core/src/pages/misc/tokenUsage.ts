@@ -399,12 +399,12 @@ export function useTokenUsagePage(session: Session, activeRegion = "all"): Token
         : null,
     purposeRows: (data?.by_purpose ?? []).map((row) => ({
       id: row.purpose,
-      title: row.label,
+      title: t(row.label),
       tokensText: `${formatTokens(row.total_tokens)} · ${callsText(row.call_count)}`,
     })),
     kindRows: (data?.by_kind ?? []).map((row) => ({
       id: row.kind,
-      title: row.label,
+      title: t(row.label),
       tokensText: `${formatTokens(row.total_tokens)} · ${callsText(row.call_count)}`,
     })),
     aiList: {

@@ -33,13 +33,19 @@ export function useChatTasks(params: UseChatTasksParams) {
   const [taskFilter, setTaskFilterState] = useState<ChatTaskFilter>("all");
   const [taskPage, setTaskPage] = useState(1);
   const [taskPageInput, setTaskPageInput] = useState("1");
+  /** 第一次取回之前为 true，界面显示「加载中」而不是「没有任务」 */
+  const [tasksLoading, setTasksLoading] = useState(true);
 
   const loadTasks = useCallback(
     async (activeRegion: string = region) => {
-      const data = await api<{ items: ChatTask[] }>("/v1/tasks", {
-        query: { hotel_id: session.hotelId, branch_id: archiveBranchId(session, activeRegion) },
-      });
-      setTasks(data.items ?? []);
+      try {
+        const data = await api<{ items: ChatTask[] }>("/v1/tasks", {
+          query: { hotel_id: session.hotelId, branch_id: archiveBranchId(session, activeRegion) },
+        });
+        setTasks(data.items ?? []);
+      } finally {
+        setTasksLoading(false);
+      }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [api, region, session.hotelId, session.role, session.branchId],
@@ -162,6 +168,7 @@ export function useChatTasks(params: UseChatTasksParams) {
     filterHint,
     pagedTasks,
     visibleTaskCount: visibleTasks.length,
+    tasksLoading,
     pager,
     openTaskCount,
     openTaskBadge: openTaskCount > 0 ? badgeLabel(openTaskCount) : "",

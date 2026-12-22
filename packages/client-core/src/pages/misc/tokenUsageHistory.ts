@@ -19,6 +19,7 @@ export const TOKEN_PURPOSE_CHIPS = [
   { id: "guest_chat", label: tk("对客对话") },
   { id: "staff_judge", label: tk("任务判断") },
   { id: "knowledge_graph", label: tk("知识整理") },
+  { id: "translate", label: tk("内容翻译") },
 ];
 
 /** 筛选芯片：翻译 tk() 原文并标出当前选中项 */
@@ -429,10 +430,10 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
     group.items.push({
       id: row.id,
       time: formatTime(row.created_at),
-      title: row.ai_name || row.purpose_label || t("调用"),
+      title: row.ai_name || (row.purpose_label ? t(row.purpose_label) : t("调用")),
       meta: [
-        row.purpose_label ?? "",
-        row.ai_kind_label ?? "",
+        row.purpose_label ? t(row.purpose_label) : "",
+        row.ai_kind_label ? t(row.ai_kind_label) : "",
         row.branch_name ?? "",
         t("输入 {prompt} / 输出 {completion}", {
           prompt: row.prompt_tokens ?? 0,

@@ -6,6 +6,7 @@ import { PersistenceError } from "../../../common/persistence/errors";
 import { AccessPolicyService } from "../../access-control/access-policy.service";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { TaskService } from "../task.service";
+import { TranslateService } from "../../translate/translate.service";
 
 @Injectable()
 export class TaskQueryService {
@@ -13,7 +14,18 @@ export class TaskQueryService {
     private readonly prisma: PrismaService,
     private readonly policies: AccessPolicyService,
     private readonly tasks: TaskService,
+    private readonly translate: TranslateService,
   ) {}
+
+  /** 任务摘要按看的人的界面语言显示；原文仍留在库里 */
+  private async localizeSummaries<T extends { summary?: string | null }>(
+    actor: AuthPrincipal,
+    items: T[],
+  ): Promise<T[]> {
+    const summaries = items.map((item) => item.summary ?? "");
+    const translated = await this.translate.many(summaries, this.translate.usageFor(actor));
+    return items.map((item, i) => (item.summary ? { ...item, summary: translated[i] ?? item.summary } : item));
+  }
 
   async list(
     actor: AuthPrincipal,
@@ -59,10 +71,11 @@ export class TaskQueryService {
         : {}),
     });
     const creatorNames = await this.resolveCreatorUsernames(rows);
+    const items = rows.map((row) =>
+      this.projectList(actor, this.enrichDto(row, creatorNames.get(row.id) ?? null)),
+    );
     return {
-      items: rows.map((row) =>
-        this.projectList(actor, this.enrichDto(row, creatorNames.get(row.id) ?? null)),
-      ),
+      items: await this.localizeSummaries(actor, items),
       next_cursor: rows.length ? rows[rows.length - 1]?.id ?? null : null,
     };
   }
@@ -91,7 +104,9 @@ export class TaskQueryService {
     if (!task) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Task not found");
     this.assertView(actor, task);
     const creatorNames = await this.resolveCreatorUsernames([task]);
-    return this.projectDetail(actor, this.enrichDto(task, creatorNames.get(task.id) ?? null));
+    const detail = this.projectDetail(actor, this.enrichDto(task, creatorNames.get(task.id) ?? null));
+    const [localized] = await this.localizeSummaries(actor, [detail]);
+    return localized ?? detail;
   }
 
   async events(actor: AuthPrincipal, taskId: string) {

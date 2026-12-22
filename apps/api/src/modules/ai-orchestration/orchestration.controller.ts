@@ -5,6 +5,13 @@ import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { OrchestrationService } from "./orchestration.service";
 import { TaskDraftService } from "./task-draft/task-draft.service";
+import { TranslateService } from "../translate/translate.service";
+
+type TurnResultLike = {
+  intent?: { reply_text?: string } | null;
+  safety?: { reply_text?: string } | null;
+  knowledge?: { reply_text?: string } | null;
+};
 
 type TurnBody = {
   hotel_id: string;
@@ -28,11 +35,22 @@ export class OrchestrationController {
   constructor(
     private readonly orchestration: OrchestrationService,
     private readonly drafts: TaskDraftService,
+    private readonly translate: TranslateService,
   ) {}
 
+  /** 固定中文兜底话术（未开放、安全转人工等）也按客人界面语言显示 */
+  private async localizeTurn<T extends TurnResultLike>(principal: AuthPrincipal, result: T): Promise<T> {
+    const usage = this.translate.usageFor(principal);
+    for (const part of [result.intent, result.safety, result.knowledge]) {
+      if (part?.reply_text) part.reply_text = await this.translate.one(part.reply_text, usage);
+    }
+    return result;
+  }
+
   @Post("turns")
-  turn(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: TurnBody) {
-    return this.orchestration.handleTurn(principal, body);
+  async turn(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: TurnBody) {
+    const result = await this.orchestration.handleTurn(principal, body);
+    return this.localizeTurn(principal, result as typeof result & TurnResultLike);
   }
 
   /**
@@ -60,7 +78,7 @@ export class OrchestrationController {
           writeSse(res, "delta", { reply_text: text });
         },
       });
-      writeSse(res, "done", result);
+      writeSse(res, "done", await this.localizeTurn(principal, result as typeof result & TurnResultLike));
     } catch (error) {
       writeSse(res, "error", {
         message: error instanceof Error ? error.message : "turn failed",

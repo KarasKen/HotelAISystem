@@ -262,7 +262,7 @@ export class VoiceController {
   @Post("tts/stream")
   async ttsStream(
     @CurrentPrincipal() principal: AuthPrincipal,
-    @Body() body: { text?: string; speaker?: string },
+    @Body() body: { text?: string; speaker?: string; locale?: string },
     @Res() res: Response,
   ) {
     beginSse(res);
@@ -277,6 +277,7 @@ export class VoiceController {
       await this.voice.streamTtsText({
         text,
         speaker: body.speaker,
+        locale: body.locale,
         principal,
         onChunk: (chunk) => {
           if (chunk.final) {

@@ -161,12 +161,18 @@ export class AiVoiceCatalogService implements OnModuleInit, OnModuleDestroy {
     this.previewHits.set(accountId, hits);
   }
 
-  private async synthesize(apiKey: string, voiceId: string, text: string): Promise<string> {
+  private async synthesize(
+    apiKey: string,
+    voiceId: string,
+    text: string,
+    locale?: string,
+  ): Promise<string> {
     const chunks: Buffer[] = [];
     await streamTtsHttp({
       apiKey,
       text,
       speaker: voiceId,
+      locale,
       onChunk: (chunk) => {
         if (chunk.audioBase64) chunks.push(Buffer.from(chunk.audioBase64, "base64"));
       },
@@ -184,11 +190,12 @@ export class AiVoiceCatalogService implements OnModuleInit, OnModuleDestroy {
     apiKey: string,
     voiceId: string,
     text: string,
+    locale?: string,
   ): Promise<string | null> {
     const attempts = 3;
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       try {
-        return await this.synthesize(apiKey, voiceId, text);
+        return await this.synthesize(apiKey, voiceId, text, locale);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!isVoiceRejectedError(message)) throw error;
@@ -242,7 +249,7 @@ export class AiVoiceCatalogService implements OnModuleInit, OnModuleDestroy {
     const { apiKey } = await this.voice.requireSpeechKey();
 
     try {
-      const audio = await this.synthesizeConfirmed(apiKey, voiceId, language.text);
+      const audio = await this.synthesizeConfirmed(apiKey, voiceId, language.text, language.code);
       if (audio) {
         await this.markOk(voiceId);
         return { ok: true, audio_base64: audio, format: "mp3", language: language.code };
@@ -251,7 +258,12 @@ export class AiVoiceCatalogService implements OnModuleInit, OnModuleDestroy {
       // 该语言被拒：用中文基线句判断是「音色失效」还是「只是不支持这门语言」
       if (language.code !== AI_VOICE_BASELINE_LANGUAGE) {
         const baseline = findPreviewLanguage(AI_VOICE_BASELINE_LANGUAGE)!;
-        const baselineAudio = await this.synthesizeConfirmed(apiKey, voiceId, baseline.text);
+        const baselineAudio = await this.synthesizeConfirmed(
+          apiKey,
+          voiceId,
+          baseline.text,
+          baseline.code,
+        );
         if (baselineAudio) {
           await this.markOk(voiceId);
           return {

@@ -8,12 +8,14 @@ import {
 import { PersistenceError } from "../../../common/persistence/errors";
 import { AccessPolicyService } from "../../access-control/access-policy.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { TranslateService } from "../../translate/translate.service";
 
 @Injectable()
 export class ChatConversationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly policies: AccessPolicyService,
+    private readonly translate: TranslateService,
   ) {}
 
   async list(actor: AuthPrincipal, query: { hotel_id?: string; branch_id?: string }) {
@@ -184,7 +186,12 @@ export class ChatConversationsService {
             select: { id: true, durationMs: true, mime: true, byteSize: true },
           });
     const mediaMap = new Map(mediaRows.map((row) => [row.id, row]));
-    return rows.map((m) => {
+    // 正文按看的人的界面语言显示；语音正文是固定格式，由前端翻译
+    const bodies = await this.translate.many(
+      rows.map((m) => (m.mediaId ? "" : m.body)),
+      this.translate.usageFor(actor),
+    );
+    return rows.map((m, i) => {
       const media = m.mediaId ? mediaMap.get(m.mediaId) : undefined;
       return {
         message_id: m.id,
@@ -194,7 +201,7 @@ export class ChatConversationsService {
         sender_display_name: m.sender?.displayName ?? m.senderType,
         sender_avatar_id: m.sender?.avatarId ?? null,
         sender_role: m.sender?.role ?? m.senderType,
-        body: m.body,
+        body: m.mediaId ? m.body : (bodies[i] ?? m.body),
         action: m.action,
         media_id: m.mediaId,
         media_duration_ms: media?.durationMs ?? null,

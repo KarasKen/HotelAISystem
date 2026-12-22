@@ -1,6 +1,6 @@
 import type { LlmChatMessage } from "./llm.types";
 
-export const LLM_USAGE_PURPOSES = ["guest_chat", "staff_judge", "knowledge_graph", "system_test"] as const;
+export const LLM_USAGE_PURPOSES = ["guest_chat", "staff_judge", "knowledge_graph", "translate", "system_test"] as const;
 export type LlmUsagePurpose = (typeof LLM_USAGE_PURPOSES)[number];
 
 export type LlmTokenUsage = {

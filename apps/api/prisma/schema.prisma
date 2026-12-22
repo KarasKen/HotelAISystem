@@ -157,6 +157,8 @@ model Account {
   capabilities     String[] @default([])
   /// 头像（ai_avatars.id）。真人账号上传的头像、AI 账号生成的形象，统一放这里
   avatarId         String?  @map("avatar_id")
+  /// 界面语言（en / zh-CN / …）。空表示尚未选过，登录后沿用当前界面语言并写回
+  uiLocale         String?  @map("ui_locale")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
@@ -972,7 +974,7 @@ model LlmTokenUsage {
   aiKind            String?  @map("ai_kind")
   aiDisplayName     String?  @map("ai_display_name")
   branchDisplayName String?  @map("branch_display_name")
-  /// guest_chat | staff_judge | knowledge_graph | system_test
+  /// guest_chat | staff_judge | knowledge_graph | translate | system_test
   purpose           String
   provider          String
   model             String?
@@ -992,4 +994,17 @@ model LlmTokenUsage {
   @@index([hotelId, purpose, createdAt])
   @@index([vpAccountId, createdAt])
   @@map("llm_token_usages")
+}
+
+/// 任务摘要、聊天正文等业务内容的译文缓存。原文仍只存在各自的表里；
+/// 同一段原文翻到同一语言只调用一次大模型。
+model ContentTranslation {
+  id             String   @id @default(cuid())
+  sourceHash     String   @map("source_hash")
+  targetLocale   String   @map("target_locale")
+  translatedText String   @map("translated_text")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([sourceHash, targetLocale])
+  @@map("content_translations")
 }

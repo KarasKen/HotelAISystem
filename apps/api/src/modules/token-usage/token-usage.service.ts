@@ -16,6 +16,7 @@ const PURPOSE_LABEL: Record<LlmUsagePurpose, string> = {
   guest_chat: "对客对话",
   staff_judge: "任务判断",
   knowledge_graph: "知识整理",
+  translate: "内容翻译",
   system_test: "系统试调用",
 };
 

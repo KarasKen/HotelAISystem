@@ -31,7 +31,9 @@ export function TaskBoard({ ws }: { ws: ChatWorkspace }) {
           <TaskRow key={row.id} row={row} avatarUrl={ws.avatarUrlOf(row.aiAvatarId)} showPriority onAct={(action) => void ws.actOnTask(row.task, action)} />
         ))}
       </div>
-      {ws.visibleTaskCount === 0 ? <p className="muted">{t("当前没有可见任务。")}</p> : null}
+      {ws.visibleTaskCount === 0 ? (
+        <p className="muted">{ws.tasksLoading ? t("加载中…") : t("当前没有可见任务。")}</p>
+      ) : null}
       {ws.visibleTaskCount > 0 ? (
         <div className="wx-task-pager">
           <button type="button" disabled={!pager.canPrev} onClick={pager.prev}>

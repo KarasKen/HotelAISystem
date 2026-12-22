@@ -16,6 +16,8 @@ export type Session = {
   kind: "account" | "guest";
   stayId?: string;
   roomId?: string;
+  /** 账号记下的界面语言；尚未选过时为空 */
+  uiLocale?: string | null;
 };
 
 export type LoginResponse = {
@@ -28,7 +30,7 @@ export type LoginResponse = {
     role: string;
     managed_branch_ids?: string[];
   };
-  account: { id: string; display_name: string; role: string };
+  account: { id: string; display_name: string; role: string; ui_locale?: string | null };
 };
 
 export type GuestBindResponse = {
@@ -39,6 +41,7 @@ export type GuestBindResponse = {
   branch_id: string;
   stay_id: string;
   room_id: string;
+  ui_locale?: string | null;
 };
 
 export function sessionFromLogin(res: LoginResponse): Session {
@@ -53,6 +56,7 @@ export function sessionFromLogin(res: LoginResponse): Session {
     hotelOwnerId: res.principal.hotel_owner_id,
     managedBranchIds: res.principal.managed_branch_ids ?? [],
     kind: "account",
+    uiLocale: res.account.ui_locale ?? null,
   };
 }
 
@@ -70,6 +74,7 @@ export function sessionFromGuestBind(res: GuestBindResponse, label: string): Ses
     kind: "guest",
     stayId: res.stay_id,
     roomId: res.room_id,
+    uiLocale: res.ui_locale ?? null,
   };
 }
 

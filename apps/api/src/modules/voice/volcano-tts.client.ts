@@ -23,6 +23,36 @@ const TTS_RESOURCE_ID = "seed-tts-2.0";
 
 export const DEFAULT_TTS_SPEAKER = "zh_female_vv_uranus_bigtts";
 
+/**
+ * 语音合成 2.0 不指定语种时只走中英。界面语言要先换成接口认的语种代码。
+ * 同时打开自动识别，播报里夹着的人名、房号也能读出来。
+ */
+const TTS_LANGUAGE: Record<string, string> = {
+  en: "en",
+  "zh-CN": "zh-cn",
+  "zh-TW": "zh-cn",
+  ja: "ja",
+  ko: "ko",
+  th: "th",
+  vi: "vi",
+  id: "id",
+  es: "es-mx",
+  fr: "fr",
+  de: "de",
+  it: "it",
+  pt: "pt-br",
+  ru: "ru",
+  zh: "zh-cn",
+};
+
+export function ttsAdditions(locale?: string | null): string {
+  const language = locale ? TTS_LANGUAGE[locale] : undefined;
+  return JSON.stringify({
+    enable_language_detector: true,
+    ...(language ? { explicit_language: language } : {}),
+  });
+}
+
 function isAgentPlanSpeechKey(apiKey: string): boolean {
   return /^ark-/i.test(apiKey.trim());
 }
@@ -46,6 +76,7 @@ export async function streamTtsHttp(opts: {
   apiKey: string;
   text: string;
   speaker?: string;
+  locale?: string | null;
   sampleRate?: number;
   onChunk: (chunk: TtsAudioChunk) => void;
   signal?: AbortSignal;
@@ -70,6 +101,7 @@ export async function streamTtsHttp(opts: {
           format: "mp3",
           sample_rate: sampleRate,
         },
+        additions: ttsAdditions(opts.locale),
       },
     }),
     signal: opts.signal,
@@ -133,6 +165,7 @@ export function streamTtsWsUnidirectional(opts: {
   apiKey: string;
   text: string;
   speaker?: string;
+  locale?: string | null;
   sampleRate?: number;
   onChunk: (chunk: TtsAudioChunk) => void;
 }): Promise<void> {
@@ -177,6 +210,7 @@ export function streamTtsWsUnidirectional(opts: {
                 format: "mp3",
                 sample_rate: sampleRate,
               },
+              additions: ttsAdditions(opts.locale),
             },
           }),
         );
@@ -244,6 +278,7 @@ export type TtsBidirectionalSession = {
 export function openTtsBidirectional(opts: {
   apiKey: string;
   speaker?: string;
+  locale?: string | null;
   sampleRate?: number;
   onChunk: (chunk: TtsAudioChunk) => void;
   onError: (error: Error) => void;
@@ -275,6 +310,7 @@ export function openTtsBidirectional(opts: {
         format: "mp3",
         sample_rate: sampleRate,
       },
+      additions: ttsAdditions(opts.locale),
     };
 
     const fail = (error: Error) => {

@@ -11,6 +11,7 @@ import { PersistenceError } from "../../common/persistence/errors";
 import { ChatMessagesService } from "../chat/messages/chat-messages.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { GuestStayChatService } from "./guest-stay-chat.service";
+import { TranslateService } from "../translate/translate.service";
 
 /** AI ↔ 经理直聊：通知与转达 */
 @Injectable()
@@ -21,6 +22,7 @@ export class StaffBridgeService {
     private readonly prisma: PrismaService,
     private readonly messages: ChatMessagesService,
     private readonly guestStayChat: GuestStayChatService,
+    private readonly translate: TranslateService,
   ) {}
 
   /** 优先本店创建该 AI 的经理，其次本店任意经理，再次老板 */
@@ -427,18 +429,20 @@ export class StaffBridgeService {
           : row.senderType === AccountRole.HOTEL_OWNER
             ? "老板"
             : "经理";
+      // 库里存原文（客人换语言后历史能重新翻）；当场显示的按客人当前界面语言
       const paraphrase = `${who}回复您：${row.body}`;
       try {
         const bubble = await this.guestStayChat.appendAiBubble(ctx, aiAccountId, guestConv.id, {
           client_message_id: key,
           body: paraphrase,
         });
+        const usage = this.translate.usageFor(actor);
         items.push({
           message_id: row.id,
           guest_message_id: bubble.id,
-          body: row.body,
+          body: await this.translate.one(row.body, usage),
           created_at: bubble.createdAt.toISOString(),
-          paraphrase,
+          paraphrase: await this.translate.one(paraphrase, usage),
         });
       } catch (error) {
         this.logger.warn(

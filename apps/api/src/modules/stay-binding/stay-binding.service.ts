@@ -327,6 +327,7 @@ export class StayBindingService {
       hotel_id: result.binding.hotelId,
       branch_id: result.binding.branchId,
       guest_account_id: result.guest.id,
+      ui_locale: result.guest.uiLocale,
       restricted_token: guestToken,
       access_token: pair.access_token,
       refresh_token: pair.refresh_token,

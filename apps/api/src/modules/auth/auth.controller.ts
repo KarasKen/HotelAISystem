@@ -155,7 +155,15 @@ export class AuthController {
   @Post("me")
   @HttpCode(200)
   @UseGuards(AuthGuard)
-  me(@CurrentPrincipal() principal: AuthPrincipal, @Req() _req: AuthedRequest) {
-    return { principal };
+  async me(@CurrentPrincipal() principal: AuthPrincipal, @Req() _req: AuthedRequest) {
+    const account = await this.auth.me(principal.account_id);
+    return { principal, ui_locale: account.ui_locale };
+  }
+
+  @Post("ui-locale")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  setUiLocale(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: unknown) {
+    return this.auth.setUiLocale(principal.account_id, body);
   }
 }

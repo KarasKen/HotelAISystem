@@ -12,6 +12,7 @@ import {
   registerRequestSchema,
 } from "@hotel/contracts";
 import { AccountRole, AccountStatus, ErrorReasonCode, SensitiveCapability } from "@hotel/domain";
+import { normalizeLocale } from "../translate/locale";
 import { PersistenceError } from "../../common/persistence/errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { PasswordService } from "./password.service";
@@ -293,12 +294,7 @@ export class AuthService {
     return {
       tokens: pair,
       principal: this.toPrincipal(account, purpose, capabilities, managedBranchIds),
-      account: {
-        id: account.id,
-        display_name: account.displayName,
-        role: account.role as LoginResponse["account"]["role"],
-        status: account.status,
-      },
+      account: this.accountPayload(account),
     };
   }
 
@@ -382,13 +378,35 @@ export class AuthService {
     return {
       tokens: pair,
       principal: this.toPrincipal(account, payload.purpose, capabilities, managedBranchIds),
-      account: {
-        id: account.id,
-        display_name: account.displayName,
-        role: account.role as LoginResponse["account"]["role"],
-        status: account.status,
-      },
+      account: this.accountPayload(account),
     };
+  }
+
+  async me(accountId: string): Promise<{ ui_locale: string | null }> {
+    const account = await this.prisma.account.findUnique({
+      where: { id: accountId },
+      select: { uiLocale: true },
+    });
+    if (!account) {
+      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "Account not found");
+    }
+    return { ui_locale: account.uiLocale };
+  }
+
+  async setUiLocale(accountId: string, raw: unknown): Promise<{ ui_locale: string }> {
+    const locale = normalizeLocale(
+      raw && typeof raw === "object" && "ui_locale" in raw
+        ? (raw as { ui_locale?: unknown }).ui_locale
+        : undefined,
+    );
+    if (!locale) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "不支持的界面语言");
+    }
+    await this.prisma.account.update({
+      where: { id: accountId },
+      data: { uiLocale: locale },
+    });
+    return { ui_locale: locale };
   }
 
   async logout(accountId: string, refreshToken?: string): Promise<void> {
@@ -663,6 +681,16 @@ export class AuthService {
       select: { id: true },
     });
     return rows.map((row) => row.id);
+  }
+
+  private accountPayload(account: Account): LoginResponse["account"] {
+    return {
+      id: account.id,
+      display_name: account.displayName,
+      role: account.role as LoginResponse["account"]["role"],
+      status: account.status,
+      ui_locale: account.uiLocale,
+    };
   }
 
   private toPrincipal(

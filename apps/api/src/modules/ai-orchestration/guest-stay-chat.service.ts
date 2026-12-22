@@ -12,6 +12,7 @@ import {
 import { PersistenceError } from "../../common/persistence/errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { TranslateService } from "../translate/translate.service";
 
 export type StayContext = {
   /** 有绑房住次时为 stay id；仅「开放服务」无住次时为 null */
@@ -39,6 +40,7 @@ export class GuestStayChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    private readonly translate: TranslateService,
   ) {}
 
   async resolveRoomId(actor: AuthPrincipal, roomId?: string | null): Promise<string | null> {
@@ -461,13 +463,18 @@ export class GuestStayChatService {
       take: Math.min(query.limit ?? 200, 500),
     });
 
+    // 员工回复经 AI 转述后存在这里；客人换了界面语言，历史也跟着换
+    const bodies = await this.translate.many(
+      rows.map((row) => row.body),
+      this.translate.usageFor(actor),
+    );
     return {
       stay_id: ctx.stay_id,
       conversation_id: conversation.id,
-      items: rows.map((row) => ({
+      items: rows.map((row, i) => ({
         id: row.id,
         role: (row.senderType === MessageSenderType.GUEST ? "guest" : "ai") as "guest" | "ai",
-        body: row.body,
+        body: bodies[i] ?? row.body,
         created_at: row.createdAt.toISOString(),
       })),
     };

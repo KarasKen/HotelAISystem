@@ -34,10 +34,12 @@ import { TokenUsageModule } from "./modules/token-usage/token-usage.module";
 import { VoiceModule } from "./modules/voice/voice.module";
 import { ArchiveModule } from "./modules/archive/archive.module";
 import { PrismaModule } from "./prisma/prisma.module";
+import { TranslateModule } from "./modules/translate/translate.module";
 
 @Module({
   imports: [
     PrismaModule,
+    TranslateModule,
     PersistenceModule,
     AuthModule,
     AccessControlModule,

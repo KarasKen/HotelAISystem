@@ -230,6 +230,7 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
     taskFilterHint: tasks.filterHint,
     pagedTasks: tasks.pagedTasks,
     visibleTaskCount: tasks.visibleTaskCount,
+    tasksLoading: tasks.tasksLoading,
     pager: tasks.pager,
     openTaskCount: tasks.openTaskCount,
     openTaskBadge: tasks.openTaskBadge,

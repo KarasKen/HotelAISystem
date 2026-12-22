@@ -172,7 +172,7 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   @SubscribeMessage("tts.start")
   async ttsStart(
     @ConnectedSocket() client: AuthedSocket,
-    @MessageBody() body: { speaker?: string; epoch?: number },
+    @MessageBody() body: { speaker?: string; epoch?: number; locale?: string },
   ) {
     if (!client.principal) {
       client.emit("tts.error", { message: "未登录或登录已失效" });
@@ -190,6 +190,7 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
     try {
       const session = await this.voice.openTtsStream({
         speaker: body?.speaker,
+        locale: body?.locale,
         principal: client.principal,
         onChunk: (chunk) => {
           if (client.data.ttsEpoch !== epoch) return;

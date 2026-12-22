@@ -6,6 +6,8 @@ import {
 import type { GuestRoute } from "../llm/llm.types";
 import { LlmService } from "../llm/llm.service";
 import type { LlmUsageContext } from "../llm/llm-usage";
+import { currentUiLocale } from "../translate/locale";
+import { TranslateService } from "../translate/translate.service";
 
 export type IntentRecognizeResult = IntentRecognitionResult & {
   route: GuestRoute;
@@ -19,7 +21,10 @@ export type IntentRecognizeResult = IntentRecognitionResult & {
 export class IntentPipeline {
   private readonly logger = new Logger(IntentPipeline.name);
 
-  constructor(private readonly llm: LlmService) {}
+  constructor(
+    private readonly llm: LlmService,
+    private readonly translate: TranslateService,
+  ) {}
 
   /**
    * 对客只判三类：chitchat / room_service / relay。不再依赖酒店自建服务类目。
@@ -35,8 +40,13 @@ export class IntentPipeline {
   }): Promise<IntentRecognizeResult> {
     const started = Date.now();
     let firstReplyMs: number | undefined;
+    // 客人只说「OK」「2」这类看不出语言的话时，按客人界面语言回复
+    const locale = currentUiLocale();
     const raw = await this.llm.completeIntent(
       [
+        ...(locale
+          ? [{ role: "system" as const, content: `客人当前界面语言代码：${locale}。客人这句话看不出语言时，reply_text 用这个语言。` }]
+          : []),
         ...(input.policy_context ? [{ role: "system" as const, content: input.policy_context }] : []),
         { role: "user" as const, content: input.text },
       ],
@@ -72,6 +82,11 @@ export class IntentPipeline {
         route === "chitchat" ? "noop" : route === "room_service" ? "create_task" : "handoff",
       ...(raw.reply_text !== undefined ? { reply_text: raw.reply_text } : {}),
     });
+
+    // 本地兜底话术是中文；客人界面不是中文时翻过去
+    if (parsed.reply_text && input.usage) {
+      parsed.reply_text = await this.translate.one(parsed.reply_text, input.usage);
+    }
 
     return {
       ...parsed,

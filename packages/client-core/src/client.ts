@@ -11,8 +11,16 @@ import {
   HotelApiClient,
   type ApiQuery,
 } from "@hotel/api-client";
-import { bindLocaleStorage, t } from "./i18n";
-import type { PlatformAdapter } from "./platform";
+import {
+  adoptLocale,
+  bindLocaleAccount,
+  bindLocaleStorage,
+  getLocale,
+  isLocaleCode,
+  setLocalePersistHandler,
+  t,
+} from "./i18n";
+import { readQuickParam, type PlatformAdapter } from "./platform";
 import type { Session, SessionStore } from "./session";
 
 export type ApiCallOptions = {
@@ -54,6 +62,7 @@ export function createHotelClient(opts: CreateHotelClientOptions): HotelClient {
   // 刷新专用裸客户端：auth=none，避免 401 递归
   const bare = new HotelApiClient({
     baseUrl: opts.baseUrl,
+    localeProvider: () => getLocale(),
     ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
   });
 
@@ -65,7 +74,7 @@ export function createHotelClient(opts: CreateHotelClientOptions): HotelClient {
         try {
           const data = await bare.request<{
             tokens: { access_token: string; refresh_token: string };
-            account?: { display_name?: string };
+            account?: { display_name?: string; ui_locale?: string | null };
           }>("POST", "/v1/auth/refresh", {
             body: { refresh_token: session.refreshToken },
             auth: "none",
@@ -74,6 +83,9 @@ export function createHotelClient(opts: CreateHotelClientOptions): HotelClient {
             accessToken: data.tokens.access_token,
             refreshToken: data.tokens.refresh_token,
             ...(data.account?.display_name ? { displayName: data.account.display_name } : {}),
+            ...(data.account && "ui_locale" in data.account
+              ? { uiLocale: data.account.ui_locale ?? null }
+              : {}),
           });
           return data.tokens.access_token;
         } catch (err) {
@@ -94,6 +106,7 @@ export function createHotelClient(opts: CreateHotelClientOptions): HotelClient {
     baseUrl: opts.baseUrl,
     staffTokenProvider: () => sessions.get()?.accessToken ?? null,
     refreshAccessToken,
+    localeProvider: () => getLocale(),
     ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
   });
 
@@ -104,6 +117,37 @@ export function createHotelClient(opts: CreateHotelClientOptions): HotelClient {
       ...(callOpts.signal ? { signal: callOpts.signal } : {}),
       auth: callOpts.auth ?? "staff",
     });
+
+  function persistUiLocale(locale: string) {
+    const session = sessions.get();
+    if (!session || session.uiLocale === locale) return;
+    sessions.patch({ uiLocale: locale });
+    void api("/v1/auth/ui-locale", { method: "POST", body: { ui_locale: locale } }).catch(() => {
+      /* 界面已经切过去了，下次登录还会再向账号核对 */
+    });
+  }
+
+  function syncSessionLocale(session: Session | null) {
+    bindLocaleAccount(session?.accountId ?? readQuickParam("quick_account"), Boolean(session));
+    if (session && isLocaleCode(session.uiLocale)) adoptLocale(session.uiLocale);
+    // null = 账号还没选过语言，把当前界面语言记上去；undefined = 旧会话，等 /me 核对
+    if (session && session.uiLocale === null) persistUiLocale(getLocale());
+  }
+
+  setLocalePersistHandler((locale) => persistUiLocale(locale));
+  sessions.subscribe(syncSessionLocale);
+  syncSessionLocale(sessions.get());
+
+  if (sessions.get()) {
+    void api<{ ui_locale?: string | null }>("/v1/auth/me", { method: "POST" })
+      .then((data) => {
+        if (!sessions.get()) return;
+        sessions.patch({ uiLocale: data.ui_locale ?? null });
+      })
+      .catch(() => {
+        /* 核对失败时继续用本账号缓存的语言 */
+      });
+  }
 
   return {
     api,

@@ -96,6 +96,8 @@ export const loginResponseSchema = z.object({
     display_name: z.string(),
     role: accountRoleSchema,
     status: z.string(),
+    /** 账号记下的界面语言；尚未选过时为 null */
+    ui_locale: z.string().nullable().optional(),
   }),
 });
 

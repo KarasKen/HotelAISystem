@@ -6,6 +6,7 @@ import { PersistenceError } from "../../common/persistence/errors";
 import { PrismaService } from "../../prisma/prisma.service";
 import { LlmSettingsService } from "../llm/llm-settings.service";
 import { openAsrStream, type AsrDelta, type AsrStreamSession } from "./volcano-asr.client";
+import { currentUiLocale, normalizeLocale } from "../translate/locale";
 import {
   DEFAULT_TTS_SPEAKER,
   openTtsBidirectional,
@@ -245,6 +246,7 @@ export class VoiceService {
   async streamTtsText(opts: {
     text: string;
     speaker?: string;
+    locale?: string | null;
     principal?: AuthPrincipal;
     onChunk: (chunk: TtsAudioChunk) => void;
     signal?: AbortSignal;
@@ -254,11 +256,13 @@ export class VoiceService {
       ? await this.resolveVoiceProfile(opts.principal)
       : { speaker: DEFAULT_TTS_SPEAKER };
     const speaker = opts.speaker?.trim() || profile.speaker || DEFAULT_TTS_SPEAKER;
+    const locale = await this.resolveSpeechLocale(opts.principal, opts.locale);
     try {
       await streamTtsHttp({
         apiKey,
         text: opts.text,
         speaker,
+        locale,
         onChunk: opts.onChunk,
         signal: opts.signal,
       });
@@ -270,6 +274,7 @@ export class VoiceService {
         apiKey,
         text: opts.text,
         speaker,
+        locale,
         onChunk: opts.onChunk,
       });
     }
@@ -277,6 +282,7 @@ export class VoiceService {
 
   async openTtsStream(opts: {
     speaker?: string;
+    locale?: string | null;
     principal?: AuthPrincipal;
     onChunk: (chunk: TtsAudioChunk) => void;
     onError: (error: Error) => void;
@@ -286,11 +292,28 @@ export class VoiceService {
       ? await this.resolveVoiceProfile(opts.principal)
       : { speaker: DEFAULT_TTS_SPEAKER };
     const speaker = opts.speaker?.trim() || profile.speaker || DEFAULT_TTS_SPEAKER;
+    const locale = await this.resolveSpeechLocale(opts.principal, opts.locale);
     return openTtsBidirectional({
       apiKey,
       speaker,
+      locale,
       onChunk: opts.onChunk,
       onError: opts.onError,
     });
+  }
+
+  /** 播报用语种：请求头优先，没有时用账号记下的界面语言 */
+  private async resolveSpeechLocale(
+    principal: AuthPrincipal | undefined,
+    explicit?: string | null,
+  ): Promise<string | null> {
+    const fromCall = normalizeLocale(explicit) ?? currentUiLocale();
+    if (fromCall) return fromCall;
+    if (!principal) return null;
+    const account = await this.prisma.account.findUnique({
+      where: { id: principal.account_id },
+      select: { uiLocale: true },
+    });
+    return normalizeLocale(account?.uiLocale);
   }
 }

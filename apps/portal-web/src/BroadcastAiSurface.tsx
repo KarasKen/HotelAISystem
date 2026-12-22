@@ -1,4 +1,5 @@
 import { t, useBroadcastAi, type Session } from "@hotel/client-core";
+import { LanguageSelect } from "./LanguagePicker";
 
 /**
  * 播报 AI（网页）：任务列表与其它账号看板字段一致；逻辑全在 client-core 的 useBroadcastAi。
@@ -14,6 +15,7 @@ export function BroadcastAiSurface(props: { session: Session; onLogout: () => vo
           <div className="muted">{ai.subtitle}</div>
         </div>
         <div className="guest-ai-actions">
+          <LanguageSelect />
           <label className="muted">
             <input type="checkbox" checked={ai.voiceEnabled} onChange={ai.toggleVoiceEnabled} /> {t("语音播报")}
           </label>

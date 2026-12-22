@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { KeyValueStorage } from "../platform";
+import { readQuickParam, type KeyValueStorage } from "../platform";
 import { CATALOGS } from "./catalogs";
 import { DEFAULT_LOCALE, isLocaleCode, SOURCE_LOCALE, type LocaleCode } from "./locales";
 
@@ -19,7 +19,45 @@ const STORAGE_KEY = "hotel_locale";
 
 let current: LocaleCode = DEFAULT_LOCALE;
 let storage: KeyValueStorage | null = null;
+/** 登录后按账号分开记，避免同一站点的多个账号页互相覆盖 */
+let accountScope: string | null = null;
+let persistHandler: ((locale: LocaleCode) => void) | null = null;
+let tiedToAccount = false;
 const listeners = new Set<() => void>();
+
+function localeStorageKey(): string {
+  return accountScope ? `${STORAGE_KEY}:${accountScope}` : STORAGE_KEY;
+}
+
+function readSavedLocale(): LocaleCode | null {
+  if (!storage) return null;
+  try {
+    const saved = storage.getItem(localeStorageKey());
+    return isLocaleCode(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedLocale(next: LocaleCode): void {
+  try {
+    storage?.setItem(localeStorageKey(), next);
+  } catch {
+    /* 存不下就只在本次会话生效 */
+  }
+}
+
+function applyLocale(next: LocaleCode, persist: boolean): void {
+  if (next === current) {
+    writeSavedLocale(next);
+    if (persist) persistHandler?.(next);
+    return;
+  }
+  current = next;
+  writeSavedLocale(next);
+  for (const fn of listeners) fn();
+  if (persist) persistHandler?.(next);
+}
 
 function interpolate(text: string, params?: TranslateParams): string {
   if (!params) return text;
@@ -45,14 +83,32 @@ export function getLocale(): LocaleCode {
 }
 
 export function setLocale(next: LocaleCode): void {
-  if (next === current) return;
-  current = next;
-  try {
-    storage?.setItem(STORAGE_KEY, next);
-  } catch {
-    /* 存不下就只在本次会话生效 */
-  }
-  for (const fn of listeners) fn();
+  applyLocale(next, true);
+}
+
+/** 采用账号或缓存里的语言，不再回写服务器 */
+export function adoptLocale(next: LocaleCode): void {
+  applyLocale(next, false);
+}
+
+/**
+ * 把本地缓存切到指定账号。
+ * tied：已经登录时为 true，提示文案才会说「记在本账号上」。
+ * 快速登录页在登录完成前也可以先按 URL 里的账号分开缓存。
+ */
+export function bindLocaleAccount(accountId: string | null, tied = Boolean(accountId)): void {
+  accountScope = accountId;
+  tiedToAccount = tied;
+  const saved = readSavedLocale();
+  if (saved) adoptLocale(saved);
+}
+
+export function setLocalePersistHandler(handler: ((locale: LocaleCode) => void) | null): void {
+  persistHandler = handler;
+}
+
+export function isLocaleTiedToAccount(): boolean {
+  return tiedToAccount;
 }
 
 export function subscribeLocale(fn: () => void): () => void {
@@ -65,12 +121,10 @@ export function subscribeLocale(fn: () => void): () => void {
 /** 由 createHotelClient 接上平台偏好存储，读出上次选的语言 */
 export function bindLocaleStorage(next: KeyValueStorage): void {
   storage = next;
-  try {
-    const saved = next.getItem(STORAGE_KEY);
-    if (isLocaleCode(saved)) current = saved;
-  } catch {
-    /* ignore */
-  }
+  // 快速登录看板的多个 iframe 同源，启动时就按账号分开，避免读到别人刚写下的语言
+  accountScope = readQuickParam("quick_account");
+  const saved = readSavedLocale();
+  if (saved) current = saved;
 }
 
 /** 订阅当前语言；应用根部用它作 key，切换语言后整棵界面按新语言重建 */

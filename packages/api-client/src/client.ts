@@ -18,6 +18,8 @@ export interface HotelApiClientOptions {
    */
   refreshAccessToken?: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
+  /** 当前界面语言代码；服务端据此把任务摘要、聊天正文等业务内容翻成该语言 */
+  localeProvider?: () => string | null;
 }
 
 export type ApiQuery = Record<string, string | number | undefined | null>;
@@ -42,6 +44,7 @@ export class HotelApiClient {
   private readonly guestTokenProvider: TokenProvider | undefined;
   private readonly refreshAccessToken: (() => Promise<string | null>) | undefined;
   private readonly fetchImpl: typeof fetch;
+  private readonly localeProvider: (() => string | null) | undefined;
 
   constructor(opts: HotelApiClientOptions) {
     this.baseUrlOpt = opts.baseUrl;
@@ -49,6 +52,7 @@ export class HotelApiClient {
     this.guestTokenProvider = opts.guestTokenProvider;
     this.refreshAccessToken = opts.refreshAccessToken;
     this.fetchImpl = opts.fetchImpl ?? ((...args) => fetch(...args));
+    this.localeProvider = opts.localeProvider;
   }
 
   /** 当前生效的 API 根（无尾斜杠；同源为空串） */
@@ -76,6 +80,8 @@ export class HotelApiClient {
       ...(opts.headers ?? {}),
     };
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    const locale = this.localeProvider?.();
+    if (locale) headers["X-Hotel-Locale"] = locale;
 
     const auth = opts.auth ?? "staff";
     if (auth === "staff" && this.staffTokenProvider) {

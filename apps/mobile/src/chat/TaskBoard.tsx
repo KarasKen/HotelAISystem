@@ -27,7 +27,9 @@ export function TaskBoard({ ws }: { ws: ChatWorkspace }) {
       {ws.pagedTasks.map((row) => (
         <TaskRow key={row.id} row={row} avatarUrl={ws.avatarUrlOf(row.aiAvatarId)} showPriority onAct={(action) => void ws.actOnTask(row.task, action)} />
       ))}
-      {ws.visibleTaskCount === 0 ? <Text style={styles.muted}>{t("当前没有可见任务。")}</Text> : null}
+      {ws.visibleTaskCount === 0 ? (
+        <Text style={styles.muted}>{ws.tasksLoading ? t("加载中…") : t("当前没有可见任务。")}</Text>
+      ) : null}
       {ws.visibleTaskCount > 0 ? (
         <View style={styles.pager}>
           <Pressable disabled={!pager.canPrev} onPress={pager.prev}>

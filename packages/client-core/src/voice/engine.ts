@@ -5,7 +5,7 @@
  */
 
 import { io, type Socket } from "socket.io-client";
-import { t } from "../i18n";
+import { getLocale, t } from "../i18n";
 import { DUPLEX_FRAME_SAMPLES } from "./duplexGate";
 import { getVoiceEnv } from "./env";
 
@@ -1051,8 +1051,9 @@ export async function speakTextStream(opts: {
       headers: {
         Authorization: `Bearer ${opts.token}`,
         "Content-Type": "application/json",
+        "X-Hotel-Locale": getLocale(),
       },
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, locale: getLocale() }),
       ...(opts.signal ? { signal: opts.signal } : {}),
     });
   } catch (error) {
@@ -1086,15 +1087,18 @@ export async function speakTextStream(opts: {
         else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
       }
       if (!dataLines.length) continue;
+      let data: { audio_base64?: string; message?: string };
       try {
-        const data = JSON.parse(dataLines.join("\n")) as { audio_base64?: string };
-        if (event === "audio" && data.audio_base64) chunks.push(base64ToBytes(data.audio_base64));
+        data = JSON.parse(dataLines.join("\n")) as { audio_base64?: string; message?: string };
       } catch {
-        /* ignore */
+        continue;
       }
+      if (event === "error") throw new Error(data.message || t("播报失败"));
+      if (event === "audio" && data.audio_base64) chunks.push(base64ToBytes(data.audio_base64));
     }
   }
-  if (!chunks.length || opts.signal?.aborted) return;
+  if (opts.signal?.aborted) return;
+  if (!chunks.length) throw new Error(t("播报失败"));
   const parts = chunks.map((c) => {
     const copy = new Uint8Array(c.byteLength);
     copy.set(c);
@@ -1546,7 +1550,7 @@ export async function createStreamingSpeaker(opts: {
     socket?.off("tts.done", onDone);
     socket?.off("tts.error", onError);
   };
-  socket.emit("tts.start", { epoch });
+  socket.emit("tts.start", { epoch, locale: getLocale() });
 
   const emitTtsText = (text: string) => {
     const piece = text.trim();
