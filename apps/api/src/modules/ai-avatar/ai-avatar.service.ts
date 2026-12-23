@@ -9,6 +9,19 @@ import { AvatarRulesService } from "../system-settings/avatar-rules.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { makeUploadedIcon, processAvatarImage } from "./ai-avatar.image";
 import {
+  ANIM_MIME,
+  IDLE_KEYFRAMES,
+  SPEAKING_KEYFRAMES,
+  animCanvas,
+  encodeAnimWebp,
+  flattenOnWhite,
+  idleTimeline,
+  matteAnimFrame,
+  resizePortraitFrame,
+  speakingTimeline,
+  type AnimKind,
+} from "./ai-avatar.anim";
+import {
   buildCharacterDescription,
   completeProfile,
   type AiKindId,
@@ -123,7 +136,12 @@ export class AiAvatarService {
     });
   }
 
-  private async callImageModel(prompt: string, width: number, height: number): Promise<Buffer> {
+  private async callImageModel(
+    prompt: string,
+    width: number,
+    height: number,
+    referencePng?: Buffer,
+  ): Promise<Buffer> {
     const creds = await this.llmSettings.resolveVolcanoImageCredentials();
     if (!creds) {
       throw new PersistenceError(
@@ -134,19 +152,23 @@ export class AiAvatarService {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), GENERATE_TIMEOUT_MS);
     try {
+      const payload: Record<string, unknown> = {
+        model: creds.endpoint,
+        prompt,
+        size: `${width}x${height}`,
+        response_format: "b64_json",
+        watermark: false,
+      };
+      if (referencePng) {
+        payload.image = `data:image/png;base64,${referencePng.toString("base64")}`;
+      }
       const res = await fetch(`${creds.baseUrl}/images/generations`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${creds.apiKey}`,
         },
-        body: JSON.stringify({
-          model: creds.endpoint,
-          prompt,
-          size: `${width}x${height}`,
-          response_format: "b64_json",
-          watermark: false,
-        }),
+        body: JSON.stringify(payload),
         signal: controller.signal,
       });
       const text = await res.text();
@@ -263,16 +285,59 @@ export class AiAvatarService {
       icon_url: icon ? `data:image/png;base64,${icon.toString("base64")}` : null,
       width: row.width,
       height: row.height,
+      has_idle: false,
+      has_speaking: false,
+      idle_rev: 0,
+      speaking_rev: 0,
       profile,
       filled,
     };
   }
 
-  /** 读取一张形象（仅同酒店）。variant=icon 只取头像（小图，列表 / 气泡用） */
-  async getDataUrl(actor: AuthPrincipal, avatarId: string, variant: "portrait" | "icon" = "portrait") {
+  /** 读取一张形象（仅同酒店）。variant=icon 只取头像；idle / speaking 取对应循环动画；meta 只回动画版本 */
+  async getDataUrl(
+    actor: AuthPrincipal,
+    avatarId: string,
+    variant: "portrait" | "icon" | "idle" | "speaking" | "meta" = "portrait",
+  ) {
     let row = await this.prisma.aiAvatar.findUnique({ where: { id: avatarId } });
     if (!row || (actor.hotel_id && row.hotelId !== actor.hotel_id)) {
       throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "形象不存在");
+    }
+    const flags = {
+      has_idle: Boolean(row.idleAnimData),
+      has_speaking: Boolean(row.speakingAnimData),
+      idle_rev: row.idleAnimRev,
+      speaking_rev: row.speakingAnimRev,
+    };
+    if (variant === "meta") {
+      return {
+        avatar_id: row.id,
+        variant: "meta" as const,
+        data_url: "",
+        width: row.width,
+        height: row.height,
+        ...flags,
+      };
+    }
+    if (variant === "idle" || variant === "speaking") {
+      const bytes = variant === "idle" ? row.idleAnimData : row.speakingAnimData;
+      const mime = variant === "idle" ? row.idleAnimMime : row.speakingAnimMime;
+      if (!bytes || !mime) {
+        throw new PersistenceError(
+          ErrorReasonCode.NOT_FOUND,
+          variant === "idle" ? "还没有待机动画" : "还没有说话动画",
+        );
+      }
+      const canvas = animCanvas(row.width, row.height);
+      return {
+        avatar_id: row.id,
+        variant,
+        data_url: `data:${mime};base64,${Buffer.from(bytes).toString("base64")}`,
+        width: canvas.width,
+        height: canvas.height,
+        ...flags,
+      };
     }
     if (!row.iconData) row = (await this.upgradeLegacy(row.id)) ?? row;
     const useIcon = variant === "icon" && row.iconData;
@@ -283,7 +348,140 @@ export class AiAvatarService {
       data_url: `data:${useIcon ? "image/png" : row.mime};base64,${bytes.toString("base64")}`,
       width: useIcon ? 256 : row.width,
       height: useIcon ? 256 : row.height,
+      has_idle: Boolean(row.idleAnimData),
+      has_speaking: Boolean(row.speakingAnimData),
+      idle_rev: row.idleAnimRev,
+      speaking_rev: row.speakingAnimRev,
     };
+  }
+
+  private parseAnimKind(raw: string | null | undefined): AnimKind {
+    if (raw === "idle" || raw === "speaking") return raw;
+    throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "动画类型只能是 idle 或 speaking");
+  }
+
+  private async loadManagedAvatar(actor: AuthPrincipal, avatarId: string) {
+    this.assertCanManage(actor);
+    const row = await this.prisma.aiAvatar.findUnique({ where: { id: avatarId } });
+    if (!row || row.hotelId !== actor.hotel_id) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "形象不存在");
+    }
+    return row;
+  }
+
+  private animPayload(row: {
+    id: string;
+    idleAnimData: Uint8Array | null;
+    idleAnimMime: string | null;
+    speakingAnimData: Uint8Array | null;
+    speakingAnimMime: string | null;
+    width: number | null;
+    height: number | null;
+  }) {
+    const canvas = animCanvas(row.width, row.height);
+    return {
+      avatar_id: row.id,
+      has_idle: Boolean(row.idleAnimData),
+      has_speaking: Boolean(row.speakingAnimData),
+      idle_url:
+        row.idleAnimData && row.idleAnimMime
+          ? `data:${row.idleAnimMime};base64,${Buffer.from(row.idleAnimData).toString("base64")}`
+          : null,
+      speaking_url:
+        row.speakingAnimData && row.speakingAnimMime
+          ? `data:${row.speakingAnimMime};base64,${Buffer.from(row.speakingAnimData).toString("base64")}`
+          : null,
+      width: canvas.width,
+      height: canvas.height,
+    };
+  }
+
+  /**
+   * 基于已有立绘生成一段循环动画。
+   * 只改五官关键帧，首尾强制用原立绘，保证循环接得上。
+   */
+  async generateAnimation(actor: AuthPrincipal, avatarId: string, rawKind: string) {
+    const kind = this.parseAnimKind(rawKind);
+    let row = await this.loadManagedAvatar(actor, avatarId);
+    if (!row.iconData) row = (await this.upgradeLegacy(row.id)) ?? row;
+    if (this.inFlight.has(actor.account_id)) {
+      throw new PersistenceError(ErrorReasonCode.CONFLICT, "上一张形象还在生成中，请稍等");
+    }
+    const { width: canvasW, height: canvasH } = await this.rules.buildPrompt("动画关键帧", "front");
+    const canvas = animCanvas(row.width, row.height);
+    const rest = await resizePortraitFrame(Buffer.from(row.data), canvas.width, canvas.height);
+    const reference = await flattenOnWhite(Buffer.from(row.data));
+
+    this.takeQuota(actor.account_id);
+    this.inFlight.add(actor.account_id);
+    try {
+      const specs = kind === "idle" ? IDLE_KEYFRAMES : SPEAKING_KEYFRAMES;
+      const generated: Buffer[] = [];
+      for (const spec of specs) {
+        const bytes = await this.callImageModel(spec.prompt, canvasW, canvasH, reference);
+        generated.push(await matteAnimFrame(bytes, canvas.width, canvas.height));
+      }
+      const first = generated[0];
+      const second = generated[1];
+      if (!first || !second) {
+        throw new PersistenceError(ErrorReasonCode.DEPENDENCY_UNAVAILABLE, "动画关键帧不足，请重试");
+      }
+      const timeline =
+        kind === "idle" ? idleTimeline(rest, first, second) : speakingTimeline(rest, first, second);
+      const webp = await encodeAnimWebp(timeline.frames, timeline.delays, canvas.width, canvas.height);
+      const updated = await this.prisma.aiAvatar.update({
+        where: { id: row.id },
+        data:
+          kind === "idle"
+            ? {
+                idleAnimData: new Uint8Array(webp),
+                idleAnimMime: ANIM_MIME,
+                idleAnimRev: { increment: 1 },
+              }
+            : {
+                speakingAnimData: new Uint8Array(webp),
+                speakingAnimMime: ANIM_MIME,
+                speakingAnimRev: { increment: 1 },
+              },
+      });
+      await this.audit.append({
+        actor,
+        action: AuditActions.SENSITIVE_ACCESS,
+        targetType: "ai_avatar",
+        targetId: row.id,
+        afterSummary: { purpose: "ai.avatar.animation", kind, format: ANIM_MIME },
+      });
+      return this.animPayload(updated);
+    } catch (error) {
+      if (error instanceof PersistenceError) throw error;
+      this.logger.warn(`avatar animation failed: ${error instanceof Error ? error.message : "unknown"}`);
+      throw new PersistenceError(ErrorReasonCode.DEPENDENCY_UNAVAILABLE, "动画生成失败，请稍后重试");
+    } finally {
+      this.inFlight.delete(actor.account_id);
+    }
+  }
+
+  /** 删除一段或全部动画；立绘本身保留 */
+  async clearAnimation(actor: AuthPrincipal, avatarId: string, rawKind?: string | null) {
+    const row = await this.loadManagedAvatar(actor, avatarId);
+    const kind = rawKind ? this.parseAnimKind(rawKind) : null;
+    const updated = await this.prisma.aiAvatar.update({
+      where: { id: row.id },
+      data:
+        kind === "idle"
+          ? { idleAnimData: null, idleAnimMime: null, idleAnimRev: 0 }
+          : kind === "speaking"
+            ? { speakingAnimData: null, speakingAnimMime: null, speakingAnimRev: 0 }
+            : {
+                idleAnimData: null,
+                idleAnimMime: null,
+                speakingAnimData: null,
+                speakingAnimMime: null,
+                idleAnimRev: 0,
+                speakingAnimRev: 0,
+              },
+    });
+    return this.animPayload(updated);
   }
 
   /**

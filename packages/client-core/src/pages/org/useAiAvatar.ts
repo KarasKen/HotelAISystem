@@ -12,7 +12,22 @@ type GenerateResponse = {
   filled: Array<"age" | "gender" | "height_cm" | "personality">;
 };
 
-type FetchResponse = { avatar_id: string; data_url: string };
+type FetchResponse = {
+  avatar_id: string;
+  data_url: string;
+  has_idle?: boolean;
+  has_speaking?: boolean;
+};
+
+type AnimResponse = {
+  avatar_id: string;
+  has_idle: boolean;
+  has_speaking: boolean;
+  idle_url: string | null;
+  speaking_url: string | null;
+};
+
+export type AnimKind = "idle" | "speaking";
 
 export type UseAiAvatarOptions = {
   /** 草稿 key（创建 / 编辑各用各的） */
@@ -28,7 +43,8 @@ export type UseAiAvatarOptions = {
 
 /**
  * AI 形象：用户描述 → 点「生成形象」→ 服务端补全缺项（不含房间号）并调用生图模型 →
- * 预览 → 随账号一起保存。生图要花钱，所以只在用户点按钮时才调用，不会自动触发。
+ * 预览 → 可选再生成 Idle / Speaking 循环动画 → 随账号一起保存。
+ * 生图要花钱，所以只在用户点按钮时才调用，不会自动触发。
  */
 export function useAiAvatar(options: UseAiAvatarOptions) {
   const api = useApi();
@@ -43,32 +59,63 @@ export function useAiAvatar(options: UseAiAvatarOptions) {
   const [iconUrl, setIconUrl] = useDraftState<string | null>(`${draftKey}:avatar-icon`, null);
   /** 本次编辑里用户动过形象（生成 / 清除）；没动过就不提交，保持原样 */
   const [dirty, setDirty] = useDraftState(`${draftKey}:avatar-dirty`, false);
+  const [idleUrl, setIdleUrl] = useState<string | null>(null);
+  const [speakingUrl, setSpeakingUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [animBusy, setAnimBusy] = useState<AnimKind | "all" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // 已有形象（编辑 / 切页回来）但还没有预览图：取回来显示
+  const applyAnims = useCallback((res: AnimResponse) => {
+    setIdleUrl(res.idle_url);
+    setSpeakingUrl(res.speaking_url);
+  }, []);
+
+  const loadAnims = useCallback(
+    async (id: string, flags: { has_idle?: boolean; has_speaking?: boolean }) => {
+      const [idle, speaking] = await Promise.all([
+        flags.has_idle
+          ? api<FetchResponse>(`/v1/organization/ai-avatars/${id}`, { query: { variant: "idle" } })
+          : Promise.resolve(null),
+        flags.has_speaking
+          ? api<FetchResponse>(`/v1/organization/ai-avatars/${id}`, { query: { variant: "speaking" } })
+          : Promise.resolve(null),
+      ]);
+      setIdleUrl(idle?.data_url ?? null);
+      setSpeakingUrl(speaking?.data_url ?? null);
+    },
+    [api],
+  );
+
+  // 已有形象（编辑 / 切页回来）：补立绘预览，并取回已生成的动画
   useEffect(() => {
-    if (!avatarId || previewUrl) return;
+    if (!avatarId) {
+      setIdleUrl(null);
+      setSpeakingUrl(null);
+      return;
+    }
     let cancelled = false;
     Promise.all([
       api<FetchResponse>(`/v1/organization/ai-avatars/${avatarId}`),
-      api<FetchResponse>(`/v1/organization/ai-avatars/${avatarId}`, { query: { variant: "icon" } }),
+      previewUrl
+        ? Promise.resolve(null)
+        : api<FetchResponse>(`/v1/organization/ai-avatars/${avatarId}`, { query: { variant: "icon" } }),
     ])
-      .then(([portrait, icon]) => {
+      .then(async ([portrait, icon]) => {
         if (cancelled) return;
-        setPreviewUrl(portrait.data_url);
-        setIconUrl(icon.data_url);
+        if (!previewUrl) setPreviewUrl(portrait.data_url);
+        if (icon) setIconUrl(icon.data_url);
+        await loadAnims(avatarId, portrait);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, avatarId, previewUrl]);
+  }, [api, avatarId]);
 
   const generate = useCallback(async () => {
-    if (busy) return;
+    if (busy || animBusy) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -88,6 +135,8 @@ export function useAiAvatar(options: UseAiAvatarOptions) {
       setAvatarId(res.avatar_id);
       setPreviewUrl(res.data_url);
       setIconUrl(res.icon_url);
+      setIdleUrl(null);
+      setSpeakingUrl(null);
       setDirty(true);
       // 只回填用户没填的项，已填的不动
       const patch: Partial<OrgAiProfileForm> = {};
@@ -106,12 +155,85 @@ export function useAiAvatar(options: UseAiAvatarOptions) {
     } finally {
       setBusy(false);
     }
-  }, [api, busy, kind, description, profile, applyProfile, setAvatarId, setPreviewUrl, setIconUrl, setDirty]);
+  }, [api, busy, animBusy, kind, description, profile, applyProfile, setAvatarId, setPreviewUrl, setIconUrl, setDirty]);
+
+  const generateOneAnim = useCallback(
+    async (id: string, animKind: AnimKind) => {
+      setAnimBusy(animKind);
+      const res = await api<AnimResponse>(`/v1/organization/ai-avatars/${id}/animations`, {
+        method: "POST",
+        body: { kind: animKind },
+      });
+      applyAnims(res);
+      return res;
+    },
+    [api, applyAnims],
+  );
+
+  /** 先 Idle 眨眼，再 Speaking 动嘴。已有的也会重做。 */
+  const generateAnims = useCallback(async () => {
+    if (!avatarId || busy || animBusy) return;
+    setError(null);
+    setNotice(null);
+    setAnimBusy("all");
+    try {
+      await generateOneAnim(avatarId, "idle");
+      await generateOneAnim(avatarId, "speaking");
+      setDirty(true);
+      setNotice(t("动画已生成，保存账号后对客生效。没有动画时仍只显示立绘。"));
+    } catch (err) {
+      setError(errorMessage(err, t("动画生成失败")));
+    } finally {
+      setAnimBusy(null);
+    }
+  }, [avatarId, busy, animBusy, generateOneAnim, setDirty]);
+
+  const refreshAnim = useCallback(
+    async (animKind: AnimKind) => {
+      if (!avatarId || busy || animBusy) return;
+      setError(null);
+      setNotice(null);
+      try {
+        await generateOneAnim(avatarId, animKind);
+        setDirty(true);
+        setNotice(
+          animKind === "idle" ? t("待机动画已重新生成。") : t("说话动画已重新生成。"),
+        );
+      } catch (err) {
+        setError(errorMessage(err, t("动画生成失败")));
+      } finally {
+        setAnimBusy(null);
+      }
+    },
+    [avatarId, busy, animBusy, generateOneAnim, setDirty],
+  );
+
+  const clearAnims = useCallback(
+    async (animKind?: AnimKind) => {
+      if (!avatarId || busy || animBusy) return;
+      setError(null);
+      setNotice(null);
+      try {
+        const res = await api<AnimResponse>(`/v1/organization/ai-avatars/${avatarId}/animations/clear`, {
+          method: "POST",
+          body: animKind ? { kind: animKind } : {},
+        });
+        applyAnims(res);
+        setDirty(true);
+        setNotice(animKind ? t("这段动画已删除。") : t("动画已删除，对客将只显示立绘。"));
+      } catch (err) {
+        setError(errorMessage(err, t("删除动画失败")));
+      }
+    },
+    [api, avatarId, busy, animBusy, applyAnims, setDirty],
+  );
 
   const clear = useCallback(() => {
     setAvatarId(null);
     setPreviewUrl(null);
     setIconUrl(null);
+    setIdleUrl(null);
+    setSpeakingUrl(null);
     setDirty(true);
     setError(null);
     setNotice(null);
@@ -123,6 +245,8 @@ export function useAiAvatar(options: UseAiAvatarOptions) {
     setAvatarId(null);
     setPreviewUrl(null);
     setIconUrl(null);
+    setIdleUrl(null);
+    setSpeakingUrl(null);
     setDirty(false);
     setError(null);
     setNotice(null);
@@ -136,12 +260,21 @@ export function useAiAvatar(options: UseAiAvatarOptions) {
     previewUrl,
     /** 方形头像（从立绘裁出，用于聊天头像位） */
     iconUrl,
+    idleUrl,
+    speakingUrl,
     busy,
+    animBusy,
     error,
     notice,
     generate,
+    generateAnims,
+    refreshAnim,
+    clearAnims,
     clear,
     hasAvatar: Boolean(avatarId),
+    hasIdle: Boolean(idleUrl),
+    hasSpeaking: Boolean(speakingUrl),
+    hasAnims: Boolean(idleUrl || speakingUrl),
     /**
      * 提交时带的 avatar_id：
      * - 没动过 → undefined（不改）；动过且有图 → id；动过且清掉 → ""（服务端当作清除）

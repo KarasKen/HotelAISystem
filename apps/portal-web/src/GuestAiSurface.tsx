@@ -5,6 +5,7 @@ import { LanguageSelect } from "./LanguagePicker";
 import {
   buildChatTimelineRows,
   t,
+  pickGuestFigureUrl,
   useAiAvatarImages,
   useChatMessageWindow,
   useChatStickState,
@@ -32,6 +33,7 @@ export function GuestAiSurface(props: {
   });
   const notice = ai.currentNotice;
   const art = useAiAvatarImages(props.avatarId);
+  const figureUrl = pickGuestFigureUrl(art, ai.speaking);
   const listRef = useRef<HTMLDivElement>(null);
   const stick = useChatStickState();
   const threadKey = `${props.session.accountId}:${props.session.roomId ?? ""}:${props.stayOpen ? "open" : "closed"}`;
@@ -160,12 +162,13 @@ export function GuestAiSurface(props: {
           className={`guest-ai-figure ${ai.speaking ? "speaking" : ""} ${ai.voiceInputOn ? "listening" : ""}`}
           aria-hidden="true"
         >
-          {art.portraitUrl ? (
+          {figureUrl ? (
             <div className="guest-ai-portrait">
               <img
-                src={art.portraitUrl}
+                src={figureUrl}
                 alt=""
                 draggable={false}
+                decoding="async"
                 className={ai.stayClosed ? "avatar-gray" : undefined}
               />
               {ai.stayClosed ? <em>{ai.figureLabel}</em> : null}

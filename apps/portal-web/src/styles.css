@@ -172,6 +172,8 @@ button { cursor: pointer; }
   /* 立绘是透明底，用和聊天界面一样的灰底预览 */
   background: #ededed;
 }
+.avatar-anim-block { display: grid; gap: 8px; margin-top: 8px; }
+.avatar-anim-preview { display: grid; gap: 6px; justify-items: start; }
 .avatar-icon-preview { display: grid; gap: 4px; justify-items: center; }
 .avatar-icon-preview img {
   width: 72px;
@@ -422,9 +424,10 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   font-size: 12px;
   white-space: nowrap;
 }
-.guest-ai-figure.listening .guest-ai-portrait img,
-.guest-ai-figure.speaking .guest-ai-portrait img {
-  filter: drop-shadow(0 0 10px rgba(61, 126, 166, 0.65));
+.guest-ai-figure.listening .guest-ai-portrait,
+.guest-ai-figure.speaking .guest-ai-portrait {
+  /* 光晕画在容器上。循环动画每帧套 drop-shadow 会占满主线程，麦还开着却发不出话、也关不掉麦。 */
+  box-shadow: 0 0 18px rgba(61, 126, 166, 0.45);
 }
 .guest-ai-figure-card {
   flex: 1;

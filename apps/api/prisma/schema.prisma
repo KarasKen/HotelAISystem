@@ -836,6 +836,16 @@ model AiAvatar {
   data               Bytes
   /// 从胸像裁出的方形头像（256×256 透明 PNG）
   iconData           Bytes?   @map("icon_data")
+  /// 循环待机动画（透明底动画 WebP，眨眼；首尾帧与立绘一致）
+  idleAnimData       Bytes?   @map("idle_anim_data")
+  idleAnimMime       String?  @map("idle_anim_mime")
+  /// 循环说话动画（透明底动画 WebP，动嘴；首尾帧与立绘一致）
+  speakingAnimData   Bytes?   @map("speaking_anim_data")
+  speakingAnimMime   String?  @map("speaking_anim_mime")
+  /// 动画版本：重做同一段时加一，对客页据此换新素材
+  idleAnimRev        Int      @default(0) @map("idle_anim_rev")
+  speakingAnimRev    Int      @default(0) @map("speaking_anim_rev")
+
   width              Int?
   height             Int?
   /// 生成时用的角色设定文字（不含总规矩），方便复查

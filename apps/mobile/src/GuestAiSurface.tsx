@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Image as ExpoImage } from "expo-image";
 import {
-  Image,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
@@ -16,6 +16,7 @@ import { LanguageButton } from "./LanguagePicker";
 import {
   buildChatTimelineRows,
   t,
+  pickGuestFigureUrl,
   useAiAvatarImages,
   useChatMessageWindow,
   useChatStickState,
@@ -44,6 +45,7 @@ export function GuestAiSurface(props: {
   });
   const notice = ai.currentNotice;
   const art = useAiAvatarImages(props.avatarId);
+  const figureUrl = pickGuestFigureUrl(art, ai.speaking);
   const listRef = useRef<ScrollView>(null);
   const stick = useChatStickState();
   const expandingRef = useRef(false);
@@ -184,12 +186,13 @@ export function GuestAiSurface(props: {
           )}
           {ai.error ? <Text style={styles.error}>{ai.error}</Text> : null}
         </ScrollView>
-        {art.portraitUrl ? (
+        {figureUrl ? (
           <View style={styles.portrait}>
-            <Image
-              source={{ uri: art.portraitUrl }}
+            <ExpoImage
+              source={{ uri: figureUrl }}
               style={[styles.portraitPic, ai.stayClosed ? avatarGrayStyle : null]}
-              resizeMode="contain"
+              contentFit="contain"
+              autoplay
             />
             {ai.stayClosed ? <Text style={styles.portraitLabel}>{ai.figureLabel}</Text> : null}
           </View>

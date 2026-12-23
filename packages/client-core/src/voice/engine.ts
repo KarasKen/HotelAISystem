@@ -1348,7 +1348,8 @@ function createMp3StreamPlayer(opts?: { onAudible?: () => void }): {
     }
   });
 
-  audio.addEventListener("ended", () => resolveEnded?.(), { once: true });
+  const markEnded = () => resolveEnded?.();
+  audio.addEventListener("ended", markEnded, { once: true });
   watchPlaybackStart(audio, () => !closed, opts?.onAudible);
 
   const ensurePlaying = () => {
@@ -1369,11 +1370,32 @@ function createMp3StreamPlayer(opts?: { onAudible?: () => void }): {
     end: async () => {
       endRequested = true;
       tryEndOfStream();
-      // 等播完或超时
-      await Promise.race([
-        endedPromise,
-        new Promise<void>((resolve) => setTimeout(resolve, 120_000)),
-      ]);
+      // MSE 播完后 ended 经常不来。进度停住就当播完，避免 busy/门控一直挂着，麦还开着却发不出下一句。
+      let lastTime = audio.currentTime;
+      let lastMove = Date.now();
+      const stallWatch = setInterval(() => {
+        if (closed || audio.ended) {
+          markEnded();
+          return;
+        }
+        if (audio.currentTime > lastTime + 0.05) {
+          lastTime = audio.currentTime;
+          lastMove = Date.now();
+          return;
+        }
+        const drained = queue.length === 0 && !sourceBuffer?.updating;
+        if (endRequested && drained && audio.currentTime > 0.15 && Date.now() - lastMove > 1800) {
+          markEnded();
+        }
+      }, 200);
+      try {
+        await Promise.race([
+          endedPromise,
+          new Promise<void>((resolve) => setTimeout(resolve, 120_000)),
+        ]);
+      } finally {
+        clearInterval(stallWatch);
+      }
       try {
         URL.revokeObjectURL(objectUrl);
       } catch {

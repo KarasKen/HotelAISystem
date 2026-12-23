@@ -133,6 +133,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const asrRef = useRef<PreparedAsrSession | null>(null);
   const voiceInputOnRef = useRef(false);
   const heardEnergyRef = useRef(false);
+  const micLevelAtRef = useRef(0);
   const busyRef = useRef(false);
   /** 只在流式回合进行中挡住历史覆盖；播报未结束时另一登录端仍要能刷出新消息 */
   const streamingRef = useRef(false);
@@ -229,7 +230,12 @@ export function useGuestAi(opts: UseGuestAiOptions) {
 
   function onWarmLevel(level01: number) {
     if (!voiceInputOnRef.current) return;
-    setMicLevel(level01);
+    // 音量条不必跟每个采音回调刷新。形象改成循环动画后，高频重绘会拖住麦和关麦按钮。
+    const now = Date.now();
+    if (now - micLevelAtRef.current >= 80) {
+      micLevelAtRef.current = now;
+      setMicLevel(level01);
+    }
     if (!heardEnergyRef.current && level01 >= 0.02) {
       heardEnergyRef.current = true;
       // 已有声音：之前的「几乎无声 / 麦克风未授权」类提示作废
@@ -244,7 +250,13 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     interruptAi("barge");
   }
 
-  /** 真正开始往扬声器送这一轮。返回的 signal 被打断时停播。 */
+  /** 扬声器真正出声：这时才切说话动画，等远端回复期间仍播 Idle。 */
+  function markVoiceAudible() {
+    gate().markAudible(Date.now());
+    setSpeaking(true);
+  }
+
+  /** 真正开始往扬声器送这一轮。返回的 signal 被打断时停播。出声前不把形象切成说话。 */
   function startPlayback(): AbortController {
     const previous = playbackAbortRef.current;
     playbackAbortRef.current = null;
@@ -254,7 +266,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     playbackAbortRef.current = ac;
     gate().armPlayback();
     aiSpeakingRef.current = true;
-    setSpeaking(true);
+    setSpeaking(false);
     return ac;
   }
 
@@ -503,7 +515,10 @@ export function useGuestAi(opts: UseGuestAiOptions) {
                 token: tokenRef.current,
                 text: item.body,
                 signal: ac.signal,
-                onAudible: () => gateRef.current?.markAudible(Date.now()),
+                onAudible: () => {
+                  gateRef.current?.markAudible(Date.now());
+                  setSpeaking(true);
+                },
               });
             } finally {
               playbackCtlRef.current.stop(ac);
@@ -685,7 +700,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
         speaker = await createStreamingSpeaker({
           token: tokenRef.current,
           signal: playback.signal,
-          onAudible: () => gate().markAudible(Date.now()),
+          onAudible: markVoiceAudible,
         });
         speakerRef.current = speaker;
       } catch {
@@ -755,7 +770,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
             token: tokenRef.current,
             text: reply,
             signal: ac.signal,
-            onAudible: () => gate().markAudible(Date.now()),
+            onAudible: markVoiceAudible,
           });
         });
       } else if (voiceEnabledRef.current && !abort.signal.aborted) {
@@ -765,7 +780,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
           token: tokenRef.current,
           text: reply,
           signal: ac.signal,
-          onAudible: () => gate().markAudible(Date.now()),
+          onAudible: markVoiceAudible,
         }).catch(() => undefined);
       }
       void loadTasks(() => false).catch(() => undefined);

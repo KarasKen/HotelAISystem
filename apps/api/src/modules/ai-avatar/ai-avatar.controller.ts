@@ -4,6 +4,13 @@ import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { AiAvatarService, type GenerateAvatarInput } from "./ai-avatar.service";
 
+function parseAvatarVariant(variant?: string): "portrait" | "icon" | "idle" | "speaking" | "meta" {
+  if (variant === "icon" || variant === "idle" || variant === "speaking" || variant === "meta") {
+    return variant;
+  }
+  return "portrait";
+}
+
 @Controller("v1/organization/ai-avatars")
 @UseGuards(AuthGuard)
 export class AiAvatarController {
@@ -15,13 +22,33 @@ export class AiAvatarController {
     return this.avatars.generate(principal, body ?? {});
   }
 
+  /** 基于已有立绘生成循环动画：idle 眨眼 / speaking 动嘴；会产生生图费用 */
+  @Post(":id/animations")
+  generateAnimation(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { kind?: string },
+  ) {
+    return this.avatars.generateAnimation(principal, id, body?.kind ?? "");
+  }
+
+  /** 删除动画；不传 kind 则两段都删。立绘保留 */
+  @Post(":id/animations/clear")
+  clearAnimation(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { kind?: string },
+  ) {
+    return this.avatars.clearAnimation(principal, id, body?.kind);
+  }
+
   @Get(":id")
   get(
     @CurrentPrincipal() principal: AuthPrincipal,
     @Param("id") id: string,
     @Query("variant") variant?: string,
   ) {
-    return this.avatars.getDataUrl(principal, id, variant === "icon" ? "icon" : "portrait");
+    return this.avatars.getDataUrl(principal, id, parseAvatarVariant(variant));
   }
 }
 
