@@ -4,6 +4,7 @@ import { ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../../common/persistence/errors";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { RealtimeGateway } from "../../realtime/realtime.gateway";
+import { groupHistorySince, messageVisibleSince } from "../history-visibility";
 
 @Injectable()
 export class ChatUnreadService {
@@ -24,6 +25,7 @@ export class ChatUnreadService {
           accountId: actor.account_id,
         },
       },
+      include: { conversation: { select: { type: true } } },
     });
     if (!member) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Not a conversation member");
@@ -34,6 +36,13 @@ export class ChatUnreadService {
     });
     if (!msg) {
       throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Message not found in conversation");
+    }
+    const since = groupHistorySince({
+      conversationType: member.conversation.type,
+      joinedAt: member.joinedAt,
+    });
+    if (!messageVisibleSince(msg.createdAt, since)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Message not found in conversation");
     }
 
     const updated = await this.prisma.conversationMember.update({

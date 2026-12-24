@@ -9,6 +9,7 @@ import { PersistenceError } from "../../../common/persistence/errors";
 import { AccessPolicyService } from "../../access-control/access-policy.service";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { TranslateService } from "../../translate/translate.service";
+import { groupHistorySince, visibleLastMessage } from "../history-visibility";
 
 @Injectable()
 export class ChatConversationsService {
@@ -47,14 +48,17 @@ export class ChatConversationsService {
 
     return rows.map((c) => {
       const me = c.members.find((m) => m.accountId === actor.account_id);
-      const last = c.messages[0];
+      const since = groupHistorySince({ conversationType: c.type, joinedAt: me?.joinedAt });
+      const last = visibleLastMessage(c.messages[0], since);
       return {
         conversation_id: c.id,
         type: c.type,
         hotel_id: c.hotelId,
         branch_id: c.branchId,
         created_by_admin_id: c.createdByAdminId,
-        last_message_at: c.lastMessageAt?.toISOString() ?? null,
+        last_message_at: last
+          ? last.createdAt.toISOString()
+          : (me?.joinedAt.toISOString() ?? c.lastMessageAt?.toISOString() ?? null),
         last_message: last
           ? { message_id: last.id, body: last.body, created_at: last.createdAt.toISOString() }
           : null,
@@ -167,11 +171,16 @@ export class ChatConversationsService {
   }
 
   async listMessages(actor: AuthPrincipal, conversationId: string, cursor?: string, limit = 50) {
-    await this.requireMember(actor, conversationId);
+    const conv = await this.requireMember(actor, conversationId);
+    const me = conv.members.find((member) => member.accountId === actor.account_id);
+    const since = groupHistorySince({ conversationType: conv.type, joinedAt: me?.joinedAt });
+    const createdAt: { gte?: Date; lt?: Date } = {};
+    if (since) createdAt.gte = since;
+    if (cursor) createdAt.lt = new Date(cursor);
     const rows = await this.prisma.message.findMany({
       where: {
         conversationId,
-        ...(cursor ? { createdAt: { lt: new Date(cursor) } } : {}),
+        ...(createdAt.gte || createdAt.lt ? { createdAt } : {}),
       },
       orderBy: { createdAt: "desc" },
       take: Math.min(limit, 100),

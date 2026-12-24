@@ -13,6 +13,7 @@ import { PersistenceError } from "../../../common/persistence/errors";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { ChatConversationsService } from "../conversations/chat-conversations.service";
 import { TranslateService } from "../../translate/translate.service";
+import { groupHistorySince, visibleLastMessage } from "../history-visibility";
 
 /**
  * 列表预览要翻的那一句。AI 通知是多行固定格式，前端只显示其中「摘要：」一行，
@@ -446,6 +447,8 @@ export class ChatInboxService {
         continue;
       }
       const me = conv.members.find((member) => member.accountId === actor.account_id);
+      const since = groupHistorySince({ conversationType: conv.type, joinedAt: me?.joinedAt });
+      const lastVisible = visibleLastMessage(conv.messages[0], since);
       const peerMember = conv.members.find((member) => member.accountId !== actor.account_id);
       const peerPerson = people.find((person) => person.account_id && person.account_id === peerMember?.accountId);
       if (peerPerson?.ai_instance_id && seenAi.has(peerPerson.ai_instance_id)) continue;
@@ -487,8 +490,13 @@ export class ChatInboxService {
         role,
         unread_count: me?.unreadCount ?? 0,
         pinned: false,
-        last_message: conv.messages[0]?.body ?? (isGroup ? "群聊" : "暂无消息"),
-        last_message_at: (conv.lastMessageAt ?? conv.createdAt).toISOString(),
+        last_message: lastVisible?.body ?? (isGroup ? "群聊" : "暂无消息"),
+        last_message_at: (
+          lastVisible?.createdAt ??
+          (isGroup && me?.joinedAt ? me.joinedAt : null) ??
+          conv.lastMessageAt ??
+          conv.createdAt
+        ).toISOString(),
         peer_account_id: peerPerson?.account_id ?? peerMember?.accountId ?? null,
         peer_ai_instance_id: peerPerson?.ai_instance_id ?? null,
         ai_kind: peerPerson?.ai_kind ?? null,

@@ -6,6 +6,7 @@ import { AccessPolicyService } from "../../access-control/access-policy.service"
 import { AccessAuditService } from "../../access-control/access-audit.service";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { RealtimeGateway } from "../../realtime/realtime.gateway";
+import { groupHistorySince, messageVisibleSince } from "../history-visibility";
 
 /** 最长 1 分钟；约 16kbps Opus ≈ 120KB，放宽到 256KB 容错 */
 const VOICE_MAX_MS = 60_000;
@@ -195,11 +196,20 @@ export class ChatMessagesService {
     });
     if (!conv) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "会话不存在");
 
-    const member = conv.members.some((m) => m.accountId === actor.account_id);
+    const me = conv.members.find((m) => m.accountId === actor.account_id);
     const elevatedOk =
       (actor.role === AccountRole.HOTEL_OWNER || actor.role === AccountRole.HOTEL_VP) &&
       actor.hotel_owner_id === conv.hotelOwnerId;
-    if (!member && !elevatedOk && actor.role !== AccountRole.AI) {
+    if (!me && !elevatedOk && actor.role !== AccountRole.AI) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权收听这条语音");
+    }
+
+    const linked = await this.prisma.message.findFirst({
+      where: { conversationId: conv.id, mediaId },
+      select: { createdAt: true },
+    });
+    const since = groupHistorySince({ conversationType: conv.type, joinedAt: me?.joinedAt });
+    if (linked && !messageVisibleSince(linked.createdAt, since)) {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权收听这条语音");
     }
 
