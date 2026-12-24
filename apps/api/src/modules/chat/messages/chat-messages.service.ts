@@ -6,6 +6,10 @@ import { AccessPolicyService } from "../../access-control/access-policy.service"
 import { AccessAuditService } from "../../access-control/access-audit.service";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { RealtimeGateway } from "../../realtime/realtime.gateway";
+import { TranslateService } from "../../translate/translate.service";
+import { currentUiLocale } from "../../translate/locale";
+import { VoiceService } from "../../voice/voice.service";
+import { isHumanChatType } from "../chat-kind";
 import { groupHistorySince, messageVisibleSince } from "../history-visibility";
 
 /** 最长 1 分钟；约 16kbps Opus ≈ 120KB，放宽到 256KB 容错 */
@@ -41,6 +45,8 @@ export class ChatMessagesService {
     private readonly policies: AccessPolicyService,
     private readonly accessAudit: AccessAuditService,
     private readonly realtime: RealtimeGateway,
+    private readonly translate: TranslateService,
+    private readonly voice: VoiceService,
   ) {}
 
   /** 文本、语音、任务卡都走这里，不再分叉入口 */
@@ -220,6 +226,95 @@ export class ChatMessagesService {
       byte_size: media.byteSize,
       data_base64: Buffer.from(media.data).toString("base64"),
     };
+  }
+
+  /** 真人聊天：把这一条原文翻成看的人当前界面语言。 */
+  async translateMessage(actor: AuthPrincipal, messageId: string) {
+    const message = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      include: { conversation: { include: { members: true } } },
+    });
+    if (!message) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "消息不存在");
+    const conv = message.conversation;
+    this.assertCanReadConversation(actor, conv);
+    const me = conv.members.find((member) => member.accountId === actor.account_id);
+    const since = groupHistorySince({ conversationType: conv.type, joinedAt: me?.joinedAt });
+    if (!messageVisibleSince(message.createdAt, since)) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权查看这条消息");
+    }
+    if (!isHumanChatType(conv.type)) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "这条会话会自动显示译文");
+    }
+    if (message.mediaId) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "语音请用转文字");
+    }
+    const original = message.body;
+    const translated = await this.translate.one(original, this.translate.usageFor(actor));
+    return {
+      message_id: message.id,
+      original,
+      translated,
+      locale: currentUiLocale(),
+    };
+  }
+
+  /** 真人聊天：语音转成看的人当前界面语言的文字。客户端先把音频解成 16k PCM。 */
+  async transcribeVoice(
+    actor: AuthPrincipal,
+    mediaId: string,
+    input: { pcm_base64?: string; sample_rate?: number },
+  ) {
+    await this.getVoiceMedia(actor, mediaId);
+    const media = await this.prisma.chatVoiceMedia.findUnique({
+      where: { id: mediaId },
+      select: { conversationId: true },
+    });
+    const conv = media
+      ? await this.prisma.conversation.findUnique({
+          where: { id: media.conversationId },
+          select: { type: true },
+        })
+      : null;
+    if (!conv || !isHumanChatType(conv.type)) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "只有真人聊天可以转文字");
+    }
+    const sampleRate = Math.round(Number(input.sample_rate) || 16000);
+    if (sampleRate < 8000 || sampleRate > 48000) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "语音采样率无效");
+    }
+    const pcm = Buffer.from(String(input.pcm_base64 ?? ""), "base64");
+    const maxBytes = sampleRate * 2 * 61;
+    if (pcm.length < sampleRate) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "语音内容太短");
+    }
+    if (pcm.length > maxBytes) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "语音太长");
+    }
+    const asr = await this.voice.transcribePcm(pcm, sampleRate);
+    if (!asr.text) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "没有识别出文字");
+    }
+    const text = await this.translate.one(asr.text, this.translate.usageFor(actor));
+    return {
+      media_id: mediaId,
+      original: asr.text,
+      text,
+      language: asr.language || null,
+      locale: currentUiLocale(),
+    };
+  }
+
+  private assertCanReadConversation(
+    actor: AuthPrincipal,
+    conv: { hotelOwnerId: string; members: Array<{ accountId: string }> },
+  ) {
+    const member = conv.members.some((item) => item.accountId === actor.account_id);
+    const elevatedOk =
+      (actor.role === AccountRole.HOTEL_OWNER || actor.role === AccountRole.HOTEL_VP) &&
+      actor.hotel_owner_id === conv.hotelOwnerId;
+    if (!member && !elevatedOk && actor.role !== AccountRole.AI) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "无权查看这条消息");
+    }
   }
 
   private async preparePayload(

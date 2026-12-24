@@ -9,6 +9,7 @@ import { PersistenceError } from "../../../common/persistence/errors";
 import { AccessPolicyService } from "../../access-control/access-policy.service";
 import { PrismaService } from "../../../prisma/prisma.service";
 import { TranslateService } from "../../translate/translate.service";
+import { isAiChatType } from "../chat-kind";
 import { groupHistorySince, visibleLastMessage } from "../history-visibility";
 
 @Injectable()
@@ -195,11 +196,13 @@ export class ChatConversationsService {
             select: { id: true, durationMs: true, mime: true, byteSize: true },
           });
     const mediaMap = new Map(mediaRows.map((row) => [row.id, row]));
-    // 正文按看的人的界面语言显示；语音正文是固定格式，由前端翻译
-    const bodies = await this.translate.many(
-      rows.map((m) => (m.mediaId ? "" : m.body)),
-      this.translate.usageFor(actor),
-    );
+    // AI 会话仍按看的人的界面语言显示；真人聊天保留发送者原语言，由用户按条翻译。
+    const bodies = isAiChatType(conv.type)
+      ? await this.translate.many(
+          rows.map((m) => (m.mediaId ? "" : m.body)),
+          this.translate.usageFor(actor),
+        )
+      : rows.map((m) => (m.mediaId ? "" : m.body));
     return rows.map((m, i) => {
       const media = m.mediaId ? mediaMap.get(m.mediaId) : undefined;
       return {

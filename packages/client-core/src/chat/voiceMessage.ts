@@ -29,6 +29,57 @@ export function pickVoiceMime(): string {
   return "audio/webm";
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function floatToPcm16(input: Float32Array): Uint8Array {
+  const out = new Int16Array(input.length);
+  for (let i = 0; i < input.length; i++) {
+    const sample = Math.max(-1, Math.min(1, input[i] ?? 0));
+    out[i] = sample < 0 ? Math.round(sample * 0x8000) : Math.round(sample * 0x7fff);
+  }
+  return new Uint8Array(out.buffer);
+}
+
+/** 把聊天语音解成 16kHz 单声道 PCM，供服务端转文字。 */
+export async function decodeChatVoiceToPcm16k(
+  bytes: Uint8Array,
+): Promise<{ pcmBase64: string; sampleRate: 16000 }> {
+  const AudioCtx =
+    typeof window !== "undefined"
+      ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+      : undefined;
+  if (!AudioCtx || typeof OfflineAudioContext === "undefined") {
+    throw new Error(t("当前环境不能把语音转成文字"));
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const probe = new AudioCtx();
+  let decoded: AudioBuffer;
+  try {
+    decoded = await probe.decodeAudioData(copy.buffer);
+  } finally {
+    await probe.close().catch(() => undefined);
+  }
+  const frameCount = Math.max(1, Math.ceil(decoded.duration * 16000));
+  const offline = new OfflineAudioContext(1, frameCount, 16000);
+  const source = offline.createBufferSource();
+  source.buffer = decoded;
+  source.connect(offline.destination);
+  source.start();
+  const rendered = await offline.startRendering();
+  return {
+    pcmBase64: bytesToBase64(floatToPcm16(rendered.getChannelData(0))),
+    sampleRate: 16000,
+  };
+}
+
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

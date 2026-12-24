@@ -249,34 +249,53 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                 text={row.item.avatarText}
                 style={[styles.msgAvatar, { backgroundColor: row.item.mine ? "#3d6b8c" : "#5c6b7a" }]}
               />
-              {row.item.isVoice && row.item.mediaId ? (
-                <Pressable
-                  onPress={() => void voice.toggle(row.item.mediaId!)}
-                  style={[
-                    styles.bubble,
-                    styles.voiceBubble,
-                    row.item.mine ? styles.mine : null,
-                    voice.playingId === row.item.mediaId ? styles.voiceBubblePlaying : null,
-                    {
-                      minWidth: Math.min(220, 72 + Math.round((row.item.voiceDurationMs / 1000) * 4)),
-                    },
-                  ]}
-                >
-                  <Text style={styles.muted}>{voice.playingId === row.item.mediaId ? t("暂停") : t("播放")}</Text>
-                  <Text>{row.item.voiceDurationLabel}</Text>
-                </Pressable>
-              ) : (
-                <View
-                  style={[
-                    styles.bubble,
-                    row.item.isTaskCard ? styles.bubbleTask : null,
-                    row.item.mine ? styles.mine : null,
-                  ]}
-                >
-                  {!row.item.mine ? <Text style={styles.muted}>{row.item.senderName}</Text> : null}
-                  <Text>{row.item.body}</Text>
-                </View>
-              )}
+              <View style={[styles.msgStack, row.item.mine ? styles.msgStackMine : null]}>
+                {row.item.isVoice && row.item.mediaId ? (
+                  <Pressable
+                    onPress={() => void voice.toggle(row.item.mediaId!)}
+                    style={[
+                      styles.bubble,
+                      styles.voiceBubble,
+                      row.item.mine ? styles.mine : null,
+                      voice.playingId === row.item.mediaId ? styles.voiceBubblePlaying : null,
+                      {
+                        minWidth: Math.min(220, 72 + Math.round((row.item.voiceDurationMs / 1000) * 4)),
+                      },
+                    ]}
+                  >
+                    <Text style={styles.muted}>{voice.playingId === row.item.mediaId ? t("暂停") : t("播放")}</Text>
+                    <Text>{row.item.voiceDurationLabel}</Text>
+                  </Pressable>
+                ) : (
+                  <View
+                    style={[
+                      styles.bubble,
+                      row.item.isTaskCard ? styles.bubbleTask : null,
+                      row.item.mine ? styles.mine : null,
+                    ]}
+                  >
+                    {!row.item.mine ? <Text style={styles.muted}>{row.item.senderName}</Text> : null}
+                    <Text>{row.item.body}</Text>
+                    {row.item.translatedText && row.item.translatedText !== row.item.body ? (
+                      <Text style={styles.msgTranslation}>{row.item.translatedText}</Text>
+                    ) : null}
+                  </View>
+                )}
+                {row.item.canTranslate ? (
+                  <Pressable disabled={row.item.translating} onPress={() => void ws.translateMessage(row.item.id)}>
+                    <Text style={styles.msgAssist}>{row.item.translateLabel}</Text>
+                  </Pressable>
+                ) : null}
+                {row.item.canTranscribe && row.item.mediaId ? (
+                  <Pressable
+                    disabled={row.item.transcribing}
+                    onPress={() => void ws.transcribeVoice(row.item.id, row.item.mediaId!)}
+                  >
+                    <Text style={styles.msgAssist}>{row.item.transcribeLabel}</Text>
+                  </Pressable>
+                ) : null}
+                {row.item.transcriptText ? <Text style={styles.msgTranscript}>{row.item.transcriptText}</Text> : null}
+              </View>
             </View>
           ),
         )}

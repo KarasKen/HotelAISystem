@@ -221,6 +221,8 @@ export function useChatWorkspace(session: Session, opts: UseChatWorkspaceOpts = 
     openStay: convo.openStay,
     checkoutStay: convo.checkoutStay,
     cancelCheckout: convo.cancelCheckout,
+    translateMessage: convo.translateMessage,
+    transcribeVoice: convo.transcribeVoice,
 
     // —— 任务看板 ——
     taskFilter: tasks.taskFilter,

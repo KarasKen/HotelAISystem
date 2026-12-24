@@ -165,6 +165,16 @@ export type ChatMessageView = {
   voiceDurationLabel: string;
   /** ISO 时间；时间条与窗口裁剪用 */
   createdAt: string | null;
+  /** 真人聊天：可把这条原文翻成当前界面语言 */
+  canTranslate: boolean;
+  translating: boolean;
+  translatedText: string | null;
+  translateLabel: string;
+  /** 真人聊天：语音可转成当前界面语言的文字 */
+  canTranscribe: boolean;
+  transcribing: boolean;
+  transcriptText: string | null;
+  transcribeLabel: string;
 };
 
 /** 统一发出去的消息：文本 / 语音 / 任务卡 */

@@ -883,6 +883,35 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   white-space: pre-wrap;
 }
 .wx-bubble-row.mine .wx-bubble { background: #c9e7b8; }
+.wx-msg-stack { display: grid; gap: 4px; justify-items: start; max-width: min(520px, 72%); }
+.wx-bubble-row.mine .wx-msg-stack { justify-items: end; }
+.wx-msg-assist {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: #6b7280;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.wx-msg-assist:disabled { cursor: default; opacity: 0.7; }
+.wx-msg-translation,
+.wx-msg-transcript {
+  color: #3f4b59;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.wx-msg-translation {
+  border-top: 1px solid #e5e7eb;
+  padding-top: 4px;
+}
+.wx-msg-transcript {
+  background: #f3f4f6;
+  border-radius: 8px;
+  padding: 6px 8px;
+  max-width: 100%;
+  white-space: pre-wrap;
+}
 .wx-bubble.task { border: 1px solid #d7c48a; }
 .wx-bubble em { font-style: normal; color: #8a8a8a; font-size: 12px; }
 .wx-composer {

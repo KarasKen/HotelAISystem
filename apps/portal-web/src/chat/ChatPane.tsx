@@ -193,24 +193,50 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
                 url={ws.avatarUrlOf(row.item.avatarId)}
                 text={row.item.avatarText}
               />
-              {row.item.isVoice && row.item.mediaId ? (
-                <button
-                  type="button"
-                  className={`wx-bubble voice ${voice.playingId === row.item.mediaId ? "playing" : ""}`}
-                  style={{
-                    minWidth: `${Math.min(220, 72 + Math.round((row.item.voiceDurationMs / 1000) * 4))}px`,
-                  }}
-                  onClick={() => void voice.toggle(row.item.mediaId!)}
-                >
-                  <span className="wx-voice-icon">{voice.playingId === row.item.mediaId ? t("暂停") : t("播放")}</span>
-                  <span>{row.item.voiceDurationLabel}</span>
-                </button>
-              ) : (
-                <div className={`wx-bubble ${row.item.isTaskCard ? "task" : ""}`}>
-                  {!row.item.mine ? <em>{row.item.senderName}</em> : null}
-                  <span>{row.item.body}</span>
-                </div>
-              )}
+              <div className="wx-msg-stack">
+                {row.item.isVoice && row.item.mediaId ? (
+                  <button
+                    type="button"
+                    className={`wx-bubble voice ${voice.playingId === row.item.mediaId ? "playing" : ""}`}
+                    style={{
+                      minWidth: `${Math.min(220, 72 + Math.round((row.item.voiceDurationMs / 1000) * 4))}px`,
+                    }}
+                    onClick={() => void voice.toggle(row.item.mediaId!)}
+                  >
+                    <span className="wx-voice-icon">{voice.playingId === row.item.mediaId ? t("暂停") : t("播放")}</span>
+                    <span>{row.item.voiceDurationLabel}</span>
+                  </button>
+                ) : (
+                  <div className={`wx-bubble ${row.item.isTaskCard ? "task" : ""}`}>
+                    {!row.item.mine ? <em>{row.item.senderName}</em> : null}
+                    <span>{row.item.body}</span>
+                    {row.item.translatedText && row.item.translatedText !== row.item.body ? (
+                      <span className="wx-msg-translation">{row.item.translatedText}</span>
+                    ) : null}
+                  </div>
+                )}
+                {row.item.canTranslate ? (
+                  <button
+                    type="button"
+                    className="wx-msg-assist"
+                    disabled={row.item.translating}
+                    onClick={() => void ws.translateMessage(row.item.id)}
+                  >
+                    {row.item.translateLabel}
+                  </button>
+                ) : null}
+                {row.item.canTranscribe && row.item.mediaId ? (
+                  <button
+                    type="button"
+                    className="wx-msg-assist"
+                    disabled={row.item.transcribing}
+                    onClick={() => void ws.transcribeVoice(row.item.id, row.item.mediaId!)}
+                  >
+                    {row.item.transcribeLabel}
+                  </button>
+                ) : null}
+                {row.item.transcriptText ? <div className="wx-msg-transcript">{row.item.transcriptText}</div> : null}
+              </div>
             </div>
           ),
         )}

@@ -77,13 +77,18 @@ export class ChatInboxService {
     const branches = await this.listBranches(actor);
     const sessions = await this.listSessions(actor, people);
     const peopleWithUnread = this.attachPeopleUnread(people, sessions);
-    // 会话预览按看的人的界面语言显示
-    const previews = await this.translate.many(
-      sessions.map((session) => previewSource(session)),
+    // AI 会话预览按看的人的界面语言显示；真人聊天预览保留原语言
+    const previewSources = sessions.map((session) => previewSource(session));
+    const aiIndexes = sessions
+      .map((session, i) => (session.kind === "ai" || session.role === "ai" ? i : -1))
+      .filter((i) => i >= 0);
+    const aiPreviews = await this.translate.many(
+      aiIndexes.map((i) => previewSources[i] ?? ""),
       this.translate.usageFor(actor),
     );
     sessions.forEach((session, i) => {
-      session.last_message = previews[i] ?? session.last_message;
+      const aiAt = aiIndexes.indexOf(i);
+      session.last_message = (aiAt >= 0 ? aiPreviews[aiAt] : previewSources[i]) ?? session.last_message;
     });
     return { people: peopleWithUnread, branches, sessions };
   }

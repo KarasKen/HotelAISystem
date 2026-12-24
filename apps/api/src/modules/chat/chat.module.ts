@@ -9,9 +9,10 @@ import { ChatMessagesService } from "./messages/chat-messages.service";
 import { ChatUnreadService } from "./unread/chat-unread.service";
 import { ChatController } from "./chat.controller";
 import { ChatInboxService } from "./inbox/chat-inbox.service";
+import { VoiceModule } from "../voice/voice.module";
 
 @Module({
-  imports: [AuthModule, AccessControlModule, AuditModule, RealtimeModule],
+  imports: [AuthModule, AccessControlModule, AuditModule, RealtimeModule, VoiceModule],
   controllers: [ChatController],
   providers: [
     ChatDirectoryService,

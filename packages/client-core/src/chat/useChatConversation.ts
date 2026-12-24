@@ -17,6 +17,7 @@ import type {
   ChatStayCommandsView,
   OutgoingChatMessage,
 } from "./types";
+import { useChatMessageAssist } from "./useChatMessageAssist";
 import { canRecordChatVoice, formatVoiceDurationLabel } from "./voiceMessage";
 
 type LockStay = { aiInstanceId: string; stay_open: boolean };
@@ -45,6 +46,12 @@ export function useChatConversation(params: UseChatConversationParams) {
   const [checkoutArmed, setCheckoutArmed] = useState(false);
 
   const conversationId = chat?.conversation_id ?? null;
+  const humanAssist = Boolean(chat && chat.kind !== "ai");
+  const assist = useChatMessageAssist({
+    enabled: humanAssist,
+    conversationId,
+    setError,
+  });
 
   // 换会话/离开会话时撤销退房确认
   useEffect(() => {
@@ -351,6 +358,10 @@ export function useChatConversation(params: UseChatConversationParams) {
         const senderName = message.sender_display_name ?? "";
         const isVoice = message.action === "voice" || Boolean(message.media_id);
         const voiceDurationMs = message.media_duration_ms ?? 0;
+        const translation = assist.translations[message.message_id];
+        const transcript = assist.transcripts[message.message_id];
+        const canTranslate = humanAssist && !isVoice && Boolean(message.body.trim());
+        const canTranscribe = humanAssist && isVoice && Boolean(message.media_id);
         return {
           id: message.message_id,
           mine,
@@ -364,9 +375,17 @@ export function useChatConversation(params: UseChatConversationParams) {
           voiceDurationMs,
           voiceDurationLabel: isVoice ? formatVoiceDurationLabel(voiceDurationMs || 1000) : "",
           createdAt: message.created_at || null,
+          canTranslate,
+          translating: Boolean(translation?.busy),
+          translatedText: translation?.text || null,
+          translateLabel: translation?.busy ? t("翻译中…") : translation?.text ? t("收起翻译") : t("翻译"),
+          canTranscribe,
+          transcribing: Boolean(transcript?.busy),
+          transcriptText: transcript?.text || null,
+          transcribeLabel: transcript?.busy ? t("转文字中…") : transcript?.text ? t("收起文字") : t("转文字"),
         };
       }),
-    [messages, session.accountId, session.displayName, myAvatarId],
+    [messages, session.accountId, session.displayName, myAvatarId, humanAssist, assist.translations, assist.transcripts],
   );
 
   return {
@@ -392,5 +411,7 @@ export function useChatConversation(params: UseChatConversationParams) {
     openStay,
     checkoutStay,
     cancelCheckout,
+    translateMessage: assist.translateMessage,
+    transcribeVoice: assist.transcribeVoice,
   };
 }

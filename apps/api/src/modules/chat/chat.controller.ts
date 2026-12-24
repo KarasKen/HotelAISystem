@@ -100,6 +100,20 @@ export class ChatController {
     return this.messages.getVoiceMedia(principal, id);
   }
 
+  @Post("messages/:id/translate")
+  translateMessage(@CurrentPrincipal() principal: AuthPrincipal, @Param("id") id: string) {
+    return this.messages.translateMessage(principal, id);
+  }
+
+  @Post("voice-media/:id/transcribe")
+  transcribeVoice(
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Param("id") id: string,
+    @Body() body: { pcm_base64?: string; sample_rate?: number },
+  ) {
+    return this.messages.transcribeVoice(principal, id, body);
+  }
+
   @Post("conversations/:id/read")
   markRead(
     @CurrentPrincipal() principal: AuthPrincipal,

@@ -321,6 +321,53 @@ export class VoiceService {
     });
   }
 
+  /** 把一段 16bit 单声道 PCM 转成文字。聊天语音转文字走这里。 */
+  async transcribePcm(pcm: Buffer, sampleRate = 16000): Promise<{ text: string; language: string }> {
+    if (!pcm.length) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "语音内容是空的");
+    }
+    const { apiKey } = await this.requireSpeechKey();
+    const durationMs = Math.round((pcm.length / 2 / sampleRate) * 1000);
+    const timeoutMs = Math.min(45_000, Math.max(12_000, durationMs + 10_000));
+    let lastText = "";
+    let lastLanguage = "";
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+      };
+      const timer = setTimeout(() => finish(new Error("语音转文字超时")), timeoutMs);
+
+      void openAsrStream({
+        apiKey,
+        sampleRate,
+        multilingual: true,
+        onDelta: (delta: AsrDelta) => {
+          if (delta.text) lastText = delta.text;
+          if (delta.language) lastLanguage = delta.language;
+          if (delta.final) finish();
+        },
+        onError: (error) => finish(error),
+        onClose: () => finish(),
+      })
+        .then((session) => {
+          const frameBytes = Math.max(320, Math.round(sampleRate * 2 * 0.1));
+          for (let offset = 0; offset < pcm.length; offset += frameBytes) {
+            session.sendPcm(pcm.subarray(offset, Math.min(pcm.length, offset + frameBytes)), false);
+          }
+          session.sendPcm(Buffer.alloc(0), true);
+        })
+        .catch((error: unknown) => finish(error instanceof Error ? error : new Error("语音转文字失败")));
+    });
+
+    return { text: lastText.trim(), language: lastLanguage };
+  }
+
   /** 播报用语种：请求头优先，没有时用账号记下的界面语言 */
   private async resolveSpeechLocale(
     principal: AuthPrincipal | undefined,
