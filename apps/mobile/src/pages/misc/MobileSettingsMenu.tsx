@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { t, useSettingsMenu, type ArchiveTaskItem, type Session } from "@hotel/client-core";
+import { BillingPage } from "./BillingPage";
 import { FinancePage } from "./FinancePage";
 import { HomePage } from "./HomePage";
 import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
@@ -77,6 +78,13 @@ export function MobileSettingsMenu(props: {
         <View>
           {backLink}
           <FinancePage session={props.session} />
+        </View>
+      );
+    case "billing":
+      return (
+        <View>
+          {backLink}
+          <BillingPage session={props.session} />
         </View>
       );
     case "tokenUsage":

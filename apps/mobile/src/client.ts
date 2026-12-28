@@ -1,4 +1,5 @@
 import {
+  configureNativeVoice,
   configureVoiceEnv,
   copyTextInBrowser,
   createBrowserPrefsStorage,
@@ -8,6 +9,11 @@ import {
   quickScopedKey,
   readQuickParam,
 } from "@hotel/client-core";
+import { fetch as expoFetch } from "expo/fetch";
+import { Platform } from "react-native";
+import { createFileStorage, createSecureStorage } from "./nativeStorage";
+import { createNativeVoice } from "./nativeVoice";
+import { createUpdateInstaller } from "./nativeUpdate";
 import { mobileUi } from "./platformUi";
 
 /**
@@ -34,29 +40,44 @@ function resolveApiBase(): string {
 }
 
 /**
- * 移动端的「平台接线」：只放 Expo / RN 的差异（存储、弹窗、代理），
+ * 移动端的「平台接线」：只放 Expo / RN 的差异（存储、录音播放、流式请求、弹窗、代理），
  * 业务逻辑全部在 @hotel/client-core。
- * 原生端没有 localStorage：登录态与偏好用内存（与此前行为一致）。
+ * 原生端没有 localStorage、MediaRecorder，自带 fetch 也读不了流式应答，都要在这里换成系统能力。
  */
+const isNative = Platform.OS !== "web";
+const prefs = isNative ? createFileStorage("prefs") : createBrowserPrefsStorage();
 const sessions = createSessionStore({
-  storage: createBrowserSessionStorage(),
+  storage: isNative ? createSecureStorage() : createBrowserSessionStorage(),
   key: quickScopedKey("hotel_mobile_session"),
 });
 if (readQuickParam("quick_account")) sessions.set(null);
+
+const nativeFetch = expoFetch as unknown as typeof fetch;
 
 // Metro 代理不转发 ws upgrade：语音 Socket.IO 一律直连 API
 configureVoiceEnv({
   socketOrigin: apiOrigin,
   httpBase: () => resolveApiBase() || apiOrigin(),
+  ...(isNative ? { streamFetch: nativeFetch } : {}),
 });
+configureNativeVoice(createNativeVoice());
+const installUpdate = createUpdateInstaller();
 
 export const hotelClient = createHotelClient({
   baseUrl: resolveApiBase,
   voiceSocketOrigin: apiOrigin,
   sessions,
+  ...(isNative
+    ? {
+        appPlatform: "mobile" as const,
+        offlineStorage: createFileStorage("offline"),
+        streamFetchImpl: nativeFetch,
+      }
+    : {}),
   platform: {
     ui: mobileUi,
-    storage: createBrowserPrefsStorage(),
+    storage: prefs,
     copyText: copyTextInBrowser,
+    ...(installUpdate ? { installUpdate } : {}),
   },
 });

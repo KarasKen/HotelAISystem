@@ -2,12 +2,16 @@ import { Body, Controller, Get, Header, HttpCode, Post, Query, Req, Res, UseGuar
 import type { Response } from "express";
 import type { AuthPrincipal } from "@hotel/contracts";
 import { AuthService } from "./auth.service";
+import { VerificationService } from "./verification.service";
 import { AuthGuard, type AuthedRequest } from "./auth.guard";
 import { CurrentPrincipal } from "./current-principal.decorator";
 
 @Controller("v1/auth")
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly verification: VerificationService,
+  ) {}
 
   @Post("login")
   @HttpCode(200)
@@ -123,6 +127,30 @@ export class AuthController {
   @HttpCode(201)
   register(@Body() body: unknown) {
     return this.auth.register(body);
+  }
+
+  @Post("verification/send")
+  @HttpCode(200)
+  sendVerification(@Body() body: unknown) {
+    return this.verification.send(body);
+  }
+
+  @Post("login-otp")
+  @HttpCode(200)
+  loginOtp(@Body() body: unknown) {
+    return this.auth.loginOtp(body);
+  }
+
+  @Post("recover/start")
+  @HttpCode(200)
+  recoverStart(@Body() body: unknown) {
+    return this.auth.recoverStart(body);
+  }
+
+  @Post("recover/confirm")
+  @HttpCode(200)
+  recoverConfirm(@Body() body: unknown) {
+    return this.auth.recoverConfirm(body);
   }
 
   @Post("refresh")

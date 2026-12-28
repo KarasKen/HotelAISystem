@@ -1,5 +1,13 @@
 export { configureVoiceEnv, getVoiceEnv, type VoiceEnv } from "./env";
 export {
+  configureNativeVoice,
+  getNativeVoice,
+  type MicPermission,
+  type NativePcmPlayer,
+  type NativeVoiceBridge,
+  type NativeVoiceClip,
+} from "./native";
+export {
   canUseBrowserVoice,
   createStreamingSpeaker,
   PcmMicStreamer,

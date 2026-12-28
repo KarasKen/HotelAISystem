@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>连接酒店服务器</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #f4f1ea;
+        color: #1c2430;
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+      }
+      main {
+        width: min(460px, calc(100vw - 48px));
+        background: white;
+        border-radius: 16px;
+        padding: 28px;
+        box-shadow: 0 12px 32px rgba(20, 32, 48, 0.12);
+      }
+      h1 { margin: 0 0 8px; font-size: 22px; }
+      p { margin: 0 0 16px; color: #5c6b7a; line-height: 1.5; }
+      label { display: block; font-size: 13px; margin-bottom: 6px; }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 10px 12px;
+        border: 1px solid #cfd8e3;
+        border-radius: 8px;
+        font-size: 15px;
+      }
+      button {
+        margin-top: 16px;
+        width: 100%;
+        border: 0;
+        border-radius: 8px;
+        padding: 12px;
+        background: #1f3b57;
+        color: white;
+        font-size: 15px;
+        cursor: pointer;
+      }
+      button.plain { margin-top: 8px; background: transparent; color: #1f3b57; }
+      .error { color: #9b2c2c; min-height: 1.2em; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>酒店服务平台</h1>
+      <p>请填写这台电脑要连接的服务器地址。实机测试时不要填 localhost，应填服务器的局域网地址，例如 http://192.168.1.23:3000。</p>
+      <label for="url">服务器地址</label>
+      <input id="url" />
+      <p class="error" id="error"></p>
+      <button id="save" type="button">保存并打开</button>
+      <button id="back" type="button" class="plain">返回</button>
+    </main>
+    <script>
+      const input = document.getElementById("url");
+      const error = document.getElementById("error");
+      input.value = window.hotelDesktop.serverUrl;
+      document.getElementById("back").onclick = () => window.hotelDesktop.openApp();
+      document.getElementById("save").onclick = async () => {
+        error.textContent = "";
+        try {
+          await window.hotelDesktop.saveServerUrl(input.value);
+        } catch (err) {
+          error.textContent = err && err.message ? err.message : "服务器地址无效";
+        }
+      };
+    </script>
+  </body>
+</html>

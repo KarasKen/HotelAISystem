@@ -3,6 +3,7 @@ import { CONFIG_PAGE_COPY, type PageBlock, type Session } from "@hotel/client-co
 import { OrgPage } from "./org/OrgPage";
 import { AuditPage } from "./misc/AuditPage";
 import { ChatPage } from "./misc/ChatPage";
+import { BillingPage } from "./misc/BillingPage";
 import { FinancePage } from "./misc/FinancePage";
 import { GuestPage } from "./misc/GuestPage";
 import { HomePage } from "./misc/HomePage";
@@ -28,6 +29,8 @@ function Block(props: { block: PageBlock; session: Session }) {
       );
     case "finance":
       return <FinancePage session={session} />;
+    case "billing":
+      return <BillingPage session={session} />;
     case "llm":
       return <LlmPage session={session} />;
     case "settings":

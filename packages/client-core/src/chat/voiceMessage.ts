@@ -1,6 +1,7 @@
 import { t } from "../i18n";
+import { getNativeVoice } from "../voice/native";
 
-/** 真人聊天语音：浏览器 Opus 低码率，最长 1 分钟，体积贴近微信量级 */
+/** 真人聊天语音：浏览器 Opus / 原生 AAC 低码率，最长 1 分钟，体积贴近微信量级 */
 
 export const CHAT_VOICE_MAX_MS = 60_000;
 /** ~16 kbps Opus：1 分钟约 120KB */
@@ -8,6 +9,7 @@ export const CHAT_VOICE_BITRATE = 16_000;
 export const CHAT_VOICE_MIN_MS = 400;
 
 export function canRecordChatVoice(): boolean {
+  if (getNativeVoice()) return true;
   return (
     typeof window !== "undefined" &&
     typeof MediaRecorder !== "undefined" &&
@@ -48,9 +50,12 @@ function floatToPcm16(input: Float32Array): Uint8Array {
 }
 
 /** 把聊天语音解成 16kHz 单声道 PCM，供服务端转文字。 */
-export async function decodeChatVoiceToPcm16k(
-  bytes: Uint8Array,
-): Promise<{ pcmBase64: string; sampleRate: 16000 }> {
+export async function decodeChatVoiceToPcm16k(media: {
+  mime: string;
+  dataBase64: string;
+}): Promise<{ pcmBase64: string; sampleRate: 16000 }> {
+  const native = getNativeVoice();
+  if (native) return { pcmBase64: await native.decodeToPcm16k(media), sampleRate: 16000 };
   const AudioCtx =
     typeof window !== "undefined"
       ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
@@ -58,8 +63,9 @@ export async function decodeChatVoiceToPcm16k(
   if (!AudioCtx || typeof OfflineAudioContext === "undefined") {
     throw new Error(t("当前环境不能把语音转成文字"));
   }
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
+  const binary = atob(media.dataBase64);
+  const copy = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) copy[i] = binary.charCodeAt(i);
   const probe = new AudioCtx();
   let decoded: AudioBuffer;
   try {
@@ -94,7 +100,6 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 export type ChatVoiceCapture = {
-  blob: Blob;
   mime: string;
   durationMs: number;
   dataBase64: string;
@@ -115,12 +120,16 @@ export class ChatVoiceRecorder {
   private stopResolver: ((value: ChatVoiceCapture | null) => void) | null = null;
   private startGate: Promise<void> | null = null;
   private discarded = false;
+  private nativeOn = false;
+  /** 到 1 分钟自动停下的那一段。人松手时再交出去，否则整段会丢 */
+  private autoStopped: Promise<ChatVoiceCapture | null> | null = null;
 
   get recording(): boolean {
-    return this.recorder?.state === "recording";
+    return this.nativeOn || this.recorder?.state === "recording";
   }
 
   get elapsedMs(): number {
+    if (this.autoStopped) return CHAT_VOICE_MAX_MS;
     if (!this.startedAt) return 0;
     return Date.now() - this.startedAt;
   }
@@ -128,6 +137,7 @@ export class ChatVoiceRecorder {
   async start(): Promise<void> {
     if (!canRecordChatVoice()) throw new Error(t("当前环境不能录音"));
     this.discarded = false;
+    this.autoStopped = null;
     this.startGate = this.boot();
     try {
       await this.startGate;
@@ -138,15 +148,38 @@ export class ChatVoiceRecorder {
 
   private async boot(): Promise<void> {
     await this.cleanupTracksOnly();
+    const native = getNativeVoice();
+    if (native) {
+      if (!(await native.requestMicPermission())) {
+        throw new Error(t("没有麦克风权限：请在系统设置里允许本应用使用麦克风"));
+      }
+      if (this.discarded) return;
+      await native.startClip();
+      if (this.discarded) {
+        native.cancelClip();
+        return;
+      }
+      this.nativeOn = true;
+      this.startedAt = Date.now();
+      this.armAutoStop();
+      return;
+    }
     this.mime = pickVoiceMime();
     this.chunks = [];
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        channelCount: 1,
-      },
-    });
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          channelCount: 1,
+        },
+      });
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "";
+      if (name === "NotAllowedError") throw new Error(t("没有麦克风权限，请允许使用麦克风后重试"));
+      if (name === "NotFoundError") throw new Error(t("未检测到麦克风设备"));
+      throw error;
+    }
     if (this.discarded) {
       await this.cleanupTracksOnly();
       return;
@@ -161,8 +194,12 @@ export class ChatVoiceRecorder {
     };
     this.startedAt = Date.now();
     recorder.start(200);
+    this.armAutoStop();
+  }
+
+  private armAutoStop() {
     this.timer = setTimeout(() => {
-      if (this.recording) void this.stop();
+      if (this.recording) this.autoStopped = this.finish();
     }, CHAT_VOICE_MAX_MS);
   }
 
@@ -191,6 +228,18 @@ export class ChatVoiceRecorder {
       }
     }
     if (this.discarded) return null;
+    return this.autoStopped ?? this.finish();
+  }
+
+  private async finish(): Promise<ChatVoiceCapture | null> {
+    if (this.nativeOn) {
+      this.nativeOn = false;
+      const durationMs = Math.min(CHAT_VOICE_MAX_MS, this.elapsedMs);
+      await this.cleanupTracksOnly();
+      const clip = await getNativeVoice()?.stopClip().catch(() => null);
+      if (!clip || durationMs < CHAT_VOICE_MIN_MS || !clip.dataBase64) return null;
+      return { mime: clip.mime, dataBase64: clip.dataBase64, durationMs };
+    }
     if (!this.recorder || this.recorder.state === "inactive") {
       return null;
     }
@@ -209,6 +258,10 @@ export class ChatVoiceRecorder {
   cancel(): void {
     this.discarded = true;
     this.stopResolver = null;
+    if (this.nativeOn) {
+      this.nativeOn = false;
+      getNativeVoice()?.cancelClip();
+    }
     try {
       if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop();
     } catch {
@@ -231,7 +284,7 @@ export class ChatVoiceRecorder {
     }
     try {
       const dataBase64 = await blobToBase64(blob);
-      resolve({ blob, mime, durationMs, dataBase64 });
+      resolve({ mime, durationMs, dataBase64 });
     } catch {
       resolve(null);
     }

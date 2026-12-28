@@ -5,13 +5,6 @@ import { decodeChatVoiceToPcm16k } from "./voiceMessage";
 
 type AssistEntry = { text: string; busy: boolean };
 
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
 /** 真人聊天：按条翻译、语音转文字。结果跟当前界面语言走，换会话或换语言就清空。 */
 export function useChatMessageAssist(opts: {
   enabled: boolean;
@@ -80,8 +73,10 @@ export function useChatMessageAssist(opts: {
       setTranscripts((prev) => ({ ...prev, [messageId]: { text: "", busy: true } }));
       setError(null);
       try {
-        const media = await api<{ data_base64: string }>(`/v1/chat/voice-media/${encodeURIComponent(mediaId)}`);
-        const pcm = await decodeChatVoiceToPcm16k(base64ToBytes(media.data_base64));
+        const media = await api<{ mime: string; data_base64: string }>(
+          `/v1/chat/voice-media/${encodeURIComponent(mediaId)}`,
+        );
+        const pcm = await decodeChatVoiceToPcm16k({ mime: media.mime, dataBase64: media.data_base64 });
         const res = await api<{ text?: string }>(`/v1/chat/voice-media/${encodeURIComponent(mediaId)}/transcribe`, {
           method: "POST",
           body: { pcm_base64: pcm.pcmBase64, sample_rate: pcm.sampleRate },

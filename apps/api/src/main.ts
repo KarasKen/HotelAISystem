@@ -11,7 +11,21 @@ import { ApiExceptionFilter } from "./common/http/api-exception.filter";
 // Load repo-root .env for local development; production injects real env vars.
 loadDotenv({ path: resolve(__dirname, "../../../.env") });
 
+function isLocalOrLanHost(host: string): boolean {
+  if (host === "localhost" || host === "127.0.0.1" || host === "::1") return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  return false;
+}
+
 /** 语音双工 NDJSON 路由需保留原始 request stream，跳过 JSON body parser。 */
+/** 安装包按原始字节上传，不能先被 JSON 解析吃掉 */
+function isPackageUpload(req: Request): boolean {
+  const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
+  return req.method === "POST" && path.endsWith("/v1/app/release/package");
+}
+
 function isVoiceDuplexPath(req: Request): boolean {
   const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
   return (
@@ -31,7 +45,7 @@ async function bootstrap() {
     json({
       limit: "12mb",
       type: (req) => {
-        if (isVoiceDuplexPath(req as Request)) return false;
+        if (isVoiceDuplexPath(req as Request) || isPackageUpload(req as Request)) return false;
         const contentType = req.headers["content-type"] ?? "";
         return contentType.includes("application/json");
       },
@@ -41,7 +55,7 @@ async function bootstrap() {
     urlencoded({
       extended: true,
       type: (req) => {
-        if (isVoiceDuplexPath(req as Request)) return false;
+        if (isVoiceDuplexPath(req as Request) || isPackageUpload(req as Request)) return false;
         const contentType = req.headers["content-type"] ?? "";
         return contentType.includes("application/x-www-form-urlencoded");
       },
@@ -61,7 +75,7 @@ async function bootstrap() {
       if (env.NODE_ENV !== "production") {
         try {
           const host = new URL(origin).hostname;
-          if (host === "localhost" || host === "127.0.0.1") {
+          if (isLocalOrLanHost(host)) {
             callback(null, true);
             return;
           }

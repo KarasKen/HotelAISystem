@@ -25,6 +25,11 @@ export interface PlatformAdapter {
   storage: KeyValueStorage;
   /** 复制到剪贴板；不支持时返回 false */
   copyText(text: string): Promise<boolean>;
+  /**
+   * 安装新版本。安装包由各端自己下载并交给系统安装。
+   * 网页版不传，发现新版本时刷新页面即可。
+   */
+  installUpdate?(pkg: { url: string; sha256: string | null }): Promise<void>;
 }
 
 /** 内存存储：无 localStorage 的环境（原生 App）兜底 */

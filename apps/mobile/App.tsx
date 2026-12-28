@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
-import { HotelClientProvider, roleLabel, t, useAppShell, useLocale } from "@hotel/client-core";
+import { HotelClientProvider, roleLabel, t, useAppShell, useConnectionNotice, useLocale } from "@hotel/client-core";
 import { AiSurfaceRouter } from "./src/AiSurfaceRouter";
 import { hotelClient } from "./src/client";
 import { GuestAiSurface } from "./src/GuestAiSurface";
@@ -11,6 +11,37 @@ import { WeChatWorkspace } from "./src/WeChatWorkspace";
 
 function LocaleGate(props: { children: ReactNode }) {
   return props.children;
+}
+
+function UpdateBar({ app }: { app: ReturnType<typeof useAppShell> }) {
+  const notice = app.updateNotice;
+  if (!notice) return null;
+  const text =
+    notice.phase === "working"
+      ? t("正在下载更新…")
+      : notice.phase === "failed"
+        ? t("更新失败，请稍后重试")
+        : t("发现新版本 {version}", { version: notice.latest });
+  return (
+    <View style={notice.force ? styles.updateForce : styles.update}>
+      <Text style={styles.updateText}>{text}</Text>
+      {notice.canInstall && notice.phase !== "working" ? (
+        <Pressable onPress={app.applyUpdate}>
+          <Text style={styles.updateAction}>{t("立即更新")}</Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
+function ConnectionBar() {
+  const notice = useConnectionNotice();
+  if (!notice) return null;
+  return (
+    <Text style={styles.offline} accessibilityLiveRegion="polite">
+      {notice}
+    </Text>
+  );
 }
 
 function Shell() {
@@ -25,6 +56,8 @@ function Shell() {
     page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
+        <ConnectionBar />
+        <UpdateBar app={app} />
         {app.phase === "quick-logging-in" ? (
           <View style={styles.body}>
             <Text style={styles.hero}>{t("正在登录…")}</Text>
@@ -38,6 +71,8 @@ function Shell() {
     page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
+        <ConnectionBar />
+        <UpdateBar app={app} />
         <WeChatWorkspace
           session={session}
           initialTab={app.quickView === "settings" ? "settings" : "messages"}
@@ -49,6 +84,8 @@ function Shell() {
     page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
+        <ConnectionBar />
+        <UpdateBar app={app} />
         <AiSurfaceRouter session={session} onLogout={app.logout} />
       </SafeAreaView>
     );
@@ -56,6 +93,8 @@ function Shell() {
     page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
+        <ConnectionBar />
+        <UpdateBar app={app} />
         <GuestAiSurface session={session} onLogout={app.logout} />
       </SafeAreaView>
     );
@@ -63,13 +102,16 @@ function Shell() {
     page = (
       <SafeAreaView style={styles.safe}>
         <StatusBar />
+        <ConnectionBar />
+        <UpdateBar app={app} />
         <View style={styles.appHeader}>
           <Text style={styles.channelOnDark}>App</Text>
           <Text style={styles.title}>{session.displayName}</Text>
           <Text style={styles.muted}>{roleLabel(session.role)}</Text>
         </View>
         <ScrollView contentContainerStyle={styles.body}>
-          <PageBody blocks={app.blocks} session={session} />
+          {app.entitlementReason ? <Text style={styles.error}>{app.entitlementReason}</Text> : null}
+          {app.updateNotice?.force ? null : <PageBody blocks={app.blocks} session={session} />}
           <Pressable onPress={app.logout}>
             <Text style={styles.link}>{t("退出登录")}</Text>
           </Pressable>
@@ -103,6 +145,12 @@ const styles = StyleSheet.create({
   hero: { fontSize: 32, fontWeight: "700", color: "#1f3b57" },
   channelOnDark: { letterSpacing: 1, color: "#d7e3ee", marginBottom: 4 },
   muted: { color: "#5c6b7a" },
+  error: { color: "#9b2c2c" },
+  offline: { backgroundColor: "#8a5a12", color: "white", textAlign: "center", paddingVertical: 6, paddingHorizontal: 12, fontSize: 13 },
+  update: { backgroundColor: "#1f3b57", paddingVertical: 8, paddingHorizontal: 12, flexDirection: "row", justifyContent: "center", gap: 12 },
+  updateForce: { backgroundColor: "#9b2c2c", paddingVertical: 8, paddingHorizontal: 12, flexDirection: "row", justifyContent: "center", gap: 12 },
+  updateText: { color: "white", fontSize: 13 },
+  updateAction: { color: "white", fontSize: 13, fontWeight: "700" },
   appHeader: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, backgroundColor: "#1f3b57" },
   title: { color: "white", fontSize: 20, fontWeight: "700" },
   body: { padding: 16, gap: 12, paddingBottom: 24 },

@@ -3,6 +3,7 @@ import {
   ChatVoiceRecorder,
   CHAT_VOICE_MAX_MS,
   buildChatTimelineRows,
+  errorMessage,
   formatVoiceDurationLabel,
   t,
   useChatMessageWindow,
@@ -21,7 +22,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
   const armingRef = useRef(false);
   const [recording, setRecording] = useState(false);
   const [recordMs, setRecordMs] = useState(0);
-  const voice = useChatVoicePlayback();
+  const voice = useChatVoicePlayback({ onError: ws.setError });
   const threadKey = ws.chat?.conversation_id ?? "none";
   const windowed = useChatMessageWindow(ws.messages.length, threadKey);
   const rows = useMemo(
@@ -115,7 +116,7 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
     } catch (err) {
       recorderRef.current = null;
       setRecording(false);
-      window.alert(err instanceof Error ? err.message : t("无法开始录音"));
+      ws.setError(errorMessage(err, t("无法开始录音")));
     } finally {
       armingRef.current = false;
     }

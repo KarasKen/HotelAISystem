@@ -19,9 +19,14 @@ model HotelOwner {
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
-  hotels   Hotel[]
-  accounts Account[]
-  finance  HotelFinance?
+  hotels         Hotel[]
+  accounts       Account[]
+  finance        HotelFinance?
+  billing        HotelBilling?
+  paymentMethods PaymentMethod[]
+  receipts       BillingReceipt[]
+  charges        BillingCharge[]
+  testWhitelist  BillingTestWhitelist?
 
   @@map("hotel_owners")
 }
@@ -56,6 +61,7 @@ model Hotel {
   notifications  Notification[]
   auditLogs         AuditLog[]
   finance           HotelFinance?
+  billing           HotelBilling?
   knowledgeEntries  KnowledgeEntry[]
   tokenUsages       LlmTokenUsage[]
   aiKindTokenLimits AiKindTokenLimit[]
@@ -151,6 +157,12 @@ model Account {
   displayName      String   @map("display_name")
   loginName        String?  @map("login_name")
   passwordHash     String?  @map("password_hash")
+  /// 酒店老板注册必填；国际邮箱，验证通过后写入
+  email            String?  @unique
+  emailVerifiedAt  DateTime? @map("email_verified_at")
+  /// 国际手机号，E.164，如 +14155552671
+  phoneE164        String?  @unique @map("phone_e164")
+  phoneVerifiedAt  DateTime? @map("phone_verified_at")
   createdByAdminId String?  @map("created_by_admin_id")
   departmentId     String?  @map("department_id")
   status           String   @default("active")
@@ -1040,4 +1052,138 @@ model ContentTranslation {
 
   @@unique([sourceHash, targetLocale])
   @@map("content_translations")
+}
+
+/// 邮箱 / 手机验证码。只存哈希，校验成功即作废。
+model VerificationChallenge {
+  id         String    @id @default(cuid())
+  channel    String
+  target     String
+  purpose    String
+  codeHash   String    @map("code_hash")
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([channel, target, purpose, createdAt])
+  @@map("verification_challenges")
+}
+
+/// 酒店平台服务计费。没有试用；订阅 / 按量 / 综合三种。
+model HotelBilling {
+  id                    String    @id @default(cuid())
+  hotelOwnerId          String    @unique @map("hotel_owner_id")
+  hotelId               String    @unique @map("hotel_id")
+  /// subscription | payg | hybrid
+  plan                  String    @default("subscription")
+  /// inactive | active | past_due | suspended
+  status                String    @default("inactive")
+  includedTokens        Int       @default(0) @map("included_tokens")
+  usedTokens            Int       @default(0) @map("used_tokens")
+  paygEnabled           Boolean   @default(false) @map("payg_enabled")
+  paygPricePer1kCents   Int       @default(2) @map("payg_price_per_1k_cents")
+  subscriptionFeeCents  Int       @default(9900) @map("subscription_fee_cents")
+  periodStart           DateTime? @map("period_start")
+  periodEnd             DateTime? @map("period_end")
+  defaultPaymentMethodId String?  @map("default_payment_method_id")
+  lastChargeStatus      String?   @map("last_charge_status")
+  lastChargeAt          DateTime? @map("last_charge_at")
+  lastChargeError       String?   @map("last_charge_error")
+  version               Int       @default(1)
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  hotelOwner HotelOwner @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
+  hotel      Hotel      @relation(fields: [hotelId], references: [id], onDelete: Restrict)
+
+  @@map("hotel_billings")
+}
+
+model PaymentMethod {
+  id                 String   @id @default(cuid())
+  hotelOwnerId       String   @map("hotel_owner_id")
+  /// mock | card | paypal | alipay | wechat
+  provider           String
+  providerCustomerId String?  @map("provider_customer_id")
+  providerMethodId   String?  @map("provider_method_id")
+  label              String
+  status             String   @default("active")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  hotelOwner HotelOwner @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
+
+  @@index([hotelOwnerId, status])
+  @@map("payment_methods")
+}
+
+model BillingCharge {
+  id              String   @id @default(cuid())
+  hotelOwnerId    String   @map("hotel_owner_id")
+  hotelId         String   @map("hotel_id")
+  paymentMethodId String?  @map("payment_method_id")
+  /// subscription | topup | payg
+  kind            String
+  amountCents     Int      @map("amount_cents")
+  currency        String   @default("CNY")
+  status          String
+  idempotencyKey  String   @unique @map("idempotency_key")
+  providerRef     String?  @map("provider_ref")
+  failureReason   String?  @map("failure_reason")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  hotelOwner HotelOwner @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
+
+  @@index([hotelOwnerId, createdAt])
+  @@map("billing_charges")
+}
+
+model BillingReceipt {
+  id           String   @id @default(cuid())
+  hotelOwnerId String   @map("hotel_owner_id")
+  hotelId      String   @map("hotel_id")
+  chargeId     String?  @map("charge_id")
+  receiptNo    String   @unique @map("receipt_no")
+  amountCents  Int      @map("amount_cents")
+  currency     String   @default("CNY")
+  title        String
+  emailTo      String?  @map("email_to")
+  issuedAt     DateTime @default(now()) @map("issued_at")
+
+  hotelOwner HotelOwner @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
+
+  @@index([hotelOwnerId, issuedAt])
+  @@map("billing_receipts")
+}
+
+/// 系统管理员加入的测试酒店：不检查绑卡、余额和扣款。
+model BillingTestWhitelist {
+  id             String   @id @default(cuid())
+  hotelOwnerId   String   @unique @map("hotel_owner_id")
+  loginName      String   @map("login_name")
+  note           String?
+  createdById    String   @map("created_by_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  hotelOwner HotelOwner @relation(fields: [hotelOwnerId], references: [id], onDelete: Restrict)
+
+  @@index([loginName])
+  @@map("billing_test_whitelist")
+}
+
+/// 前端热更新清单。客户端用自己的版本来问要不要更新。
+model AppRelease {
+  id          String   @id @default(cuid())
+  platform    String
+  version     String
+  minVersion  String   @map("min_version")
+  force       Boolean  @default(false)
+  notes       String?
+  bundleUrl   String?  @map("bundle_url")
+  publishedAt DateTime @default(now()) @map("published_at")
+
+  @@unique([platform, version])
+  @@index([platform, publishedAt])
+  @@map("app_releases")
 }

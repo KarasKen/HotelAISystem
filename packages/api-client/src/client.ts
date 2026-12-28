@@ -18,6 +18,10 @@ export interface HotelApiClientOptions {
    */
   refreshAccessToken?: () => Promise<string | null>;
   fetchImpl?: typeof fetch;
+  /** 流式响应专用。React Native 自带的 fetch 没有 res.body，原生端要传能读流的实现 */
+  streamFetchImpl?: typeof fetch;
+  /** 每次请求后告知服务器是否连得上（true=有应答；false=断网、超时或网关 502/503/504） */
+  onReachability?: (reachable: boolean) => void;
   /** 当前界面语言代码；服务端据此把任务摘要、聊天正文等业务内容翻成该语言 */
   localeProvider?: () => string | null;
 }
@@ -30,6 +34,24 @@ export interface ApiRequestOptions {
   auth?: "staff" | "guest" | "none";
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  /** 等服务器应答的上限；超时按连不上服务器处理。不传则不限 */
+  timeoutMs?: number;
+}
+
+/** 连不上服务器：没有应答，或代理/网关替它回了 502/503/504 */
+export function isUnreachableError(err: unknown): boolean {
+  return err instanceof ApiClientError && isUnreachableStatus(err.status);
+}
+
+function isUnreachableStatus(status: number): boolean {
+  return status === 0 || status === 502 || status === 503 || status === 504;
+}
+
+/** 部分运行时（Hermes）没有 DOMException，统一造一个 name 为 AbortError 的错误 */
+function abortError(): Error {
+  const err = new Error("Aborted");
+  err.name = "AbortError";
+  return err;
 }
 
 /** 服务端 SSE 事件（event: xxx / data: json） */
@@ -44,6 +66,8 @@ export class HotelApiClient {
   private readonly guestTokenProvider: TokenProvider | undefined;
   private readonly refreshAccessToken: (() => Promise<string | null>) | undefined;
   private readonly fetchImpl: typeof fetch;
+  private readonly streamFetchImpl: typeof fetch;
+  private readonly onReachability: ((reachable: boolean) => void) | undefined;
   private readonly localeProvider: (() => string | null) | undefined;
 
   constructor(opts: HotelApiClientOptions) {
@@ -52,6 +76,8 @@ export class HotelApiClient {
     this.guestTokenProvider = opts.guestTokenProvider;
     this.refreshAccessToken = opts.refreshAccessToken;
     this.fetchImpl = opts.fetchImpl ?? ((...args) => fetch(...args));
+    this.streamFetchImpl = opts.streamFetchImpl ?? this.fetchImpl;
+    this.onReachability = opts.onReachability;
     this.localeProvider = opts.localeProvider;
   }
 
@@ -103,19 +129,41 @@ export class HotelApiClient {
     path: string,
     opts: ApiRequestOptions,
     retried: boolean,
+    fetchImpl: typeof fetch = this.fetchImpl,
   ): Promise<Response> {
     const headers = await this.buildHeaders(opts);
     const init: RequestInit = { method, headers };
     if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
-    if (opts.signal) init.signal = opts.signal;
+
+    // 调用方的取消和超时合成一个信号；AbortSignal.any 在原生端不可用
+    const outer = opts.signal;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let forwardAbort: (() => void) | null = null;
+    if (opts.timeoutMs) {
+      const linked = new AbortController();
+      forwardAbort = () => linked.abort();
+      if (outer?.aborted) linked.abort();
+      else outer?.addEventListener("abort", forwardAbort);
+      timer = setTimeout(() => linked.abort(), opts.timeoutMs);
+      init.signal = linked.signal;
+    } else if (outer) {
+      init.signal = outer;
+    }
 
     let res: Response;
     try {
-      res = await this.fetchImpl(this.buildUrl(path, opts.query), init);
+      res = await fetchImpl(this.buildUrl(path, opts.query), init);
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") throw err;
+      // 各运行时抛的取消错误名字不同，以信号为准
+      if (outer?.aborted) throw abortError();
+      this.onReachability?.(false);
       throw new ApiClientError(0, "network_error", err instanceof Error ? err.message : "network error");
+    } finally {
+      if (timer) clearTimeout(timer);
+      // 轮询会反复用同一个 signal，必须摘掉监听。流式请求不设超时，不走这条
+      if (forwardAbort) outer?.removeEventListener("abort", forwardAbort);
     }
+    this.onReachability?.(!isUnreachableStatus(res.status));
 
     const auth = opts.auth ?? "staff";
     if (
@@ -126,7 +174,7 @@ export class HotelApiClient {
       path !== "/v1/auth/refresh"
     ) {
       const next = await this.refreshAccessToken();
-      if (next) return this.send(method, path, opts, true);
+      if (next) return this.send(method, path, opts, true, fetchImpl);
     }
     return res;
   }
@@ -155,7 +203,16 @@ export class HotelApiClient {
     path: string,
     opts: ApiRequestOptions & { onEvent: (event: SseEvent) => void },
   ): Promise<void> {
-    const res = await this.send(method, path, { ...opts, headers: { ...opts.headers, Accept: "text/event-stream" } }, false);
+    const res = await this.send(
+      method,
+      path,
+      { ...opts, headers: { ...opts.headers, Accept: "text/event-stream" } },
+      false,
+      this.streamFetchImpl,
+    );
+    if (res.ok && !res.body) {
+      throw new ApiClientError(res.status, "stream_unsupported", "Streaming response is not supported here");
+    }
     if (!res.ok || !res.body) {
       const text = await res.text().catch(() => "");
       let body: unknown = text ? { message: text } : null;
@@ -178,7 +235,7 @@ export class HotelApiClient {
       for (;;) {
         if (opts.signal?.aborted) {
           await reader.cancel().catch(() => undefined);
-          throw new DOMException("Aborted", "AbortError");
+          throw abortError();
         }
         const { value, done } = await reader.read();
         if (done) break;
@@ -218,7 +275,10 @@ export class HotelApiClient {
   }
 
   register(body: {
-    login_name: string;
+    email: string;
+    phone_e164: string;
+    email_code: string;
+    phone_code: string;
     password: string;
     display_name?: string;
     hotel_display_name?: string;

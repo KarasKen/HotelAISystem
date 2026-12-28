@@ -18,6 +18,8 @@ import {
 import { normalizeIntentPayload } from "./intent-normalize";
 import { softLocalClarify } from "./local-intent-fastpath";
 import { LlmSettingsService } from "./llm-settings.service";
+import { BillingService } from "../billing/billing.service";
+import { EntitlementService } from "../billing/entitlement.service";
 
 /** 关思考后通常数秒内返回；仅整轮失败才本地兜底 */
 const DEFAULT_TIMEOUT_MS = 12_000;
@@ -31,6 +33,8 @@ export class LlmService {
     private readonly settings: LlmSettingsService,
     private readonly tokenUsage: TokenUsageService,
     private readonly tokenLimits: TokenLimitService,
+    private readonly entitlement: EntitlementService,
+    private readonly billing: BillingService,
   ) {}
 
   /** Test/harness override — production uses DB/env via LlmSettingsService. */
@@ -52,6 +56,7 @@ export class LlmService {
   ) {
     const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const lastUser = [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
+    await this.entitlement.assertHotel(opts?.usage?.hotelOwnerId, opts?.usage?.hotelId);
     await this.tokenLimits.assertUsage(opts?.usage);
     const provider = await this.resolveProvider();
     const started = Date.now();
@@ -98,6 +103,7 @@ export class LlmService {
     usage?: LlmUsageContext;
   }) {
     const timeoutMs = input.timeoutMs ?? 4_000;
+    await this.entitlement.assertHotel(input.usage?.hotelOwnerId, input.usage?.hotelId);
     await this.tokenLimits.assertUsage(input.usage);
     const provider = await this.resolveProvider();
     const sink = emptyUsageSink();
@@ -131,6 +137,7 @@ export class LlmService {
     maxTokens?: number;
     usage?: LlmUsageContext;
   }) {
+    await this.entitlement.assertHotel(input.usage?.hotelOwnerId, input.usage?.hotelId);
     await this.tokenLimits.assertUsage(input.usage);
     const provider = await this.resolveProvider();
     const sink = emptyUsageSink();
@@ -157,6 +164,7 @@ export class LlmService {
     ctx?: LlmUsageContext,
   ) {
     await this.tokenUsage.record(provider, usage, ctx);
+    await this.billing.consumeUsage(ctx?.hotelOwnerId, ctx?.hotelId, usage.totalTokens);
   }
 
   private async resolveProvider(): Promise<LlmProvider> {

@@ -3,6 +3,7 @@ export * from "./password";
 export * from "./home";
 export * from "./rooms";
 export * from "./finance";
+export * from "./billing";
 export * from "./llm";
 export * from "./audit";
 export * from "./tasks";

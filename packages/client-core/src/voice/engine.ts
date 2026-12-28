@@ -8,12 +8,15 @@ import { io, type Socket } from "socket.io-client";
 import { getLocale, t } from "../i18n";
 import { DUPLEX_FRAME_SAMPLES } from "./duplexGate";
 import { getVoiceEnv } from "./env";
+import { getNativeVoice } from "./native";
 
 function voiceSocketOrigin(): string {
   return getVoiceEnv().socketOrigin();
 }
 
+/** 当前环境能不能采音和播报：原生 App 看有没有接上系统能力，其余看浏览器接口 */
 function canUseBrowserVoice(): boolean {
+  if (getNativeVoice()) return true;
   return (
     typeof window !== "undefined" &&
     typeof Audio !== "undefined" &&
@@ -59,7 +62,10 @@ function base64ToBytes(b64: string): Uint8Array {
 }
 
 function int16ToBase64(pcm: Int16Array): string {
-  const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+  return bytesToBase64(new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength));
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -118,8 +124,15 @@ async function waitSocketConnected(socket: Socket): Promise<void> {
     });
     socket.once("connect_error", (error) => {
       clearTimeout(timer);
-      const msg = error instanceof Error ? error.message : t("语音通道连接失败");
-      reject(new Error(/unauthorized/i.test(msg) ? t("语音通道鉴权失败，请重新登录") : msg));
+      const msg = error instanceof Error ? error.message : "";
+      // 传输层自己的报错（websocket error、timeout）是英文原文，换成人能看懂的话
+      reject(
+        new Error(
+          /unauthorized/i.test(msg)
+            ? t("语音通道鉴权失败，请重新登录")
+            : t("无法连接到服务器，请检查网络后重试"),
+        ),
+      );
     });
   });
 }
@@ -217,6 +230,8 @@ const MIC_AUDIO_BASE: MediaTrackConstraints = {
  */
 export async function primeMicrophoneAccess(): Promise<"granted" | "prompt" | "denied" | "unknown"> {
   if (!canUseBrowserVoice()) return "unknown";
+  const native = getNativeVoice();
+  if (native) return native.micPermission().catch(() => "unknown" as const);
   try {
     const perm = await navigator.permissions.query({
       name: "microphone" as PermissionName,
@@ -422,6 +437,8 @@ export class PcmMicStreamer {
   private followTimer: ReturnType<typeof setInterval> | null = null;
   private swapping = false;
   private stopped = true;
+  /** 正在用原生采音（没有 AudioContext） */
+  private nativeOn = false;
   private readonly onDeviceChange = () => {
     void this.syncToSystemMic();
   };
@@ -440,6 +457,27 @@ export class PcmMicStreamer {
     this.onLevel = onLevel ?? null;
     this.onDevice = onDevice ?? null;
     this.onGateFrame = onGateFrame ?? null;
+
+    const native = getNativeVoice();
+    if (native) {
+      try {
+        if (!(await native.requestMicPermission())) {
+          throw new Error(t("没有麦克风权限：请在系统设置里允许本应用使用麦克风"));
+        }
+        await native.startPcm((pcmBase64) => {
+          if (this.stopped) return;
+          const bytes = base64ToBytes(pcmBase64);
+          this.acceptPcm16k(new Int16Array(bytes.buffer, 0, bytes.byteLength >> 1));
+        });
+      } catch (error) {
+        this.stopped = true;
+        throw error;
+      }
+      this.nativeOn = true;
+      this.deviceLabel = t("本机麦克风");
+      this.onDevice?.(this.deviceLabel);
+      return;
+    }
 
     const AudioCtx =
       window.AudioContext ||
@@ -511,30 +549,7 @@ export class PcmMicStreamer {
     processor.onaudioprocess = (event) => {
       if (this.stopped) return;
       const input = event.inputBuffer.getChannelData(0);
-      let peak = 0;
-      let sum = 0;
-      for (let i = 0; i < input.length; i++) {
-        const v = Math.abs(input[i]!);
-        if (v > peak) peak = v;
-        sum += input[i]! * input[i]!;
-      }
-      const rms = Math.sqrt(sum / Math.max(1, input.length));
-      this.onLevel?.(Math.min(1, Math.max(peak * 1.8, rms * 3)));
-
-      const resampled = downsampleTo16k(input, this.context!.sampleRate);
-      this.emitGateFrames(resampled);
-      const merged = new Int16Array(this.pending.length + resampled.length);
-      merged.set(this.pending, 0);
-      merged.set(resampled, this.pending.length);
-      let offset = 0;
-      while (offset + this.frameSamples <= merged.length) {
-        const slice = merged.subarray(offset, offset + this.frameSamples);
-        const copy = new Int16Array(slice.length);
-        copy.set(slice);
-        this.noteFrame(copy);
-        offset += this.frameSamples;
-      }
-      this.pending = merged.subarray(offset);
+      this.acceptPcm16k(downsampleTo16k(input, this.context!.sampleRate));
     };
     // 接到 MediaStreamDestination，避免 gain=0 被 Chrome 优化掉采音回调
     this.source.connect(processor);
@@ -542,7 +557,33 @@ export class PcmMicStreamer {
   }
 
   get capturing(): boolean {
-    return !this.stopped && Boolean(this.context);
+    return !this.stopped && (this.nativeOn || Boolean(this.context));
+  }
+
+  /** 浏览器和原生采音都汇到这里：报音量、喂打断门控、切成 200ms 识别包 */
+  private acceptPcm16k(pcm: Int16Array) {
+    let peak = 0;
+    let sum = 0;
+    for (let i = 0; i < pcm.length; i++) {
+      const v = Math.abs(pcm[i]!) / 0x8000;
+      if (v > peak) peak = v;
+      sum += v * v;
+    }
+    const rms = Math.sqrt(sum / Math.max(1, pcm.length));
+    this.onLevel?.(Math.min(1, Math.max(peak * 1.8, rms * 3)));
+
+    this.emitGateFrames(pcm);
+    const merged = new Int16Array(this.pending.length + pcm.length);
+    merged.set(this.pending, 0);
+    merged.set(pcm, this.pending.length);
+    let offset = 0;
+    while (offset + this.frameSamples <= merged.length) {
+      const copy = new Int16Array(this.frameSamples);
+      copy.set(merged.subarray(offset, offset + this.frameSamples));
+      this.noteFrame(copy);
+      offset += this.frameSamples;
+    }
+    this.pending = merged.slice(offset);
   }
 
   /** 16 kHz 流上每 512 点回调一次，供打断门控，不替代识别用的 200ms 包 */
@@ -635,8 +676,12 @@ export class PcmMicStreamer {
       clearInterval(this.followTimer);
       this.followTimer = null;
     }
+    if (this.nativeOn) {
+      this.nativeOn = false;
+      await getNativeVoice()?.stopPcm().catch(() => undefined);
+    }
     try {
-      navigator.mediaDevices.removeEventListener?.("devicechange", this.onDeviceChange);
+      navigator.mediaDevices?.removeEventListener?.("devicechange", this.onDeviceChange);
     } catch {
       /* ignore */
     }
@@ -1060,22 +1105,27 @@ export async function speakTextStream(opts: {
   signal?: AbortSignal;
   onAudible?: () => void;
 }): Promise<void> {
-  if (typeof Audio === "undefined") return;
+  const native = getNativeVoice();
+  if (!native && typeof Audio === "undefined") return;
   if (opts.signal?.aborted) return;
   const text = opts.text.trim();
   if (!text) return;
   const base = getVoiceEnv().httpBase() || voiceSocketOrigin();
+  const streamFetch = getVoiceEnv().streamFetch ?? fetch;
   const chunks: Uint8Array[] = [];
+  const nativePlayer = native
+    ? createNativeStreamPlayer(opts.onAudible ? { onAudible: opts.onAudible } : undefined)
+    : null;
   let res: Response;
   try {
-    res = await fetch(`${base}/v1/ai/voice/tts/stream`, {
+    res = await streamFetch(`${base}/v1/ai/voice/tts/stream`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${opts.token}`,
         "Content-Type": "application/json",
         "X-Hotel-Locale": getLocale(),
       },
-      body: JSON.stringify({ text, locale: getLocale() }),
+      body: JSON.stringify({ text, locale: getLocale(), ...(native ? { format: "pcm" } : {}) }),
       ...(opts.signal ? { signal: opts.signal } : {}),
     });
   } catch (error) {
@@ -1089,35 +1139,59 @@ export async function speakTextStream(opts: {
   if (!res.body) throw new Error(t("无 TTS 响应体"));
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
+  // 原生端边收边播：打断时立刻停声，不等下一包
+  const stopNative = () => nativePlayer?.abort();
+  if (nativePlayer) opts.signal?.addEventListener("abort", stopNative, { once: true });
+  let nativeGotAudio = false;
   let carry = "";
-  while (true) {
-    if (opts.signal?.aborted) {
-      await reader.cancel().catch(() => undefined);
+  try {
+    while (true) {
+      if (opts.signal?.aborted) {
+        await reader.cancel().catch(() => undefined);
+        return;
+      }
+      const { value, done } = await reader.read();
+      if (done) break;
+      carry += decoder.decode(value, { stream: true });
+      const parts = carry.split("\n\n");
+      carry = parts.pop() ?? "";
+      for (const part of parts) {
+        const lines = part.split(/\n/);
+        let event = "message";
+        const dataLines: string[] = [];
+        for (const line of lines) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        if (!dataLines.length) continue;
+        let data: { audio_base64?: string; format?: string; message?: string };
+        try {
+          data = JSON.parse(dataLines.join("\n")) as typeof data;
+        } catch {
+          continue;
+        }
+        if (event === "error") throw new Error(data.message || t("播报失败"));
+        if (event !== "audio" || !data.audio_base64) continue;
+        if (nativePlayer) {
+          nativeGotAudio = true;
+          nativePlayer.push(data.audio_base64, data.format);
+        } else {
+          chunks.push(base64ToBytes(data.audio_base64));
+        }
+      }
+    }
+    if (nativePlayer) {
+      if (opts.signal?.aborted) return;
+      if (!nativeGotAudio) throw new Error(t("播报失败"));
+      await nativePlayer.end();
       return;
     }
-    const { value, done } = await reader.read();
-    if (done) break;
-    carry += decoder.decode(value, { stream: true });
-    const parts = carry.split("\n\n");
-    carry = parts.pop() ?? "";
-    for (const part of parts) {
-      const lines = part.split(/\n/);
-      let event = "message";
-      const dataLines: string[] = [];
-      for (const line of lines) {
-        if (line.startsWith("event:")) event = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (!dataLines.length) continue;
-      let data: { audio_base64?: string; message?: string };
-      try {
-        data = JSON.parse(dataLines.join("\n")) as { audio_base64?: string; message?: string };
-      } catch {
-        continue;
-      }
-      if (event === "error") throw new Error(data.message || t("播报失败"));
-      if (event === "audio" && data.audio_base64) chunks.push(base64ToBytes(data.audio_base64));
-    }
+  } catch (error) {
+    nativePlayer?.abort();
+    if (opts.signal?.aborted) return;
+    throw error;
+  } finally {
+    opts.signal?.removeEventListener("abort", stopNative);
   }
   if (opts.signal?.aborted) return;
   if (!chunks.length) throw new Error(t("播报失败"));
@@ -1192,6 +1266,62 @@ function watchPlaybackStart(
     noted = true;
     onAudible();
   });
+}
+
+/** 播报音频的采样率；与服务端合成参数一致 */
+const TTS_SAMPLE_RATE = 24_000;
+
+type StreamPlayer = {
+  /** format 为服务端随包给出的编码；浏览器只会收到 mp3 */
+  push: (audioBase64: string, format?: string) => void;
+  end: () => Promise<void>;
+  abort: () => void;
+};
+
+/**
+ * 原生端播报：收到 PCM 就送系统播放器，无缝且能立刻打断。
+ * 服务端还是旧版、只给 mp3 时，攒齐整段再播，保证有声音。
+ */
+function createNativeStreamPlayer(opts?: { onAudible?: () => void }): StreamPlayer {
+  const native = getNativeVoice()!;
+  let pcm: ReturnType<typeof native.openPcmPlayer> | null = null;
+  let clip: ReturnType<typeof native.playClip> | null = null;
+  const encoded: Uint8Array[] = [];
+  let aborted = false;
+  return {
+    push: (audioBase64, format) => {
+      if (aborted) return;
+      if (format !== "pcm") {
+        encoded.push(base64ToBytes(audioBase64));
+        return;
+      }
+      pcm ??= native.openPcmPlayer({
+        sampleRate: TTS_SAMPLE_RATE,
+        ...(opts?.onAudible ? { onAudible: opts.onAudible } : {}),
+      });
+      pcm.push(audioBase64);
+    },
+    end: async () => {
+      if (aborted) return;
+      if (pcm) await pcm.end();
+      if (aborted || !encoded.length) return;
+      clip = native.playClip({ mime: "audio/mpeg", dataBase64: bytesToBase64(concatUint8(encoded)) });
+      opts?.onAudible?.();
+      await clip.done;
+    },
+    abort: () => {
+      aborted = true;
+      encoded.length = 0;
+      pcm?.abort();
+      clip?.stop();
+    },
+  };
+}
+
+function createStreamPlayer(opts?: { onAudible?: () => void }): StreamPlayer {
+  if (getNativeVoice()) return createNativeStreamPlayer(opts);
+  const player = createMp3StreamPlayer(opts);
+  return { ...player, push: (audioBase64) => player.push(base64ToBytes(audioBase64)) };
 }
 
 function createMp3StreamPlayer(opts?: { onAudible?: () => void }): {
@@ -1438,7 +1568,7 @@ function flushableTtsSuffix(pending: string): { flush: string; rest: string } {
   return { flush: "", rest: text };
 }
 
-type TtsEpochPacket = { epoch?: number; audio_base64?: string; message?: string };
+type TtsEpochPacket = { epoch?: number; audio_base64?: string; format?: string; message?: string };
 
 /**
  * 随 LLM reply delta 增量送入双向 TTS，边生成边播报。
@@ -1460,7 +1590,7 @@ export async function createStreamingSpeaker(opts: {
   let userStopped = false;
   /** 这一代 socket 播报已作废（打断、超时或自然结束后不再收包）。 */
   let retired = false;
-  const player = createMp3StreamPlayer(
+  const player = createStreamPlayer(
     opts.onAudible ? { onAudible: opts.onAudible } : undefined,
   );
   let failReady: (error: Error) => void = () => {};
@@ -1566,7 +1696,7 @@ export async function createStreamingSpeaker(opts: {
 
   const onAudio = (data: TtsEpochPacket) => {
     if (!acceptPacket(data) || !data.audio_base64) return;
-    player.push(base64ToBytes(data.audio_base64));
+    player.push(data.audio_base64, data.format);
   };
   const onDone = (data?: TtsEpochPacket) => {
     if (!acceptPacket(data)) return;
@@ -1594,7 +1724,7 @@ export async function createStreamingSpeaker(opts: {
     socket?.off("tts.done", onDone);
     socket?.off("tts.error", onError);
   };
-  socket.emit("tts.start", { epoch, locale: getLocale() });
+  socket.emit("tts.start", { epoch, locale: getLocale(), ...(getNativeVoice() ? { format: "pcm" } : {}) });
 
   const emitTtsText = (text: string) => {
     const piece = text.trim();

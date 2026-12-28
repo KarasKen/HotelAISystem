@@ -5,6 +5,7 @@ export * from "./dto.js";
 export * from "./parse.js";
 export * from "./health.js";
 export * from "./auth.js";
+export * from "./billing.js";
 export * from "./intent.js";
 export * from "./realtime.js";
 

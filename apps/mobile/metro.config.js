@@ -59,6 +59,9 @@ function proxyToApi(req, res) {
 
 config.server = {
   ...config.server,
+  // Expo SDK 54 在 Windows + pnpm workspace 下会把 Metro server root 指到仓库根，
+  // Gradle 打 APK 时就会找不到 apps/mobile/index.js。
+  ...(process.platform === "win32" ? { unstable_serverRoot: __dirname } : {}),
   enhanceMiddleware: (middleware) => {
     return (req, res, next) => {
       const url = req.url || "";

@@ -64,6 +64,13 @@ function ttsEndpoints(apiKey: string) {
   return { http: TTS_HTTP_STANDARD, wsUni: TTS_WS_UNI_STANDARD, wsBi: TTS_WS_BI_STANDARD };
 }
 
+/** mp3 给浏览器；pcm（16 位单声道）给手机原生播放器，边到边播 */
+export type TtsFormat = "mp3" | "pcm";
+
+export function parseTtsFormat(value: unknown): TtsFormat {
+  return value === "pcm" ? "pcm" : "mp3";
+}
+
 export type TtsAudioChunk = {
   audioBase64: string;
   format: string;
@@ -78,10 +85,12 @@ export async function streamTtsHttp(opts: {
   speaker?: string;
   locale?: string | null;
   sampleRate?: number;
+  format?: TtsFormat | undefined;
   onChunk: (chunk: TtsAudioChunk) => void;
   signal?: AbortSignal;
 }): Promise<void> {
   const sampleRate = opts.sampleRate ?? 24000;
+  const format = opts.format ?? "mp3";
   const speaker = opts.speaker ?? DEFAULT_TTS_SPEAKER;
   const endpoints = ttsEndpoints(opts.apiKey);
   const res = await fetch(endpoints.http, {
@@ -98,7 +107,7 @@ export async function streamTtsHttp(opts: {
         text: opts.text,
         speaker,
         audio_params: {
-          format: "mp3",
+          format,
           sample_rate: sampleRate,
         },
         additions: ttsAdditions(opts.locale),
@@ -136,7 +145,7 @@ export async function streamTtsHttp(opts: {
       if (code === 20000000) {
         opts.onChunk({
           audioBase64: "",
-          format: "mp3",
+          format,
           sampleRate,
           final: true,
         });
@@ -149,7 +158,7 @@ export async function streamTtsHttp(opts: {
         gotAudio = true;
         opts.onChunk({
           audioBase64: data.data,
-          format: "mp3",
+          format,
           sampleRate,
         });
       }
@@ -157,7 +166,7 @@ export async function streamTtsHttp(opts: {
   }
 
   if (!gotAudio) throw new Error("TTS HTTP returned no audio");
-  opts.onChunk({ audioBase64: "", format: "mp3", sampleRate, final: true });
+  opts.onChunk({ audioBase64: "", format, sampleRate, final: true });
 }
 
 /** WS 单向：完整文本一次发送，音频流式返回。 */
@@ -167,9 +176,11 @@ export function streamTtsWsUnidirectional(opts: {
   speaker?: string;
   locale?: string | null;
   sampleRate?: number;
+  format?: TtsFormat | undefined;
   onChunk: (chunk: TtsAudioChunk) => void;
 }): Promise<void> {
   const sampleRate = opts.sampleRate ?? 24000;
+  const format = opts.format ?? "mp3";
   const speaker = opts.speaker ?? DEFAULT_TTS_SPEAKER;
   const connectId = randomUUID();
   const endpoints = ttsEndpoints(opts.apiKey);
@@ -207,7 +218,7 @@ export function streamTtsWsUnidirectional(opts: {
               text: opts.text,
               speaker,
               audio_params: {
-                format: "mp3",
+                format,
                 sample_rate: sampleRate,
               },
               additions: ttsAdditions(opts.locale),
@@ -230,7 +241,7 @@ export function streamTtsWsUnidirectional(opts: {
         if (msg.type === MsgType.AudioOnlyServer && msg.payload.length) {
           opts.onChunk({
             audioBase64: msg.payload.toString("base64"),
-            format: "mp3",
+            format,
             sampleRate,
           });
         }
@@ -240,7 +251,7 @@ export function streamTtsWsUnidirectional(opts: {
         ) {
           if (!settled) {
             settled = true;
-            opts.onChunk({ audioBase64: "", format: "mp3", sampleRate, final: true });
+            opts.onChunk({ audioBase64: "", format, sampleRate, final: true });
             resolve();
           }
           try {
@@ -261,7 +272,7 @@ export function streamTtsWsUnidirectional(opts: {
     ws.on("close", () => {
       if (!settled) {
         settled = true;
-        opts.onChunk({ audioBase64: "", format: "mp3", sampleRate, final: true });
+        opts.onChunk({ audioBase64: "", format, sampleRate, final: true });
         resolve();
       }
     });
@@ -280,10 +291,12 @@ export function openTtsBidirectional(opts: {
   speaker?: string;
   locale?: string | null;
   sampleRate?: number;
+  format?: TtsFormat | undefined;
   onChunk: (chunk: TtsAudioChunk) => void;
   onError: (error: Error) => void;
 }): Promise<TtsBidirectionalSession> {
   const sampleRate = opts.sampleRate ?? 24000;
+  const format = opts.format ?? "mp3";
   const speaker = opts.speaker ?? DEFAULT_TTS_SPEAKER;
   const connectId = randomUUID();
   const sessionId = randomUUID();
@@ -307,7 +320,7 @@ export function openTtsBidirectional(opts: {
     const baseParams = {
       speaker,
       audio_params: {
-        format: "mp3",
+        format,
         sample_rate: sampleRate,
       },
       additions: ttsAdditions(opts.locale),
@@ -387,7 +400,7 @@ export function openTtsBidirectional(opts: {
             return;
           }
           if (msg.event === EventType.SessionFinished) {
-            opts.onChunk({ audioBase64: "", format: "mp3", sampleRate, final: true });
+            opts.onChunk({ audioBase64: "", format, sampleRate, final: true });
             try {
               ws.send(ttsFinishConnection());
               ws.close();
@@ -403,7 +416,7 @@ export function openTtsBidirectional(opts: {
         if (msg.type === MsgType.AudioOnlyServer && msg.payload.length) {
           opts.onChunk({
             audioBase64: msg.payload.toString("base64"),
-            format: "mp3",
+            format,
             sampleRate,
           });
         }

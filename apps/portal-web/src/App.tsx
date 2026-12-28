@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from "react";
-import { HotelClientProvider, roleLabel, t, useAppShell, useLocale } from "@hotel/client-core";
+import { HotelClientProvider, roleLabel, t, useAppShell, useConnectionNotice, useLocale } from "@hotel/client-core";
 import { AiSurfaceRouter } from "./AiSurfaceRouter";
-import { hotelClient } from "./client";
+import { hotelClient, openServerSettings } from "./client";
 import { GuestAiSurface } from "./GuestAiSurface";
 import { LoginScreen } from "./LoginScreen";
 import { PageBody } from "./pages/PageBody";
@@ -9,6 +9,42 @@ import { WeChatWorkspace } from "./WeChatWorkspace";
 
 function LocaleGate(props: { children: ReactNode }) {
   return props.children;
+}
+
+function UpdateBar({ app }: { app: ReturnType<typeof useAppShell> }) {
+  const notice = app.updateNotice;
+  if (!notice) return null;
+  const text =
+    notice.phase === "working"
+      ? t("正在下载更新…")
+      : notice.phase === "failed"
+        ? t("更新失败，请稍后重试")
+        : [t("发现新版本 {version}", { version: notice.latest }), notice.notes].filter(Boolean).join(" · ");
+  return (
+    <div className={notice.force ? "update-bar force" : "update-bar"} role="status">
+      <span>{text}</span>
+      {notice.canInstall && notice.phase !== "working" ? (
+        <button type="button" onClick={app.applyUpdate}>
+          {t("立即更新")}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ConnectionBar() {
+  const notice = useConnectionNotice();
+  if (!notice) return null;
+  return (
+    <div className="connection-bar" role="status">
+      <span>{notice}</span>
+      {openServerSettings ? (
+        <button type="button" onClick={openServerSettings}>
+          {t("服务器地址")}
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 function Shell() {
@@ -69,14 +105,20 @@ function Shell() {
             </div>
             <span className="muted">{who}</span>
           </header>
-          <PageBody blocks={app.blocks} session={session} />
+          {app.entitlementReason ? <p className="error">{app.entitlementReason}</p> : null}
+          {app.updateNotice?.force ? null : <PageBody blocks={app.blocks} session={session} />}
         </main>
       </div>
     );
   }
 
-  if (liveAi) return page;
-  return <LocaleGate key={locale}>{page}</LocaleGate>;
+  const body = liveAi ? page : <LocaleGate key={locale}>{page}</LocaleGate>;
+  return (
+    <>
+      <UpdateBar app={app} />
+      {body}
+    </>
+  );
 }
 
 export function App() {
@@ -87,6 +129,7 @@ export function App() {
   }, [locale]);
   return (
     <HotelClientProvider client={hotelClient}>
+      <ConnectionBar />
       <Shell />
     </HotelClientProvider>
   );

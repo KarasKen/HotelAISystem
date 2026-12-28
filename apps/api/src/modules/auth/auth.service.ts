@@ -7,10 +7,15 @@ import {
   type LoginResponse,
   parseContract,
   changePasswordRequestSchema,
+  loginOtpRequestSchema,
   loginRequestSchema,
+  recoverConfirmSchema,
+  recoverStartSchema,
   refreshRequestSchema,
   registerRequestSchema,
 } from "@hotel/contracts";
+import { normalizeEmail, normalizePhone } from "./contact";
+import { VerificationService } from "./verification.service";
 import { AccountRole, AccountStatus, ErrorReasonCode, SensitiveCapability } from "@hotel/domain";
 import { normalizeLocale } from "../translate/locale";
 import { PersistenceError } from "../../common/persistence/errors";
@@ -67,6 +72,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwords: PasswordService,
+    private readonly verification: VerificationService,
     private readonly tokens: TokenService,
   ) {}
 
@@ -189,23 +195,31 @@ export class AuthService {
       );
     }
 
-    const loginName = input.login_name.trim();
+    const email = normalizeEmail(input.email);
+    const phone = normalizePhone(input.phone_e164);
     const taken = await this.prisma.account.findFirst({
-      where: { loginName, role: { in: [...OWNER_LOGIN_ROLES] } },
+      where: {
+        role: { in: [...OWNER_LOGIN_ROLES] },
+        OR: [{ loginName: email }, { email }, { phoneE164: phone }],
+      },
     });
     if (taken) {
-      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "登录名已被使用");
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该邮箱或手机号已被使用");
     }
+    await this.verification.assertCode("email", email, "register", input.email_code);
+    await this.verification.assertCode("sms", phone, "register", input.phone_code);
+    await this.verification.consume("email", email, "register", input.email_code);
+    await this.verification.consume("sms", phone, "register", input.phone_code);
 
     const passwordHash = await this.passwords.hash(input.password);
-    const displayName = input.display_name?.trim() || loginName;
+    const displayName = input.display_name?.trim() || email;
     const hotelDisplayName = input.hotel_display_name?.trim() || "未命名酒店";
     let account;
     try {
-      account = await this.createRegisteredOwner(loginName, passwordHash, displayName, hotelDisplayName);
+      account = await this.createRegisteredOwner(email, phone, passwordHash, displayName, hotelDisplayName);
     } catch (err) {
       if (typeof err === "object" && err && "code" in err && (err as { code?: string }).code === "P2002") {
-        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "登录名已被使用");
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该邮箱或手机号已被使用");
       }
       throw err;
     }
@@ -213,8 +227,66 @@ export class AuthService {
     return this.issueLogin(account, AuthPurpose.HOTEL_OWNER);
   }
 
+  async loginOtp(raw: unknown): Promise<LoginResponse> {
+    const input = parseContract(loginOtpRequestSchema, raw, "验证码登录信息不完整");
+    if ((input.client ?? "hotel") !== "hotel") {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "平台账号请使用密码登录");
+    }
+    const phone = await this.verification.consume("sms", input.phone_e164, "login", input.code);
+    const account = await this.prisma.account.findFirst({
+      where: { phoneE164: phone, role: AccountRole.HOTEL_OWNER },
+    });
+    if (!account) {
+      throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "账号、验证码不正确");
+    }
+    this.assertAccountActive(account);
+    return this.issueLogin(account, AuthPurpose.HOTEL_OWNER);
+  }
+
+  async recoverStart(raw: unknown) {
+    const input = parseContract(recoverStartSchema, raw, "找回信息不完整");
+    const target = input.channel === "email" ? normalizeEmail(input.target) : normalizePhone(input.target);
+    const account = await this.prisma.account.findFirst({
+      where:
+        input.channel === "email"
+          ? { email: target, role: AccountRole.HOTEL_OWNER }
+          : { phoneE164: target, role: AccountRole.HOTEL_OWNER },
+    });
+    // 无论账号是否存在都返回成功，避免被用来探测注册信息。
+    if (account) {
+      await this.verification.send({ channel: input.channel, target, purpose: "recover" });
+    }
+    return { ok: true };
+  }
+
+  async recoverConfirm(raw: unknown): Promise<LoginResponse> {
+    const input = parseContract(recoverConfirmSchema, raw, "找回信息不完整");
+    const target = await this.verification.consume(input.channel, input.target, "recover", input.code);
+    const account = await this.prisma.account.findFirst({
+      where:
+        input.channel === "email"
+          ? { email: target, role: AccountRole.HOTEL_OWNER }
+          : { phoneE164: target, role: AccountRole.HOTEL_OWNER },
+    });
+    if (!account) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "验证码无效或已过期");
+    }
+    const passwordHash = await this.passwords.hash(input.new_password);
+    await this.prisma.account.update({
+      where: { id: account.id },
+      data: { passwordHash, sessionVersion: { increment: 1 } },
+    });
+    await this.prisma.authSession.updateMany({
+      where: { accountId: account.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    const fresh = await this.prisma.account.findUniqueOrThrow({ where: { id: account.id } });
+    return this.issueLogin(fresh, AuthPurpose.HOTEL_OWNER);
+  }
+
   private async createRegisteredOwner(
-    loginName: string,
+    email: string,
+    phone: string,
     passwordHash: string,
     displayName: string,
     hotelDisplayName: string,
@@ -241,6 +313,16 @@ export class AuthService {
               moneyBalanceCents: 0n,
             },
           });
+          await tx.hotelBilling.create({
+            data: {
+              hotelOwnerId: ownerOrg.id,
+              hotelId: hotel.id,
+              plan: "subscription",
+              includedTokens: 1_000_000,
+              subscriptionFeeCents: 9900,
+            },
+          });
+          const now = new Date();
           return tx.account.create({
             data: {
               hotelOwnerId: ownerOrg.id,
@@ -248,7 +330,11 @@ export class AuthService {
               branchId: null,
               role: AccountRole.HOTEL_OWNER,
               displayName,
-              loginName,
+              loginName: email,
+              email,
+              emailVerifiedAt: now,
+              phoneE164: phone,
+              phoneVerifiedAt: now,
               passwordHash,
               createdByAdminId: null,
               status: AccountStatus.ACTIVE,
@@ -605,7 +691,7 @@ export class AuthService {
   private async matchOwnerLogin(loginName: string, password: string): Promise<Account | null> {
     const candidates = await this.prisma.account.findMany({
       where: {
-        loginName,
+        OR: [{ loginName }, { email: loginName.toLowerCase() }, { phoneE164: loginName }],
         role: { notIn: [...HOTEL_ID_LOGIN_ROLES, ...PLATFORM_LOGIN_ROLES] },
       },
     });

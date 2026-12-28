@@ -8,7 +8,7 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
     onEnter: props.onEnter,
     initialError: props.initialError ?? null,
   });
-  const { mode, setMode, fields, setField, busy, error } = form;
+  const { mode, setMode, fields, setField, busy, error, notice } = form;
 
   return (
     <ScrollView contentContainerStyle={styles.login}>
@@ -22,8 +22,14 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
         <Pressable onPress={() => setMode("account")}>
           <Text style={mode === "account" ? styles.tabActive : styles.muted}>{t("账号登录")}</Text>
         </Pressable>
+        <Pressable onPress={() => setMode("otp")}>
+          <Text style={mode === "otp" ? styles.tabActive : styles.muted}>{t("验证码登录")}</Text>
+        </Pressable>
         <Pressable onPress={() => setMode("register")}>
           <Text style={mode === "register" ? styles.tabActive : styles.muted}>{t("注册酒店账号")}</Text>
+        </Pressable>
+        <Pressable onPress={() => setMode("recover")}>
+          <Text style={mode === "recover" ? styles.tabActive : styles.muted}>{t("找回密码")}</Text>
         </Pressable>
         <Pressable onPress={() => setMode("guest")}>
           <Text style={mode === "guest" ? styles.tabActive : styles.muted}>{t("旅客入住码")}</Text>
@@ -55,22 +61,61 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
             onChangeText={(v) => setField("hotelPublicId", v)}
             autoCapitalize="none"
           />
-          <Text style={styles.muted}>{t("酒店老板不用填写酒店 ID。酒店 ID 由系统分配，酒店账号可在组织页查看。")}</Text>
+        </>
+      ) : mode === "otp" ? (
+        <>
+          <Text style={styles.muted}>{t("酒店老板可用已验证手机号收取验证码登录。")}</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="+14155552671"
+            value={fields.otpPhone}
+            onChangeText={(v) => setField("otpPhone", v)}
+            autoCapitalize="none"
+          />
+          <Pressable onPress={() => void form.sendOtpCode()} disabled={busy}>
+            <Text style={styles.tabActive}>{t("发送验证码")}</Text>
+          </Pressable>
+          <TextInput
+            style={styles.input}
+            placeholder={t("验证码")}
+            value={fields.otpCode}
+            onChangeText={(v) => setField("otpCode", v)}
+          />
         </>
       ) : mode === "register" ? (
         <>
           <Text style={styles.muted}>
-            {t("注册只创建酒店老板账号。酒店经理、服务员和 AI 账号由酒店内部生成。注册成功后，系统会分配酒店 ID，生成后不能修改。")}
+            {t("注册只创建酒店老板账号。必须同时验证国际邮箱和带国家区号的手机号。没有免费试用，开通后按订阅、按量或综合付费。")}
           </Text>
-          <Text style={styles.muted}>{t("登录账号（必填）")}</Text>
           <TextInput
             style={styles.input}
-            placeholder={t("登录账号")}
-            value={fields.loginName}
-            onChangeText={(v) => setField("loginName", v)}
+            placeholder={t("国际邮箱")}
+            value={fields.email}
+            onChangeText={(v) => setField("email", v)}
             autoCapitalize="none"
           />
-          <Text style={styles.muted}>{t("密码（必填）")}</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="+14155552671"
+            value={fields.phone}
+            onChangeText={(v) => setField("phone", v)}
+            autoCapitalize="none"
+          />
+          <Pressable onPress={() => void form.sendRegisterCodes()} disabled={busy}>
+            <Text style={styles.tabActive}>{t("发送邮箱和短信验证码")}</Text>
+          </Pressable>
+          <TextInput
+            style={styles.input}
+            placeholder={t("邮箱验证码")}
+            value={fields.emailCode}
+            onChangeText={(v) => setField("emailCode", v)}
+          />
+          <TextInput
+            style={styles.input}
+            placeholder={t("短信验证码")}
+            value={fields.phoneCode}
+            onChangeText={(v) => setField("phoneCode", v)}
+          />
           <TextInput
             style={styles.input}
             placeholder={t("密码")}
@@ -78,7 +123,6 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
             onChangeText={(v) => setField("password", v)}
             secureTextEntry
           />
-          <Text style={styles.muted}>{t("确认密码（必填）")}</Text>
           <TextInput
             style={styles.input}
             placeholder={t("确认密码")}
@@ -86,19 +130,59 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
             onChangeText={(v) => setField("confirm", v)}
             secureTextEntry
           />
-          <Text style={styles.muted}>{t("老板姓名（可选，可稍后在账号设置里填写）")}</Text>
           <TextInput
             style={styles.input}
             placeholder={t("老板姓名")}
             value={fields.displayName}
             onChangeText={(v) => setField("displayName", v)}
           />
-          <Text style={styles.muted}>{t("酒店名称（可选，可稍后在账号设置里填写）")}</Text>
           <TextInput
             style={styles.input}
             placeholder={t("酒店名称")}
             value={fields.hotelName}
             onChangeText={(v) => setField("hotelName", v)}
+          />
+        </>
+      ) : mode === "recover" ? (
+        <>
+          <Text style={styles.muted}>{t("用已验证的邮箱或手机号找回酒店老板账号。")}</Text>
+          <View style={styles.modeRow}>
+            <Pressable onPress={() => setField("recoverChannel", "email")}>
+              <Text style={fields.recoverChannel === "email" ? styles.tabActive : styles.muted}>{t("邮箱")}</Text>
+            </Pressable>
+            <Pressable onPress={() => setField("recoverChannel", "sms")}>
+              <Text style={fields.recoverChannel === "sms" ? styles.tabActive : styles.muted}>{t("手机号")}</Text>
+            </Pressable>
+          </View>
+          <TextInput
+            style={styles.input}
+            placeholder={fields.recoverChannel === "email" ? t("邮箱") : "+14155552671"}
+            value={fields.recoverTarget}
+            onChangeText={(v) => setField("recoverTarget", v)}
+            autoCapitalize="none"
+          />
+          <Pressable onPress={() => void form.sendRecoverCode()} disabled={busy}>
+            <Text style={styles.tabActive}>{t("发送验证码")}</Text>
+          </Pressable>
+          <TextInput
+            style={styles.input}
+            placeholder={t("验证码")}
+            value={fields.recoverCode}
+            onChangeText={(v) => setField("recoverCode", v)}
+          />
+          <TextInput
+            style={styles.input}
+            placeholder={t("新密码")}
+            value={fields.newPassword}
+            onChangeText={(v) => setField("newPassword", v)}
+            secureTextEntry
+          />
+          <TextInput
+            style={styles.input}
+            placeholder={t("确认密码")}
+            value={fields.newPasswordConfirm}
+            onChangeText={(v) => setField("newPasswordConfirm", v)}
+            secureTextEntry
           />
         </>
       ) : (
@@ -124,6 +208,7 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
         <Text style={styles.buttonText}>{form.submitLabel}</Text>
       </Pressable>
       {error ? <Text style={styles.error}>{error}</Text> : null}
+      {notice ? <Text style={styles.muted}>{notice}</Text> : null}
     </ScrollView>
   );
 }

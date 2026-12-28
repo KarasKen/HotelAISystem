@@ -48,6 +48,8 @@ pnpm dev:platform
 
 统一 App 直连同一服务器。手机上的 `localhost` 指向手机自身，真机调试时把 `EXPO_PUBLIC_API_BASE_URL` 设为电脑的局域网地址，例如 `http://192.168.1.8:3000`。本机也可以打开 http://localhost:8081 查看 App 排版。
 
+实机安装包：双击工作区根目录的 `一键打包.exe`，选择 PC 端、移动端或两端，并填写服务器局域网地址。产物在 `Project/dist-packages/`：`HotelAISystem-PC-Setup.exe` 与 `HotelAISystem-mobile.apk`。
+
 平台工作台：http://localhost:5173 （系统管理员 / 运营人员登录后可配置火山方舟等大模型）
 
 演示账号：

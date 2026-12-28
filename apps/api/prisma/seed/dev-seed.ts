@@ -21,6 +21,31 @@ function codeHash(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
 
+async function ensureDemoBilling(hotelOwnerId: string, hotelId: string, loginName: string, createdById: string) {
+  await prisma.hotelBilling.upsert({
+    where: { hotelOwnerId },
+    create: {
+      hotelOwnerId,
+      hotelId,
+      plan: "subscription",
+      status: "inactive",
+      includedTokens: 1_000_000,
+      subscriptionFeeCents: 9900,
+    },
+    update: {},
+  });
+  await prisma.billingTestWhitelist.upsert({
+    where: { hotelOwnerId },
+    create: {
+      hotelOwnerId,
+      loginName,
+      note: "本地演示酒店，免绑卡与扣款校验",
+      createdById,
+    },
+    update: { loginName },
+  });
+}
+
 const BUILTIN_SERVICES = [
   {
     code: "delivery",
@@ -159,6 +184,7 @@ async function main() {
     }
     if (existing.hotelId) {
       await ensureBuiltinServices(existing.hotelId);
+      await ensureDemoBilling(existing.hotelOwnerId, existing.hotelId, existing.loginName ?? "owner.ada", existing.id);
     }
     console.log("seed accounts already exist; demo password hashes, guest code, services refreshed");
     return;
@@ -408,6 +434,12 @@ async function main() {
   });
 
   await ensureBuiltinServices(hotel.id);
+  const ownerAccount = await prisma.account.findFirst({
+    where: { hotelOwnerId: owner.id, role: "hotel_owner" },
+  });
+  if (ownerAccount) {
+    await ensureDemoBilling(owner.id, hotel.id, ownerAccount.loginName ?? "owner.ada", ownerAccount.id);
+  }
 
   console.log(
     JSON.stringify(

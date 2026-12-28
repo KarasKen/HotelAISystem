@@ -175,6 +175,7 @@ export function navForRole(role: string): NavItem[] {
         nav("tasks", t("任务")),
         nav("chat", t("聊天")),
         nav("finance", t("积分与余额"), t("财务")),
+        nav("billing", t("订阅与付费"), t("付费")),
         nav("profile", t("个人设置"), t("设置")),
       ];
     case "hotel_vp":

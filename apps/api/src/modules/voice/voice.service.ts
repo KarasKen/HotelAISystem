@@ -14,6 +14,7 @@ import {
   streamTtsWsUnidirectional,
   type TtsAudioChunk,
   type TtsBidirectionalSession,
+  type TtsFormat,
 } from "./volcano-tts.client";
 
 type AsrHttpSession = {
@@ -266,6 +267,7 @@ export class VoiceService {
     text: string;
     speaker?: string;
     locale?: string | null;
+    format?: TtsFormat;
     principal?: AuthPrincipal;
     onChunk: (chunk: TtsAudioChunk) => void;
     signal?: AbortSignal;
@@ -282,6 +284,7 @@ export class VoiceService {
         text: opts.text,
         speaker,
         locale,
+        format: opts.format,
         onChunk: opts.onChunk,
         signal: opts.signal,
       });
@@ -294,6 +297,7 @@ export class VoiceService {
         text: opts.text,
         speaker,
         locale,
+        format: opts.format,
         onChunk: opts.onChunk,
       });
     }
@@ -302,6 +306,7 @@ export class VoiceService {
   async openTtsStream(opts: {
     speaker?: string;
     locale?: string | null;
+    format?: TtsFormat;
     principal?: AuthPrincipal;
     onChunk: (chunk: TtsAudioChunk) => void;
     onError: (error: Error) => void;
@@ -316,6 +321,7 @@ export class VoiceService {
       apiKey,
       speaker,
       locale,
+      format: opts.format,
       onChunk: opts.onChunk,
       onError: opts.onError,
     });

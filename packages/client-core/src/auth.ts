@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ApiClientError } from "@hotel/api-client";
 import { errorMessage, useApi, useHotelClient, useSessionState } from "./client";
 import { clearDrafts } from "./drafts";
 import { defaultPage, navForRole, usesWeChatShell, type NavItem } from "./labels";
@@ -13,10 +14,10 @@ import {
 } from "./session";
 
 /* ------------------------------------------------------------------ */
-/* 登录表单：账号登录 / 注册酒店账号 / 旅客入住码，三端一份逻辑         */
+/* 登录表单：账号登录 / 验证码登录 / 注册 / 找回 / 旅客入住码           */
 /* ------------------------------------------------------------------ */
 
-export type LoginMode = "account" | "register" | "guest";
+export type LoginMode = "account" | "otp" | "register" | "recover" | "guest";
 
 export type LoginFields = {
   loginName: string;
@@ -27,6 +28,17 @@ export type LoginFields = {
   confirm: string;
   code: string;
   label: string;
+  email: string;
+  phone: string;
+  emailCode: string;
+  phoneCode: string;
+  otpPhone: string;
+  otpCode: string;
+  recoverChannel: string;
+  recoverTarget: string;
+  recoverCode: string;
+  newPassword: string;
+  newPasswordConfirm: string;
 };
 
 const EMPTY_FIELDS: LoginFields = {
@@ -38,6 +50,17 @@ const EMPTY_FIELDS: LoginFields = {
   confirm: "",
   code: "",
   label: "",
+  email: "",
+  phone: "",
+  emailCode: "",
+  phoneCode: "",
+  otpPhone: "",
+  otpCode: "",
+  recoverChannel: "email",
+  recoverTarget: "",
+  recoverCode: "",
+  newPassword: "",
+  newPasswordConfirm: "",
 };
 
 export type LoginForm = {
@@ -47,15 +70,21 @@ export type LoginForm = {
   setField: (key: keyof LoginFields, value: string) => void;
   busy: boolean;
   error: string | null;
+  notice: string | null;
   /** 提交当前模式对应的表单；成功后通过 onEnter 交出登录态 */
   submit: () => Promise<void>;
+  sendRegisterCodes: () => Promise<void>;
+  sendOtpCode: () => Promise<void>;
+  sendRecoverCode: () => Promise<void>;
   /** 当前模式下提交按钮的文案 */
   submitLabel: string;
 };
 
 const SUBMIT_LABEL: Record<LoginMode, { idle: string; busy: string }> = {
   account: { idle: tk("登录"), busy: tk("登录中…") },
+  otp: { idle: tk("验证码登录"), busy: tk("登录中…") },
   register: { idle: tk("注册并进入"), busy: tk("注册中…") },
+  recover: { idle: tk("重置密码并登录"), busy: tk("提交中…") },
   guest: { idle: tk("进入客房服务"), busy: tk("绑定中…") },
 };
 
@@ -68,6 +97,7 @@ export function useLoginForm(opts: {
   const [fields, setFields] = useState<LoginFields>(EMPTY_FIELDS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(opts.initialError ?? null);
+  const [notice, setNotice] = useState<string | null>(null);
   const { onEnter, initialError } = opts;
 
   // 快速登录失败的提示来得比表单晚时同步进来
@@ -79,9 +109,91 @@ export function useLoginForm(opts: {
     setFields((prev) => ({ ...prev, [key]: value }));
   }, []);
 
+  const sendCode = useCallback(
+    async (channel: "email" | "sms", target: string, purpose: "register" | "login" | "recover") => {
+      setBusy(true);
+      setError(null);
+      setNotice(null);
+      try {
+        await api("/v1/auth/verification/send", {
+          method: "POST",
+          body: { channel, target, purpose },
+          auth: "none",
+        });
+        setNotice(channel === "email" ? t("邮箱验证码已发送") : t("短信验证码已发送"));
+      } catch (err) {
+        setError(errorMessage(err, t("验证码发送失败")));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [api],
+  );
+
+  const sendRegisterCodes = useCallback(async () => {
+    if (!fields.email.trim() || !fields.phone.trim()) {
+      setError(t("请先填写邮箱和带国家区号的手机号"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api("/v1/auth/verification/send", {
+        method: "POST",
+        body: { channel: "email", target: fields.email.trim(), purpose: "register" },
+        auth: "none",
+      });
+      await api("/v1/auth/verification/send", {
+        method: "POST",
+        body: { channel: "sms", target: fields.phone.trim(), purpose: "register" },
+        auth: "none",
+      });
+      setNotice(t("邮箱和短信验证码都已发送"));
+    } catch (err) {
+      setError(errorMessage(err, t("验证码发送失败")));
+    } finally {
+      setBusy(false);
+    }
+  }, [api, fields.email, fields.phone]);
+
+  const sendOtpCode = useCallback(async () => {
+    if (!fields.otpPhone.trim()) {
+      setError(t("请填写带国家区号的手机号"));
+      return;
+    }
+    await sendCode("sms", fields.otpPhone.trim(), "login");
+  }, [fields.otpPhone, sendCode]);
+
+  const sendRecoverCode = useCallback(async () => {
+    if (!fields.recoverTarget.trim()) {
+      setError(fields.recoverChannel === "email" ? t("请填写邮箱") : t("请填写带国家区号的手机号"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api("/v1/auth/recover/start", {
+        method: "POST",
+        body: {
+          channel: fields.recoverChannel === "sms" ? "sms" : "email",
+          target: fields.recoverTarget.trim(),
+        },
+        auth: "none",
+      });
+      setNotice(t("如果账号存在，验证码已发送"));
+    } catch (err) {
+      setError(errorMessage(err, t("验证码发送失败")));
+    } finally {
+      setBusy(false);
+    }
+  }, [api, fields.recoverChannel, fields.recoverTarget]);
+
   const submit = useCallback(async () => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       if (mode === "account") {
         // client=hotel：酒店侧各端只认酒店账号，系统管理员 / 运营账号从这里登不进来
@@ -97,18 +209,31 @@ export function useLoginForm(opts: {
           auth: "none",
         });
         onEnter(sessionFromLogin(res));
+      } else if (mode === "otp") {
+        const res = await api<LoginResponse>("/v1/auth/login-otp", {
+          method: "POST",
+          body: { phone_e164: fields.otpPhone.trim(), code: fields.otpCode.trim(), client: "hotel" },
+          auth: "none",
+        });
+        onEnter(sessionFromLogin(res));
       } else if (mode === "register") {
         if (fields.password !== fields.confirm) {
           setError(t("两次输入的密码不一致"));
           return;
         }
         const body: {
-          login_name: string;
+          email: string;
+          phone_e164: string;
+          email_code: string;
+          phone_code: string;
           password: string;
           display_name?: string;
           hotel_display_name?: string;
         } = {
-          login_name: fields.loginName.trim(),
+          email: fields.email.trim(),
+          phone_e164: fields.phone.trim(),
+          email_code: fields.emailCode.trim(),
+          phone_code: fields.phoneCode.trim(),
           password: fields.password,
         };
         if (fields.displayName.trim()) body.display_name = fields.displayName.trim();
@@ -116,6 +241,22 @@ export function useLoginForm(opts: {
         const res = await api<LoginResponse>("/v1/auth/register", {
           method: "POST",
           body,
+          auth: "none",
+        });
+        onEnter(sessionFromLogin(res));
+      } else if (mode === "recover") {
+        if (fields.newPassword !== fields.newPasswordConfirm) {
+          setError(t("两次输入的密码不一致"));
+          return;
+        }
+        const res = await api<LoginResponse>("/v1/auth/recover/confirm", {
+          method: "POST",
+          body: {
+            channel: fields.recoverChannel === "sms" ? "sms" : "email",
+            target: fields.recoverTarget.trim(),
+            code: fields.recoverCode.trim(),
+            new_password: fields.newPassword,
+          },
           auth: "none",
         });
         onEnter(sessionFromLogin(res));
@@ -131,7 +272,14 @@ export function useLoginForm(opts: {
         onEnter(sessionFromGuestBind(res, fields.label));
       }
     } catch (err) {
-      const fallback = mode === "account" ? t("登录失败") : mode === "register" ? t("注册失败") : t("绑定失败");
+      const fallback =
+        mode === "register"
+          ? t("注册失败")
+          : mode === "guest"
+            ? t("绑定失败")
+            : mode === "recover"
+              ? t("找回失败")
+              : t("登录失败");
       setError(errorMessage(err, fallback));
     } finally {
       setBusy(false);
@@ -146,7 +294,11 @@ export function useLoginForm(opts: {
     setField,
     busy,
     error,
+    notice,
     submit,
+    sendRegisterCodes,
+    sendOtpCode,
+    sendRecoverCode,
     submitLabel: t(busy ? labels.busy : labels.idle),
   };
 }
@@ -171,6 +323,7 @@ export type PageBlock =
   | "rooms"
   | "config"
   | "finance"
+  | "billing"
   | "llm"
   | "settings"
   | "audit"
@@ -201,6 +354,8 @@ export function pageBlocks(role: string, page: string): PageBlock[] {
       return ["config"];
     case "finance":
       return ["finance"];
+    case "billing":
+      return ["billing"];
     case "llm":
       return ["llm"];
     case "profile":
@@ -247,15 +402,31 @@ export type AppShell = {
   setPage: (page: string) => void;
   blocks: PageBlock[];
   pageTitle: string;
+  entitlementReason: string | null;
+  updateNotice: {
+    force: boolean;
+    latest: string;
+    notes: string | null;
+    /** 有安装包或网页可刷新时，才能点更新 */
+    canInstall: boolean;
+    phase: "idle" | "working" | "failed";
+  } | null;
+  applyUpdate: () => void;
+  reloadApp: () => void;
 };
 
 export function useAppShell(): AppShell {
-  const { sessions } = useHotelClient();
+  const { sessions, appPlatform, platform, baseUrl } = useHotelClient();
   const api = useApi();
   const session = useSessionState();
   const quickAccount = readQuickParam("quick_account");
   const quickView = readQuickParam("quick_view");
   const [quickError, setQuickError] = useState<string | null>(null);
+  const [entitlementReason, setEntitlementReason] = useState<string | null>(null);
+  const [entitlementAllowed, setEntitlementAllowed] = useState(true);
+  const [updateNotice, setUpdateNotice] = useState<AppShell["updateNotice"]>(null);
+  const updatePackageRef = useRef<{ url: string; sha256: string | null } | null>(null);
+  const updateStartedRef = useRef(false);
   const [page, setPage] = useState(() => {
     const role = sessions.get()?.role ?? "guest";
     return peekLocaleResume() && navForRole(role).some((item) => item.id === "profile")
@@ -297,16 +468,134 @@ export function useAppShell(): AppShell {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quickAccount]);
 
+  const applyUpdate = useCallback(() => {
+    const notice = updateNotice;
+    if (!notice || notice.phase === "working") return;
+    const pkg = updatePackageRef.current;
+    const install = platform.installUpdate;
+    if (!install || !pkg) {
+      if (typeof location !== "undefined" && typeof location.reload === "function") location.reload();
+      return;
+    }
+    updateStartedRef.current = true;
+    setUpdateNotice({ ...notice, phase: "working" });
+    void install(pkg).catch(() => {
+      setUpdateNotice((current) => (current ? { ...current, phase: "failed" } : current));
+    });
+  }, [platform, updateNotice]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const check = () => {
+      api<{
+        update_available?: boolean;
+        force?: boolean;
+        latest_version?: string;
+        notes?: string | null;
+        package_url?: string | null;
+        sha256?: string | null;
+      }>("/v1/app/release", { query: { platform: appPlatform, version: CLIENT_APP_VERSION }, auth: "none" })
+        .then((res) => {
+          if (cancelled) return;
+          if (!res.update_available) {
+            setUpdateNotice(null);
+            return;
+          }
+          const path = res.package_url ?? null;
+          const root = baseUrl().replace(/\/$/, "");
+          updatePackageRef.current = path
+            ? { url: /^https?:\/\//i.test(path) ? path : `${root}${path}`, sha256: res.sha256 ?? null }
+            : null;
+          const canInstall = appPlatform === "web" || Boolean(platform.installUpdate && updatePackageRef.current);
+          setUpdateNotice((current) => ({
+            force: Boolean(res.force),
+            latest: res.latest_version ?? CLIENT_APP_VERSION,
+            notes: res.notes ?? null,
+            canInstall,
+            phase: current && current.latest === res.latest_version ? current.phase : "idle",
+          }));
+        })
+        .catch(() => {
+          /* 版本检查失败不挡使用 */
+        });
+    };
+    check();
+    const timer = setInterval(check, 5 * 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [api, appPlatform, baseUrl, platform.installUpdate]);
+
+  // 安装包发现新版本后直接下载并交给系统安装；网页版仍等用户点刷新
+  useEffect(() => {
+    if (appPlatform === "web") return;
+    if (!updateNotice?.canInstall || updateNotice.phase !== "idle") return;
+    if (updateStartedRef.current) return;
+    applyUpdate();
+  }, [appPlatform, applyUpdate, updateNotice]);
+
+  useEffect(() => {
+    if (!session || session.kind === "guest" || !session.hotelOwnerId) {
+      setEntitlementAllowed(true);
+      setEntitlementReason(null);
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      api<{ allowed?: boolean; reason?: string | null }>("/v1/billing/entitlement")
+        .then((res) => {
+          if (cancelled) return;
+          setEntitlementAllowed(res.allowed !== false);
+          setEntitlementReason(res.allowed === false ? (res.reason ?? t("酒店尚未开通平台服务")) : null);
+        })
+        .catch((err: unknown) => {
+          // 只有服务端明确拒绝才算未开通。断网或服务端故障时保持原状，不把人赶出正常页面
+          const refused = err instanceof ApiClientError && err.status >= 400 && err.status < 500;
+          if (!cancelled && refused) {
+            setEntitlementAllowed(false);
+            setEntitlementReason(t("酒店尚未开通平台服务"));
+          }
+        });
+    };
+    load();
+    const timer = setInterval(load, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [api, session]);
+
   const role = session?.role ?? "";
   const locale = useLocale();
-  const nav = useMemo(() => (session ? navForRole(role) : []), [session, role, locale]);
+  const unpaidHotel = Boolean(
+    session && session.kind !== "guest" && session.hotelOwnerId && !entitlementAllowed,
+  );
+  const unpaidOwner = unpaidHotel && role === "hotel_owner";
+  const nav = useMemo(() => {
+    if (!session) return [];
+    const items = navForRole(role);
+    if (!unpaidHotel) return items;
+    if (unpaidOwner) return items.filter((item) => item.id === "billing" || item.id === "profile");
+    return items.filter((item) => item.id === "profile");
+  }, [session, role, locale, unpaidHotel, unpaidOwner]);
   const current = session
-    ? nav.some((item) => item.id === page)
-      ? page
-      : defaultPage(role)
+    ? unpaidHotel
+      ? unpaidOwner
+        ? page === "profile"
+          ? "profile"
+          : "billing"
+        : "profile"
+      : nav.some((item) => item.id === page)
+        ? page
+        : defaultPage(role)
     : page;
   const blocks = useMemo(() => (session ? pageBlocks(role, current) : []), [session, role, current, locale]);
   const pageTitle = nav.find((item) => item.id === current)?.label ?? t("工作台");
+
+  const reloadApp = useCallback(() => {
+    if (typeof location !== "undefined" && typeof location.reload === "function") location.reload();
+  }, []);
 
   return {
     session,
@@ -315,11 +604,17 @@ export function useAppShell(): AppShell {
     quickView,
     enter,
     logout,
-    shell: session ? shellKindFor(role) : null,
+    shell: session ? (unpaidHotel ? "nav" : shellKindFor(role)) : null,
     nav,
     page: current,
     setPage,
     blocks,
     pageTitle,
+    entitlementReason: session && !entitlementAllowed ? entitlementReason : null,
+    updateNotice,
+    applyUpdate,
+    reloadApp,
   };
 }
+
+export const CLIENT_APP_VERSION = "0.0.2";

@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { HotelAccountsPage } from "./features/accounts/HotelAccountsPage";
+import { TestWhitelistPage } from "./features/billing/TestWhitelistPage";
+import { AppReleasePage } from "./features/release/AppReleasePage";
 import { PlatformAccountsPage } from "./features/accounts/PlatformAccountsPage";
 import { AvatarRulesPanel } from "./features/llm/AvatarRulesPanel";
 import { LlmProvidersPage } from "./features/llm/LlmProvidersPage";
@@ -24,7 +26,7 @@ const ROLE_LABEL: Record<string, string> = {
   sub_ops_admin: "子运营管理员",
 };
 
-type Page = "llm" | "accounts" | "hotels" | "profile" | "home";
+type Page = "llm" | "accounts" | "hotels" | "profile" | "home" | "whitelist" | "release";
 const PAGE_KEY = "hotel_platform_page";
 
 function readSavedPage(role?: string | null): Page {
@@ -35,9 +37,12 @@ function readSavedPage(role?: string | null): Page {
       raw === "hotels" ||
       raw === "accounts" ||
       raw === "llm" ||
-      raw === "profile"
+      raw === "profile" ||
+      raw === "whitelist" ||
+      raw === "release"
     ) {
       if (raw === "llm" && role !== "system_admin" && role !== "ops_admin") return "home";
+      if ((raw === "whitelist" || raw === "release") && role !== "system_admin") return "home";
       return raw;
     }
   } catch {
@@ -125,6 +130,20 @@ export function App() {
             大模型配置
           </button>
         ) : null}
+        {session.role === "system_admin" ? (
+          <button
+            type="button"
+            className={page === "whitelist" ? "active" : ""}
+            onClick={() => setPage("whitelist")}
+          >
+            测试白名单
+          </button>
+        ) : null}
+        {session.role === "system_admin" ? (
+          <button type="button" className={page === "release" ? "active" : ""} onClick={() => setPage("release")}>
+            发布安装包
+          </button>
+        ) : null}
         <button
           type="button"
           className={page === "profile" ? "active" : ""}
@@ -144,12 +163,15 @@ export function App() {
             onOpenAccounts={() => setPage("accounts")}
             onOpenHotels={() => setPage("hotels")}
             onOpenProfile={() => setPage("profile")}
+            onOpenWhitelist={() => setPage("whitelist")}
           />
         ) : null}
         {page === "hotels" ? <HotelAccountsPage /> : null}
         {page === "accounts" ? <PlatformAccountsPage session={session} /> : null}
         {page === "llm" && canLlm ? <LlmProvidersPage /> : null}
         {page === "llm" && canLlm ? <AvatarRulesPanel /> : null}
+        {page === "whitelist" && session.role === "system_admin" ? <TestWhitelistPage /> : null}
+        {page === "release" && session.role === "system_admin" ? <AppReleasePage /> : null}
         {page === "profile" ? <ChangePasswordPage session={session} /> : null}
       </main>
     </div>
@@ -162,8 +184,10 @@ function HomePage(props: {
   onOpenAccounts: () => void;
   onOpenHotels: () => void;
   onOpenProfile: () => void;
+  onOpenWhitelist: () => void;
 }) {
   const canLlm = props.session.role === "system_admin" || props.session.role === "ops_admin";
+  const canWhitelist = props.session.role === "system_admin";
   return (
     <section className="panel">
       <h2>你好，{props.session.displayName}</h2>
@@ -185,6 +209,11 @@ function HomePage(props: {
         <button type="button" className="secondary" onClick={props.onOpenProfile}>
           个人设置
         </button>
+        {canWhitelist ? (
+          <button type="button" className="secondary" onClick={props.onOpenWhitelist}>
+            测试白名单
+          </button>
+        ) : null}
       </div>
       {!canLlm ? (
         <p className="muted">当前身份是子运营管理员，暂不开放大模型密钥配置。</p>

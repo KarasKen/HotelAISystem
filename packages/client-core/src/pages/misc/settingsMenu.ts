@@ -13,6 +13,7 @@ export type SettingsView =
   | "rooms"
   | "policy"
   | "finance"
+  | "billing"
   | "tokenUsage"
   | "tokenLimits"
   | "recycle"
@@ -55,6 +56,7 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
     });
   }
   if (isOwner) items.push({ id: "finance", title: t(SETTINGS_VIEW_TITLE.finance), subtitle: null });
+  if (isOwner) items.push({ id: "billing", title: t(SETTINGS_VIEW_TITLE.billing), subtitle: t("订阅、按量或综合付费") });
   if (isOwnerOrBranch) {
     items.push({
       id: "tokenUsage",
@@ -92,6 +94,7 @@ export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> 
   rooms: tk("房间与设备"),
   policy: tk("本店特色"),
   finance: tk("积分与余额"),
+  billing: tk("订阅与付费"),
   tokenUsage: tk("Token 用量"),
   tokenLimits: tk("每日 Token 上限"),
   recycle: tk("回收站"),

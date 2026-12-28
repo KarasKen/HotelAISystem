@@ -16,6 +16,8 @@
     "dev:frontdesk": "pnpm --filter @hotel/frontdesk-web dev",
     "dev:staff": "pnpm --filter @hotel/staff-mobile start",
     "dev:guest": "pnpm --filter @hotel/guest-mobile start",
+    "dev:desktop": "pnpm --filter @hotel/desktop start",
+    "pack:apps": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/pack-apps.ps1",
     "build": "pnpm -r --filter \"./packages/*\" run build && pnpm -r --filter \"./apps/*\" run build",
     "lint": "pnpm -r run lint",
     "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md,yml,yaml}\"",
@@ -44,7 +46,9 @@
       "@prisma/client",
       "@prisma/engines",
       "prisma",
-      "esbuild"
+      "esbuild",
+      "electron",
+      "electron-winstaller"
     ]
   }
 }

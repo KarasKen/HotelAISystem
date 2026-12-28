@@ -13,7 +13,7 @@ import type { AuthPrincipal } from "@hotel/contracts";
 import { AuthService } from "../auth/auth.service";
 import { VoiceService } from "./voice.service";
 import type { AsrStreamSession } from "./volcano-asr.client";
-import type { TtsBidirectionalSession } from "./volcano-tts.client";
+import { parseTtsFormat, type TtsBidirectionalSession } from "./volcano-tts.client";
 
 type AuthedSocket = Socket & {
   principal?: AuthPrincipal;
@@ -190,7 +190,7 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
   @SubscribeMessage("tts.start")
   async ttsStart(
     @ConnectedSocket() client: AuthedSocket,
-    @MessageBody() body: { speaker?: string; epoch?: number; locale?: string },
+    @MessageBody() body: { speaker?: string; epoch?: number; locale?: string; format?: string },
   ) {
     if (!client.principal) {
       client.emit("tts.error", { message: "未登录或登录已失效" });
@@ -209,6 +209,7 @@ export class VoiceGateway implements OnGatewayInit, OnGatewayConnection, OnGatew
       const session = await this.voice.openTtsStream({
         speaker: body?.speaker,
         locale: body?.locale,
+        format: parseTtsFormat(body?.format),
         principal: client.principal,
         onChunk: (chunk) => {
           if (client.data.ttsEpoch !== epoch) return;

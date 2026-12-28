@@ -15,6 +15,7 @@ import { AuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { AiVoiceCatalogService } from "./ai-voice-catalog.service";
 import { VoiceService } from "./voice.service";
+import { parseTtsFormat } from "./volcano-tts.client";
 
 function writeSse(res: Response, event: string, data: unknown) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -262,7 +263,7 @@ export class VoiceController {
   @Post("tts/stream")
   async ttsStream(
     @CurrentPrincipal() principal: AuthPrincipal,
-    @Body() body: { text?: string; speaker?: string; locale?: string },
+    @Body() body: { text?: string; speaker?: string; locale?: string; format?: string },
     @Res() res: Response,
   ) {
     beginSse(res);
@@ -278,6 +279,7 @@ export class VoiceController {
         text,
         speaker: body.speaker,
         locale: body.locale,
+        format: parseTtsFormat(body.format),
         principal,
         onChunk: (chunk) => {
           if (chunk.final) {

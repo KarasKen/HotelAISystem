@@ -40,7 +40,10 @@ export const loginRequestSchema = z.object({
 });
 
 export const registerRequestSchema = z.object({
-  login_name: z.string().trim().min(1).max(64),
+  email: z.string().trim().email().max(128),
+  phone_e164: z.string().trim().min(8).max(20),
+  email_code: z.string().trim().min(4).max(8),
+  phone_code: z.string().trim().min(4).max(8),
   password: z.string().min(6).max(72),
   /** Optional at registration; the owner can fill this later in account settings. */
   display_name: z.string().trim().max(64).optional(),
@@ -48,6 +51,33 @@ export const registerRequestSchema = z.object({
   hotel_display_name: z.string().trim().max(64).optional(),
   /** Registration always creates a hotel owner. Other roles are rejected. */
   role: z.string().optional(),
+  /** Kept so old clients get a clear error instead of a silent ignore. */
+  login_name: z.string().trim().max(64).optional(),
+});
+
+export const verificationSendSchema = z.object({
+  channel: z.enum(["email", "sms"]),
+  target: z.string().trim().min(3).max(128),
+  purpose: z.enum(["register", "login", "recover", "bind"]),
+});
+
+export const loginOtpRequestSchema = z.object({
+  phone_e164: z.string().trim().min(8).max(20),
+  code: z.string().trim().min(4).max(8),
+  hotel_id: z.string().trim().min(1).max(128).optional(),
+  client: z.enum(["hotel", "platform"]).optional(),
+});
+
+export const recoverStartSchema = z.object({
+  channel: z.enum(["email", "sms"]),
+  target: z.string().trim().min(3).max(128),
+});
+
+export const recoverConfirmSchema = z.object({
+  channel: z.enum(["email", "sms"]),
+  target: z.string().trim().min(3).max(128),
+  code: z.string().trim().min(4).max(8),
+  new_password: z.string().min(6).max(72),
 });
 
 export const refreshRequestSchema = z.object({
@@ -103,6 +133,10 @@ export const loginResponseSchema = z.object({
 
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
+export type VerificationSendRequest = z.infer<typeof verificationSendSchema>;
+export type LoginOtpRequest = z.infer<typeof loginOtpRequestSchema>;
+export type RecoverStartRequest = z.infer<typeof recoverStartSchema>;
+export type RecoverConfirmRequest = z.infer<typeof recoverConfirmSchema>;
 export type RefreshRequest = z.infer<typeof refreshRequestSchema>;
 export type LogoutRequest = z.infer<typeof logoutRequestSchema>;
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;

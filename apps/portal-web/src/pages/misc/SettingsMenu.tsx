@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { t, useSettingsMenu, type ArchiveTaskItem, type Session } from "@hotel/client-core";
+import { BillingPage } from "./BillingPage";
 import { FinancePage } from "./FinancePage";
 import { HomePage } from "./HomePage";
 import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
@@ -84,6 +85,13 @@ export function SettingsMenu(props: {
         <>
           {backButton}
           <FinancePage session={props.session} />
+        </>
+      );
+    case "billing":
+      return (
+        <>
+          {backButton}
+          <BillingPage session={props.session} />
         </>
       );
     case "tokenUsage":

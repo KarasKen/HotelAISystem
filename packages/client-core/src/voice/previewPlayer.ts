@@ -1,14 +1,18 @@
 /**
  * 音色试听播放（只放一小段 mp3，同一时刻只有一路）。
- * 与对客语音引擎的流式播放无关；没有 Audio 的环境（原生 RN）返回「不支持」，由上层提示。
+ * 与对客语音引擎的流式播放无关；既没有 Audio 也没接原生播放的环境返回「不支持」，由上层提示。
  */
 
 import { t } from "../i18n";
+import { getNativeVoice } from "./native";
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentUrl: string | null = null;
 
+let stopNativePreview: (() => void) | null = null;
+
 export function canPlayPreview(): boolean {
+  if (getNativeVoice()) return true;
   return (
     typeof Audio !== "undefined" &&
     typeof Blob !== "undefined" &&
@@ -19,6 +23,8 @@ export function canPlayPreview(): boolean {
 }
 
 export function stopPreview(): void {
+  stopNativePreview?.();
+  stopNativePreview = null;
   if (currentAudio) {
     try {
       currentAudio.pause();
@@ -37,6 +43,17 @@ export function stopPreview(): void {
 export async function playPreviewMp3(base64: string): Promise<void> {
   if (!canPlayPreview()) throw new Error(t("当前设备暂不支持试听播放"));
   stopPreview();
+  const native = getNativeVoice();
+  if (native) {
+    const playing = native.playClip({ mime: "audio/mpeg", dataBase64: base64 });
+    stopNativePreview = playing.stop;
+    try {
+      await playing.done;
+    } finally {
+      if (stopNativePreview === playing.stop) stopNativePreview = null;
+    }
+    return;
+  }
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);

@@ -1522,3 +1522,64 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 .token-limit-editor { display: grid; gap: 8px; align-content: start; padding: 12px; border: 1px solid #e6ebf0; border-radius: 10px; }
 .token-limit-editor h3 { margin: 0; }
 .token-limit-roles { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+
+/* 断线提示：浮在最上层，不挤动页面 */
+.connection-bar {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: #8a5a12;
+  color: white;
+  font-size: 13px;
+  box-shadow: 0 6px 20px rgba(20, 32, 48, 0.25);
+}
+
+.update-bar {
+  position: fixed;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1001;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: #1f3b57;
+  color: white;
+  font-size: 13px;
+  box-shadow: 0 6px 20px rgba(20, 32, 48, 0.25);
+}
+
+.update-bar.force {
+  background: #9b2c2c;
+}
+
+.update-bar button {
+  padding: 2px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  background: transparent;
+  color: white;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.connection-bar button {
+  padding: 2px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  background: transparent;
+  color: white;
+  font-size: 13px;
+  cursor: pointer;
+}

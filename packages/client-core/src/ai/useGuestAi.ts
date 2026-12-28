@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiClientError, isUnreachableError } from "@hotel/api-client";
 import { errorMessage, isAbortError, useApi, useHotelClient } from "../client";
 import {
   detectSpokenLocale,
@@ -23,6 +24,7 @@ import {
   type PreparedAsrSession,
 } from "../voice";
 import { DuplexGate, DUPLEX_HANDOVER_MS } from "../voice/duplexGate";
+import { getNativeVoice } from "../voice/native";
 import { UnsentVoice } from "../voice/unsentVoice";
 import {
   avatarLetter,
@@ -51,8 +53,8 @@ export type UseGuestAiOptions = {
 
 type SpeakerHandle = Awaited<ReturnType<typeof createStreamingSpeaker>>;
 
-/** 错误提示的来源：麦克风设备/权限、语音通道；用于按来源自动清除，不看文案 */
-type ErrorKind = "mic" | "voice" | "other";
+/** 错误提示的来源：麦克风设备/权限、语音通道、断网；用于按来源自动清除，不看文案 */
+type ErrorKind = "mic" | "voice" | "network" | "other";
 
 /** 听到的字就是正在播的那句，不当成客人开口。 */
 function isPlaybackEcho(heard: string, spoken: string): boolean {
@@ -89,7 +91,7 @@ const HEAR_WATCH_MS = 2500;
 export function useGuestAi(opts: UseGuestAiOptions) {
   const { session } = opts;
   const api = useApi();
-  const { http } = useHotelClient();
+  const { http, connection } = useHotelClient();
   const locale = useLocale();
   const isGuest = session.role === "guest";
   const aiKind = opts.aiKind ?? "room";
@@ -119,6 +121,12 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   function setError(message: string | null, kind: ErrorKind = "other") {
     errorKindRef.current = message ? kind : null;
     setErrorText(message);
+  }
+
+  /** 语音通道在后台反复重连，它的提示不能盖掉客人刚操作得到的结果 */
+  function setVoiceError(message: string) {
+    if (errorKindRef.current === "network" || errorKindRef.current === "other") return;
+    setError(message, "voice");
   }
 
   /** 只清掉指定来源的错误，其他错误保留 */
@@ -346,7 +354,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
             }
             asrRef.current = null;
             if (voiceInputOnRef.current) {
-              setError(lostErr.message || t("语音识别中断，正在重连…"), "voice");
+              setVoiceError(lostErr.message || t("语音识别中断，正在重连…"));
             }
             setTimeout(() => {
               if (!cancelled && asrBootGenRef.current === bootGen) void bootAsr();
@@ -364,12 +372,12 @@ export function useGuestAi(opts: UseGuestAiOptions) {
         setVoiceInputOn(false);
         setAsrReady(true);
         // 识别通道就绪：语音/麦克风相关的旧提示作废
-        clearErrorOf("voice", "mic");
+        clearErrorOf("voice", "mic", "network");
       } catch (err) {
         if (cancelled || asrBootGenRef.current !== bootGen) return;
         setAsrReady(false);
         asrRef.current = null;
-        setError(errorMessage(err, t("语音服务预连接失败")), "voice");
+        setVoiceError(errorMessage(err, t("语音服务预连接失败")));
         setTimeout(() => {
           if (!cancelled && asrBootGenRef.current === bootGen) void bootAsr();
         }, 2_000);
@@ -381,7 +389,12 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     void primeMicrophoneAccess().then(async (state) => {
       if (cancelled) return;
       if (state === "denied") {
-        setError(t("麦克风已被拒绝，请在地址栏锁头允许后重试开麦"), "mic");
+        setError(
+          getNativeVoice()
+            ? t("没有麦克风权限：请在系统设置里允许本应用使用麦克风")
+            : t("麦克风已被拒绝，请在地址栏锁头允许后重试开麦"),
+          "mic",
+        );
         return;
       }
       // 开房就把设备拉起来。权限查询不到也直接要麦，不拖到第一次开麦
@@ -682,19 +695,23 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     setError(null);
     const nowIso = new Date().toISOString();
     const thinkingId = `t-${Date.now()}`;
+    const guestTurnId = `g-${Date.now()}`;
     activeTurnIdRef.current = thinkingId;
     setTurns((rows) => [
       ...rows,
-      { id: `g-${Date.now()}`, role: "guest", body: content, createdAt: nowIso },
+      { id: guestTurnId, role: "guest", body: content, createdAt: nowIso },
       { id: thinkingId, role: "ai", body: t("稍等，正在安排…"), createdAt: nowIso },
     ]);
     setText("");
     const abort = new AbortController();
     turnAbortRef.current = abort;
+    let replyStarted = false;
     let speaker: SpeakerHandle | null = null;
     let playback: AbortController | null = null;
+    // 已知断线先探一次。连不上就不去等播报通道，马上告诉客人
+    const reachable = connection.online() || (await connection.probe());
     // 开麦时保持收听。出声前不把回声当打断；出声后由能量地板和确认窗裁决。
-    if (voiceEnabledRef.current) {
+    if (reachable && !abort.signal.aborted && voiceEnabledRef.current) {
       playback = startPlayback();
       try {
         speaker = await createStreamingSpeaker({
@@ -715,6 +732,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
         done: null,
         error: null,
       };
+      if (!reachable) throw new ApiClientError(0, "network_error", "offline");
       await http.stream("POST", "/v1/ai/turns/stream", {
         body: {
           hotel_id: session.hotelId,
@@ -728,6 +746,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
           if (event.event === "delta") {
             const replyText = (event.data as { reply_text?: string } | null)?.reply_text;
             if (!replyText || abort.signal.aborted) return;
+            replyStarted = true;
             speakingTextRef.current = replyText;
             setTurns((rows) =>
               rows.map((row) => (row.id === thinkingId ? { ...row, body: replyText } : row)),
@@ -794,8 +813,12 @@ export function useGuestAi(opts: UseGuestAiOptions) {
         }
       } else {
         speaker?.abort();
-        setTurns((rows) => rows.filter((row) => row.id !== thinkingId));
-        setError(errorMessage(err, t("发送失败")));
+        const unreachable = isUnreachableError(err);
+        // 没送到服务器：气泡撤掉，原话放回输入框，连上后可以直接再发
+        const unsent = unreachable && !replyStarted;
+        setTurns((rows) => rows.filter((row) => row.id !== thinkingId && !(unsent && row.id === guestTurnId)));
+        if (unsent) setText((current) => current || content);
+        setError(errorMessage(err, t("发送失败")), unreachable ? "network" : "other");
       }
     } finally {
       if (playback) stopPlayback(playback);
@@ -864,6 +887,10 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     heardEnergyRef.current = false;
     const hearWatch = setTimeout(() => {
       if (voiceInputOnRef.current && !heardEnergyRef.current) {
+        if (getNativeVoice()) {
+          setError(t("几乎没有听到声音，请检查麦克风是否被遮挡或被其他应用占用"), "mic");
+          return;
+        }
         const name = micRef.current?.deviceLabel || t("未知设备");
         setError(
           t(

@@ -3,6 +3,7 @@ import { ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { AuditActions, AuditService } from "../audit/audit.service";
 import { PrismaService } from "../../prisma/prisma.service";
+import { EntitlementService } from "../billing/entitlement.service";
 
 export interface GuestBindingRow {
   id: string;
@@ -22,6 +23,7 @@ export class GuestAccessService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly entitlement: EntitlementService,
   ) {}
 
   /**
@@ -40,6 +42,7 @@ export class GuestAccessService {
     if (binding.unboundAt || binding.status !== "active") {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "Binding revoked");
     }
+    await this.entitlement.assertHotel(binding.hotelOwnerId, binding.hotelId);
 
     const stay = await this.prisma.stay.findUnique({ where: { id: binding.stayId } });
     if (!stay || stay.status !== "active") {
