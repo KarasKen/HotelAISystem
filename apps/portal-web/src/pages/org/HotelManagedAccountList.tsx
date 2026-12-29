@@ -26,6 +26,7 @@ function AccountRows(props: {
                 className="account-avatar"
                 url={state.avatarUrlOf(row.avatarId)}
                 text={row.avatar}
+                offline={row.offline}
               />
               <div>
                 <strong>{row.title}</strong>

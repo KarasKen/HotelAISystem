@@ -4,6 +4,7 @@ import { AccountRole, ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../../common/persistence/errors";
 import { AccessPolicyService } from "../../access-control/access-policy.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { isAccountOnline } from "../../auth/account-presence";
 
 @Injectable()
 export class ChatDirectoryService {
@@ -38,6 +39,7 @@ export class ChatDirectoryService {
       where,
       orderBy: [{ displayName: "asc" }],
       take: 500,
+      include: { account: { select: { lastSeenAt: true } } },
     });
 
     return rows
@@ -62,6 +64,7 @@ export class ChatDirectoryService {
         hotel_id: c.hotelId,
         branch_id: c.branchId,
         created_by_admin_id: c.createdByAdminId,
+        online: isAccountOnline(c.account?.lastSeenAt),
       }));
   }
 }

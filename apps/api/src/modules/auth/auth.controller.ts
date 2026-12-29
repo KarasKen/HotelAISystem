@@ -187,6 +187,13 @@ export class AuthController {
     await this.auth.revokeAllSessions(principal.account_id);
   }
 
+  @Post("presence")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  presence(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.auth.touchPresence(principal.account_id);
+  }
+
   @Post("me")
   @HttpCode(200)
   @UseGuards(AuthGuard)

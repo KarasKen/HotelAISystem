@@ -224,19 +224,30 @@ export function GuestAiSurface(props: {
               <SpeakerIcon muted={!ai.voiceEnabled} />
             </button>
             {ai.voiceSupported ? (
-              <button
-                type="button"
-                className={`icon-btn mic${ai.emphasizeMic ? " mic-hero" : ""}${ai.voiceInputOn ? " mic-on" : ""}${
-                  !ai.asrReady && !ai.voiceInputOn ? " connecting" : ""
-                }`}
-                aria-pressed={ai.voiceInputOn}
-                aria-label={ai.micButtonLabel}
-                title={ai.micButtonLabel}
-                disabled={ai.micDisabled}
-                onClick={() => void ai.toggleVoiceInput()}
-              >
-                <MicIcon off={ai.emphasizeMic ? false : !ai.voiceInputOn} size={ai.emphasizeMic ? 32 : 22} />
-              </button>
+              <span className={`mic-idle-wrap${ai.showMicIdleHint ? " idle" : ""}`}>
+                {ai.showMicIdleHint ? (
+                  <span className="mic-click-hint" role="status">
+                    {ai.micIdleHintText}
+                  </span>
+                ) : null}
+                <span className="mic-idle-btn">
+                  {ai.showMicIdleHint ? <span className="mic-idle-ripple" aria-hidden="true" /> : null}
+                  {ai.showMicIdleHint ? <span className="mic-idle-ripple delay" aria-hidden="true" /> : null}
+                  <button
+                    type="button"
+                    className={`icon-btn mic${ai.emphasizeMic ? " mic-hero" : ""}${ai.voiceInputOn ? " mic-on" : ""}${
+                      !ai.asrReady && !ai.voiceInputOn ? " connecting" : ""
+                    }`}
+                    aria-pressed={ai.voiceInputOn}
+                    aria-label={ai.micButtonLabel}
+                    title={ai.micButtonLabel}
+                    disabled={ai.micDisabled}
+                    onClick={() => void ai.toggleVoiceInput()}
+                  >
+                    <MicIcon off={ai.emphasizeMic ? false : !ai.voiceInputOn} size={ai.emphasizeMic ? 32 : 22} />
+                  </button>
+                </span>
+              </span>
             ) : null}
             <button
               type="submit"

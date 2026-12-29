@@ -2,7 +2,7 @@
   "expo": {
     "name": "酒店服务平台",
     "slug": "hotel-mobile",
-    "version": "0.0.2",
+    "version": "0.0.3",
     "orientation": "default",
     "userInterfaceStyle": "light",
     "scheme": "hotelai",
@@ -12,7 +12,7 @@
     },
     "android": {
       "package": "com.hotel.aisystem",
-      "versionCode": 2,
+      "versionCode": 3,
       "usesCleartextTraffic": true,
       "allowBackup": false,
       "permissions": [

@@ -6,6 +6,7 @@ import { HomePage } from "./HomePage";
 import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
 import { RoomsPage } from "./RoomsPage";
 import { ServicePolicyPage } from "./ServicePolicyPage";
+import { GuestMicIdlePage } from "./GuestMicIdlePage";
 import { TokenLimitsPage } from "./TokenLimitsPage";
 import { TokenUsagePage } from "./TokenUsagePage";
 
@@ -106,6 +107,13 @@ export function SettingsMenu(props: {
         <>
           {backButton}
           <TokenLimitsPage session={props.session} activeRegion={props.activeRegion} />
+        </>
+      );
+    case "guestMicIdle":
+      return (
+        <>
+          {backButton}
+          <GuestMicIdlePage session={props.session} activeRegion={props.activeRegion} />
         </>
       );
     case "recycle":

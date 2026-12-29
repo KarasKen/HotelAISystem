@@ -33,7 +33,7 @@ export const orgStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#e8eef4",
     borderRadius: 12,
-    overflow: "hidden",
+    overflow: "visible",
   },
   accountGroupNested: {
     marginTop: 0,

@@ -82,6 +82,9 @@ const TASK_POLL_MS = 5000;
 const NOTICE_ROTATE_MS = 4000;
 /** 开麦后多久仍无声则提示麦克风问题 */
 const HEAR_WATCH_MS = 2500;
+/** 客房 AI 开麦后，连续没有识别到有效语音就自动关麦。服务端没读到时用这个默认值。 */
+const DEFAULT_MIC_IDLE_CLOSE_SEC = 5;
+const MIC_IDLE_SETTING_POLL_MS = 15_000;
 
 /**
  * 对客 AI 页全部逻辑：历史/任务/员工转述轮询、公告轮播、
@@ -140,6 +143,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
   const micRef = useRef<PcmMicStreamer | null>(null);
   const asrRef = useRef<PreparedAsrSession | null>(null);
   const voiceInputOnRef = useRef(false);
+  const micIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const micIdleCloseMsRef = useRef(DEFAULT_MIC_IDLE_CLOSE_SEC * 1000);
   const heardEnergyRef = useRef(false);
   const micLevelAtRef = useRef(0);
   const busyRef = useRef(false);
@@ -298,6 +303,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       void (async () => {
         voiceInputOnRef.current = false;
         setVoiceInputOn(false);
+        clearMicIdleTimer();
         dropUnsentText();
         lastAutoSentRef.current = "";
         if (asrBootGenRef.current !== gen) return;
@@ -338,6 +344,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
               return;
             }
             setText(partial);
+            noteValidSpeech(partial);
           },
           multilingual: true,
           onUtterance: (utterance, language) => {
@@ -623,10 +630,41 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     return () => clearInterval(timer);
   }, [notices.length]);
 
+  function clearMicIdleTimer() {
+    if (micIdleTimerRef.current) {
+      clearTimeout(micIdleTimerRef.current);
+      micIdleTimerRef.current = null;
+    }
+  }
+
+  /**
+   * 开麦后开始（或在识别到有效语音后重新开始）倒计时。
+   * 到点只走关麦，和手动点「关麦」同一条路径，不断开语音服务。
+   */
+  function armMicIdleTimer() {
+    clearMicIdleTimer();
+    if (aiKind !== "room" || !voiceInputOnRef.current) return;
+    const waitMs = micIdleCloseMsRef.current;
+    micIdleTimerRef.current = setTimeout(() => {
+      micIdleTimerRef.current = null;
+      if (!voiceInputOnRef.current) return;
+      stopMicOnly();
+    }, waitMs);
+  }
+
+  /** 识别到有效语音：不是音量，也不是已经发出去。回声和空结果不算。 */
+  function noteValidSpeech(text: string) {
+    if (!voiceInputOnRef.current) return;
+    if (!text.trim()) return;
+    if (gateRef.current?.suppressTranscript(Date.now())) return;
+    armMicIdleTimer();
+  }
+
   /** 仅关麦，不断开已预连的识别通道（开房后默认关麦） */
   function resetMicOff() {
     voiceInputOnRef.current = false;
     setVoiceInputOn(false);
+    clearMicIdleTimer();
     lastAutoSentRef.current = "";
     dropUnsentText();
     asrRef.current?.setAcceptingMic(false);
@@ -653,6 +691,35 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     resetMicOff();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [aiKind, stayClosed]);
+
+  useEffect(() => {
+    return () => clearMicIdleTimer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (aiKind !== "room") return;
+    let cancelled = false;
+    const loadIdle = async () => {
+      try {
+        const res = await api<{ idle_close_seconds?: number }>("/v1/hotel/guest-mic-idle");
+        if (cancelled) return;
+        const seconds = Number(res.idle_close_seconds);
+        micIdleCloseMsRef.current =
+          Number.isInteger(seconds) && seconds >= 3 && seconds <= 60
+            ? seconds * 1000
+            : DEFAULT_MIC_IDLE_CLOSE_SEC * 1000;
+      } catch {
+        /* 读不到就继续用当前值，默认 5 秒 */
+      }
+    };
+    void loadIdle();
+    const timer = setInterval(() => void loadIdle(), MIC_IDLE_SETTING_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [aiKind, api, session.accountId]);
 
   // ---------- 对话回合 ----------
 
@@ -849,6 +916,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       if (isPlaybackEcho(content, speakingTextRef.current)) return;
       interruptAi("barge");
     }
+    noteValidSpeech(content);
     setText("");
     scheduleHandover(content);
   }
@@ -882,6 +950,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     setMicLevel(0);
     // 先开接受，内部会把开麦前已有的识别结果标成已丢弃
     asr.setAcceptingMic(true);
+    armMicIdleTimer();
 
     let mic = micRef.current;
     heardEnergyRef.current = false;
@@ -918,6 +987,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       setMicDeviceLabel(mic.deviceLabel);
       if (!voiceInputOnRef.current) {
         clearTimeout(hearWatch);
+        clearMicIdleTimer();
         await mic.stop();
         micRef.current = null;
         asrRef.current?.setAcceptingMic(false);
@@ -926,6 +996,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
       }
     } catch (err) {
       clearTimeout(hearWatch);
+      clearMicIdleTimer();
       setVoiceInputOn(false);
       voiceInputOnRef.current = false;
       asrRef.current?.setAcceptingMic(false);
@@ -942,6 +1013,7 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     // 先关接受，阻止识别回调再写入 hang 起队列
     voiceInputOnRef.current = false;
     setVoiceInputOn(false);
+    clearMicIdleTimer();
     asrRef.current?.setAcceptingMic(false);
     lastAutoSentRef.current = "";
     dropUnsentText();
@@ -1036,6 +1108,9 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     listenHint,
     figureLabel,
     toggleVoiceInput,
+    /** 客房 AI 未开麦：麦克风旁显示「请点击我」和波纹 */
+    showMicIdleHint: session.role === "ai" && aiKind === "room" && !stayClosed && !voiceInputOn,
+    micIdleHintText: t("请点击我"),
   };
 }
 

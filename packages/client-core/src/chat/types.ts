@@ -7,6 +7,8 @@ export type ChatPerson = {
   ai_instance_id: string | null;
   ai_kind?: string | null;
   stay_open?: boolean | null;
+  /** 对应账号当前是否在线。缺省按在线处理，避免旧数据误标。 */
+  online?: boolean;
   display_name: string;
   /** 头像 id；没有则用文字头像 */
   avatar_id?: string | null;
@@ -32,6 +34,8 @@ export type ChatInboxSession = {
   peer_ai_instance_id: string | null;
   ai_kind?: string | null;
   stay_open?: boolean | null;
+  /** 对端账号是否在线。群聊为 null。 */
+  online?: boolean | null;
   branch_id: string | null;
   branch_name: string | null;
   open_task_count: number;
@@ -126,6 +130,8 @@ export type ChatSessionRowView = {
   roleClass: string;
   /** 统一灰显（客房 AI 未开放住次）：文字头像和图片头像都置灰 */
   closed: boolean;
+  /** 对端不在线。在线时保持原样，不另加标记。 */
+  offline: boolean;
   /** 显示用置顶（用户置顶或服务端置顶） */
   pinned: boolean;
   /** 本机用户置顶 */
@@ -144,6 +150,8 @@ export type ChatPersonRowView = {
   avatarId: string | null;
   roleClass: string;
   closed: boolean;
+  /** 对端不在线。在线时保持原样，不另加标记。 */
+  offline: boolean;
   subtitle: string;
   unread: number;
   unreadLabel: string;

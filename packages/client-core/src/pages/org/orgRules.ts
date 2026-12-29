@@ -192,6 +192,8 @@ export type OrgManagedAccount = {
   cascade_delete?: boolean;
   /** 头像 id（真人上传 / AI 形象）；没有则为空 */
   avatar_id?: string | null;
+  /** 当前是否在线。缺省按在线，避免旧接口误标。 */
+  online?: boolean;
   /** 经理所属副总（分店 managed_by） */
   managed_by_account_id?: string | null;
   managed_by_display_name?: string | null;
@@ -639,6 +641,8 @@ export type AccountRowView = {
   subtitle: string;
   avatar: string;
   avatarId: string | null;
+  /** 不在线时为 true。在线保持原样。 */
+  offline: boolean;
   canResetPassword: boolean;
   canResetCredentials: boolean;
   canEditAi: boolean;
@@ -677,6 +681,7 @@ export function toAccountRowView(item: OrgManagedAccount): AccountRowView {
       .join(" · "),
     avatar: avatarText(item.display_name, t("账")),
     avatarId: item.avatar_id ?? item.ai?.avatar_id ?? null,
+    offline: item.online === false,
     canResetPassword,
     canResetCredentials,
     canEditAi,

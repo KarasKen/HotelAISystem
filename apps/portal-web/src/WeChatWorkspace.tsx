@@ -114,6 +114,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                     url={ws.avatarUrlOf(row.avatarId)}
                     text={row.avatarText}
                     gray={row.closed}
+                    offline={row.offline}
                     title={row.closed ? t("未开放住次") : undefined}
                   />
                   <span className="wx-row-main">
@@ -180,6 +181,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void 
                       url={ws.avatarUrlOf(row.avatarId)}
                       text={row.avatarText}
                       gray={row.closed}
+                      offline={row.offline}
                       title={row.closed ? t("未开放住次") : undefined}
                     />
                     <span>

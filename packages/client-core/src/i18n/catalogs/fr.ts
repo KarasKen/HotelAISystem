@@ -857,6 +857,19 @@ const catalog: Record<string, string> = {
   "本机已保存的账号": "Comptes enregistrés sur cet appareil",
   "点选一套即可填入账号、密码和酒店 ID": "Touchez un ensemble enregistré pour remplir le compte, le mot de passe et l'identifiant de l'hôtel",
   "从本机删除这组登录信息？": "Supprimer ces identifiants de cet appareil ?",
+  "请点击我": "Appuyez ici",
+  "不在线": "Hors ligne",
+  "自动关麦时间": "Délai de fermeture auto du micro",
+  "默认 5 秒 · 开麦后没有识别到有效语音就关麦": "5 secondes par défaut · Coupe le micro si aucune parole valide n’est reconnue",
+  "进入分店后与经理相同": "Identique au gérant une fois dans une succursale",
+  "自动关麦设置加载失败": "Impossible de charger le réglage de fermeture auto du micro",
+  "请填写 {min} 到 {max} 之间的整数秒": "Saisissez un nombre entier de secondes entre {min} et {max}",
+  "已保存自动关麦时间": "Délai de fermeture auto du micro enregistré",
+  "这是本分店的统一设置，对本店全部客房 AI 账号生效。": "Réglage commun de la succursale, valable pour tous les comptes IA de chambre.",
+  "请先在左上角进入分店，再修改这项设置。": "Entrez d’abord dans une succursale en haut à gauche, puis modifiez ce réglage.",
+  "开麦后如果连续这么多秒没有识别到有效语音，会自动关麦，和手动点关麦相同。": "Après ouverture du micro, sans parole valide pendant ce délai, le micro se coupe comme un appui manuel.",
+  "设置客房 AI 开麦后，多久没有识别到有效语音就自动关麦。默认 5 秒。": "Définit combien de temps l’IA de chambre attend après ouverture du micro sans parole valide avant de le couper. Par défaut : 5 secondes.",
+  "自动关麦秒数": "Secondes avant fermeture auto",
 };
 
 export default catalog;

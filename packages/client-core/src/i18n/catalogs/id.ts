@@ -857,6 +857,19 @@ const catalog: Record<string, string> = {
   "本机已保存的账号": "Akun tersimpan di perangkat ini",
   "点选一套即可填入账号、密码和酒店 ID": "Ketuk satu set tersimpan untuk mengisi akun, kata sandi, dan ID hotel",
   "从本机删除这组登录信息？": "Hapus info login ini dari perangkat ini?",
+  "请点击我": "Ketuk saya",
+  "不在线": "Offline",
+  "自动关麦时间": "Waktu mic mati otomatis",
+  "默认 5 秒 · 开麦后没有识别到有效语音就关麦": "Default 5 detik · Mic mati jika tidak ada ucapan valid yang dikenali",
+  "进入分店后与经理相同": "Sama seperti manajer setelah masuk cabang",
+  "自动关麦设置加载失败": "Gagal memuat pengaturan mic otomatis",
+  "请填写 {min} 到 {max} 之间的整数秒": "Masukkan detik bilangan bulat dari {min} hingga {max}",
+  "已保存自动关麦时间": "Waktu mic otomatis disimpan",
+  "这是本分店的统一设置，对本店全部客房 AI 账号生效。": "Ini pengaturan bersama cabang dan berlaku untuk semua akun AI kamar.",
+  "请先在左上角进入分店，再修改这项设置。": "Masuk cabang dari kiri atas dulu, baru ubah pengaturan ini.",
+  "开麦后如果连续这么多秒没有识别到有效语音，会自动关麦，和手动点关麦相同。": "Setelah mic dinyalakan, jika tidak ada ucapan valid selama detik ini, mic mati sama seperti ditekan manual.",
+  "设置客房 AI 开麦后，多久没有识别到有效语音就自动关麦。默认 5 秒。": "Atur berapa lama AI kamar menunggu setelah mic dibuka tanpa ucapan valid sebelum mic mati. Default 5 detik.",
+  "自动关麦秒数": "Detik sebelum mati otomatis",
 };
 
 export default catalog;

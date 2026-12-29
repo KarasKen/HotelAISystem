@@ -12,6 +12,7 @@ import { PasswordService } from "../auth/password.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ensurePublicHotelId, generatePublicHotelId, isPublicHotelIdConflict } from "./public-hotel-id";
 import { canAccessBranch, isHotelElevated, managedBranchIds } from "../access-control/branch-scope";
+import { isAccountOnline } from "../auth/account-presence";
 import { parseAiProfile, parseRoomNumber, type ParsedAiProfile } from "./ai-profile";
 
 @Injectable()
@@ -1196,6 +1197,7 @@ export class OrganizationService implements OnModuleInit {
       loginName: string | null;
       createdByAdminId: string | null;
       avatarId: string | null;
+      lastSeenAt: Date | null;
       status: string;
       departmentId: string | null;
       capabilities: string[];
@@ -1271,6 +1273,7 @@ export class OrganizationService implements OnModuleInit {
             row.role === AccountRole.HOTEL_VP ? (branchesByVp.get(row.id) ?? []) : undefined,
           login_name: row.loginName,
           avatar_id: row.avatarId ?? instance?.avatarId ?? null,
+          online: isAccountOnline(row.lastSeenAt),
           can_reset_password: canManage,
           can_reset_credentials: canManage,
           can_edit_ai: row.role === AccountRole.AI && Boolean(instance) && canManage,

@@ -857,6 +857,19 @@ const catalog: Record<string, string> = {
   "本机已保存的账号": "Tài khoản đã lưu trên máy này",
   "点选一套即可填入账号、密码和酒店 ID": "Chạm một bộ đã lưu để điền tài khoản, mật khẩu và mã khách sạn",
   "从本机删除这组登录信息？": "Xóa bộ thông tin đăng nhập này khỏi máy?",
+  "请点击我": "Hãy nhấn tôi",
+  "不在线": "Ngoại tuyến",
+  "自动关麦时间": "Thời gian tự tắt mic",
+  "默认 5 秒 · 开麦后没有识别到有效语音就关麦": "Mặc định 5 giây · Không nhận ra lời nói hợp lệ thì tắt mic",
+  "进入分店后与经理相同": "Vào chi nhánh thì giống quản lý",
+  "自动关麦设置加载失败": "Không tải được cài đặt tự tắt mic",
+  "请填写 {min} 到 {max} 之间的整数秒": "Nhập số giây nguyên từ {min} đến {max}",
+  "已保存自动关麦时间": "Đã lưu thời gian tự tắt mic",
+  "这是本分店的统一设置，对本店全部客房 AI 账号生效。": "Đây là cài đặt chung của chi nhánh, áp dụng cho mọi tài khoản AI phòng.",
+  "请先在左上角进入分店，再修改这项设置。": "Hãy vào chi nhánh từ góc trên bên trái trước, rồi mới sửa cài đặt này.",
+  "开麦后如果连续这么多秒没有识别到有效语音，会自动关麦，和手动点关麦相同。": "Sau khi bật mic, nếu không nhận ra lời nói hợp lệ trong số giây này, mic sẽ tắt giống như bấm tắt thủ công.",
+  "设置客房 AI 开麦后，多久没有识别到有效语音就自动关麦。默认 5 秒。": "Đặt thời gian AI phòng chờ sau khi bật mic mà không nhận ra lời nói hợp lệ trước khi tự tắt. Mặc định 5 giây.",
+  "自动关麦秒数": "Số giây trước khi tự tắt",
 };
 
 export default catalog;

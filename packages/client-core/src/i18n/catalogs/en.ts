@@ -857,6 +857,19 @@ const catalog: Record<string, string> = {
   "本机已保存的账号": "Saved accounts on this device",
   "点选一套即可填入账号、密码和酒店 ID": "Tap a saved set to fill in the account, password, and hotel ID",
   "从本机删除这组登录信息？": "Delete this saved login from this device?",
+  "请点击我": "Tap me",
+  "不在线": "Offline",
+  "自动关麦时间": "Auto-close mic time",
+  "默认 5 秒 · 开麦后没有识别到有效语音就关麦": "Default 5 seconds · Turns the mic off if no valid speech is recognized",
+  "进入分店后与经理相同": "Same as the manager after entering a branch",
+  "自动关麦设置加载失败": "Could not load the auto-close mic setting",
+  "请填写 {min} 到 {max} 之间的整数秒": "Enter a whole number of seconds from {min} to {max}",
+  "已保存自动关麦时间": "Auto-close mic time saved",
+  "这是本分店的统一设置，对本店全部客房 AI 账号生效。": "This is a branch-wide setting for every room AI account in this branch.",
+  "请先在左上角进入分店，再修改这项设置。": "Enter a branch from the top-left first, then change this setting.",
+  "开麦后如果连续这么多秒没有识别到有效语音，会自动关麦，和手动点关麦相同。": "After the mic is on, if no valid speech is recognized for this many seconds, the mic turns off the same way as tapping mute.",
+  "设置客房 AI 开麦后，多久没有识别到有效语音就自动关麦。默认 5 秒。": "Set how long a room AI waits after opening the mic with no recognized valid speech before it turns the mic off. Default is 5 seconds.",
+  "自动关麦秒数": "Seconds before auto-close",
 };
 
 export default catalog;

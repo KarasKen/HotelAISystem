@@ -857,6 +857,19 @@ const catalog: Record<string, string> = {
   "本机已保存的账号": "Cuentas guardadas en este dispositivo",
   "点选一套即可填入账号、密码和酒店 ID": "Toque un conjunto guardado para rellenar cuenta, contraseña e ID del hotel",
   "从本机删除这组登录信息？": "¿Eliminar este inicio de sesión guardado de este dispositivo?",
+  "请点击我": "Tócame",
+  "不在线": "Desconectado",
+  "自动关麦时间": "Tiempo de cierre automático del micrófono",
+  "默认 5 秒 · 开麦后没有识别到有效语音就关麦": "Predeterminado 5 segundos · Cierra el micrófono si no se reconoce voz válida",
+  "进入分店后与经理相同": "Igual que el gerente al entrar en una sucursal",
+  "自动关麦设置加载失败": "No se pudo cargar el ajuste de cierre automático del micrófono",
+  "请填写 {min} 到 {max} 之间的整数秒": "Introduce un número entero de segundos entre {min} y {max}",
+  "已保存自动关麦时间": "Tiempo de cierre automático del micrófono guardado",
+  "这是本分店的统一设置，对本店全部客房 AI 账号生效。": "Es un ajuste común de la sucursal y aplica a todas las cuentas de IA de habitación.",
+  "请先在左上角进入分店，再修改这项设置。": "Entra primero en una sucursal desde la esquina superior izquierda y luego cambia este ajuste.",
+  "开麦后如果连续这么多秒没有识别到有效语音，会自动关麦，和手动点关麦相同。": "Tras abrir el micrófono, si no se reconoce voz válida durante estos segundos, se cierra igual que al pulsar silenciar.",
+  "设置客房 AI 开麦后，多久没有识别到有效语音就自动关麦。默认 5 秒。": "Define cuánto espera la IA de habitación tras abrir el micrófono sin voz válida antes de cerrarlo. El valor predeterminado es 5 segundos.",
+  "自动关麦秒数": "Segundos antes del cierre automático",
 };
 
 export default catalog;

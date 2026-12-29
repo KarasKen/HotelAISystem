@@ -77,6 +77,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
                     text={row.avatarText}
                     style={[styles.avatar, avatarColorStyle(row.roleClass)]}
                     gray={row.closed}
+                    offline={row.offline}
                   />
                   <View style={styles.rowMain}>
                     <Text style={styles.name}>
@@ -138,6 +139,7 @@ export function WeChatWorkspace(props: { session: Session; onLogout: () => void;
                       text={row.avatarText}
                       style={[styles.avatar, avatarColorStyle(row.roleClass)]}
                       gray={row.closed}
+                      offline={row.offline}
                     />
                     <View style={styles.rowMain}>
                       <Text style={[styles.name, row.closed ? styles.nameClosed : null]}>{row.name}</Text>

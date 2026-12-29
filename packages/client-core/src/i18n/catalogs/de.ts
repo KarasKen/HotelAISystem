@@ -857,6 +857,19 @@ const catalog: Record<string, string> = {
   "本机已保存的账号": "Auf diesem Gerät gespeicherte Konten",
   "点选一套即可填入账号、密码和酒店 ID": "Tippen Sie auf einen gespeicherten Satz, um Konto, Passwort und Hotel-ID auszufüllen",
   "从本机删除这组登录信息？": "Diese gespeicherten Anmeldedaten von diesem Gerät löschen?",
+  "请点击我": "Tippe mich an",
+  "不在线": "Offline",
+  "自动关麦时间": "Zeit bis zum automatischen Mikrofon-Aus",
+  "默认 5 秒 · 开麦后没有识别到有效语音就关麦": "Standard 5 Sekunden · Mikrofon aus, wenn keine gültige Sprache erkannt wird",
+  "进入分店后与经理相同": "Wie der Manager nach Betreten einer Filiale",
+  "自动关麦设置加载失败": "Einstellung zum automatischen Ausschalten des Mikrofons konnte nicht geladen werden",
+  "请填写 {min} 到 {max} 之间的整数秒": "Gib eine ganze Sekundenzahl von {min} bis {max} ein",
+  "已保存自动关麦时间": "Zeit für automatisches Ausschalten gespeichert",
+  "这是本分店的统一设置，对本店全部客房 AI 账号生效。": "Einheitliche Filialeinstellung für alle Zimmer-KI-Konten dieser Filiale.",
+  "请先在左上角进入分店，再修改这项设置。": "Tritt zuerst oben links in eine Filiale ein und ändere dann diese Einstellung.",
+  "开麦后如果连续这么多秒没有识别到有效语音，会自动关麦，和手动点关麦相同。": "Nach dem Einschalten schließt sich das Mikrofon nach so vielen Sekunden ohne gültige Sprache genau wie beim manuellen Ausschalten.",
+  "设置客房 AI 开麦后，多久没有识别到有效语音就自动关麦。默认 5 秒。": "Legt fest, wie lange die Zimmer-KI nach dem Einschalten ohne gültige Sprache wartet, bevor das Mikrofon ausgeht. Standard: 5 Sekunden.",
+  "自动关麦秒数": "Sekunden bis zum automatischen Ausschalten",
 };
 
 export default catalog;

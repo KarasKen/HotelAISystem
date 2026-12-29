@@ -1,8 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Image as ExpoImage } from "expo-image";
 import {
+  Animated,
+  Easing,
   NativeScrollEvent,
   NativeSyntheticEvent,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -251,34 +254,47 @@ export function GuestAiSurface(props: {
             />
           </Pressable>
           {ai.voiceSupported ? (
-            <Pressable
-              style={[
-                styles.iconBtn,
-                ai.emphasizeMic ? styles.micHero : null,
-                ai.voiceInputOn ? styles.micBtnOn : null,
-                ai.emphasizeMic && ai.voiceInputOn ? styles.micHeroOn : null,
-                ai.micDisabled ? styles.iconBtnDisabled : null,
-              ]}
-              disabled={ai.micDisabled}
-              onPress={() => void ai.toggleVoiceInput()}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: ai.voiceInputOn, disabled: ai.micDisabled }}
-              accessibilityLabel={ai.micButtonLabel}
-            >
-              <Ionicons
-                name={ai.emphasizeMic || ai.voiceInputOn ? "mic" : "mic-off"}
-                size={ai.emphasizeMic ? 34 : 24}
-                color={
-                  ai.emphasizeMic
-                    ? ai.voiceInputOn
-                      ? "#0f7b4a"
-                      : "white"
-                    : ai.voiceInputOn
-                      ? "#0f7b4a"
-                      : "#8a96a3"
-                }
-              />
-            </Pressable>
+            <View style={styles.micIdleWrap}>
+              {ai.showMicIdleHint ? (
+                <View style={styles.micClickHint} accessibilityRole="text" pointerEvents="none">
+                  <Text style={styles.micClickHintText} numberOfLines={1}>
+                    {ai.micIdleHintText}
+                  </Text>
+                </View>
+              ) : null}
+              <View style={[styles.micIdleBtnBox, ai.emphasizeMic ? styles.micIdleBtnBoxHero : null]}>
+                {ai.showMicIdleHint ? <MicIdleRipple /> : null}
+                {ai.showMicIdleHint ? <MicIdleRipple delayMs={900} /> : null}
+                <Pressable
+                  style={[
+                    styles.iconBtn,
+                    ai.emphasizeMic ? styles.micHero : null,
+                    ai.voiceInputOn ? styles.micBtnOn : null,
+                    ai.emphasizeMic && ai.voiceInputOn ? styles.micHeroOn : null,
+                    ai.micDisabled ? styles.iconBtnDisabled : null,
+                  ]}
+                  disabled={ai.micDisabled}
+                  onPress={() => void ai.toggleVoiceInput()}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: ai.voiceInputOn, disabled: ai.micDisabled }}
+                  accessibilityLabel={ai.micButtonLabel}
+                >
+                  <Ionicons
+                    name={ai.emphasizeMic || ai.voiceInputOn ? "mic" : "mic-off"}
+                    size={ai.emphasizeMic ? 34 : 24}
+                    color={
+                      ai.emphasizeMic
+                        ? ai.voiceInputOn
+                          ? "#0f7b4a"
+                          : "white"
+                        : ai.voiceInputOn
+                          ? "#0f7b4a"
+                          : "#8a96a3"
+                    }
+                  />
+                </Pressable>
+              </View>
+            </View>
           ) : null}
           <Pressable
             style={[styles.iconBtn, styles.send, ai.sendDisabled ? styles.iconBtnDisabled : null]}
@@ -305,6 +321,40 @@ export function GuestAiSurface(props: {
         ) : null}
       </View>
     </View>
+  );
+}
+
+function MicIdleRipple(props: { delayMs?: number }) {
+  const wave = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    let stopped = false;
+    const play = () => {
+      if (stopped) return;
+      wave.setValue(0);
+      Animated.timing(wave, {
+        toValue: 1,
+        duration: 1800,
+        easing: Easing.out(Easing.quad),
+        // 网页端原生驱动经常不跑；循环也改成播完再开，避免停在最后一帧
+        useNativeDriver: Platform.OS !== "web",
+      }).start(({ finished }) => {
+        if (finished && !stopped) play();
+      });
+    };
+    const timer = setTimeout(play, props.delayMs ?? 0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      wave.stopAnimation();
+    };
+  }, [props.delayMs, wave]);
+  const scale = wave.interpolate({ inputRange: [0, 1], outputRange: [1.02, 1.72] });
+  const opacity = wave.interpolate({ inputRange: [0, 1], outputRange: [0.9, 0] });
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[styles.micIdleRipple, { opacity, transform: [{ scale }] }]}
+    />
   );
 }
 
@@ -431,7 +481,37 @@ const styles = StyleSheet.create({
     textAlignVertical: "top",
   },
   inputLandscape: { flex: 1, minHeight: 64 },
-  actions: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 10, flexWrap: "wrap" },
+  actions: { flexDirection: "row", justifyContent: "flex-end", alignItems: "flex-end", gap: 10, flexWrap: "wrap", overflow: "visible" },
+  micIdleWrap: { position: "relative", alignItems: "center", justifyContent: "flex-end", overflow: "visible" },
+  micIdleBtnBox: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "visible",
+  },
+  micIdleBtnBoxHero: { width: 72, height: 72 },
+  micIdleRipple: {
+    position: "absolute",
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 3,
+    borderColor: "rgba(15, 123, 74, 0.8)",
+  },
+  micClickHint: {
+    marginBottom: 16,
+    alignSelf: "center",
+    backgroundColor: "#fff8e8",
+    borderColor: "#f0c27a",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    zIndex: 2,
+    flexShrink: 0,
+  },
+  micClickHintText: { color: "#8a4b12", fontSize: 18, fontWeight: "700" },
   actionsLandscape: { flexShrink: 0 },
   iconBtn: {
     width: 48,

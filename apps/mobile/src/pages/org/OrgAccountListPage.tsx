@@ -26,6 +26,7 @@ function AccountRows(props: {
               url={state.avatarUrlOf(row.avatarId)}
               text={row.avatar}
               style={styles.accountAvatar}
+              offline={row.offline}
             />
             <View style={styles.accountMeta}>
               <Text style={styles.settingsItemTitle}>{row.title}</Text>

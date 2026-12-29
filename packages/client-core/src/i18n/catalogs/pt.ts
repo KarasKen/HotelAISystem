@@ -857,6 +857,19 @@ const catalog: Record<string, string> = {
   "本机已保存的账号": "Contas salvas neste dispositivo",
   "点选一套即可填入账号、密码和酒店 ID": "Toque em um conjunto salvo para preencher conta, senha e ID do hotel",
   "从本机删除这组登录信息？": "Excluir este login salvo deste dispositivo?",
+  "请点击我": "Toque em mim",
+  "不在线": "Offline",
+  "自动关麦时间": "Tempo para desligar o microfone",
+  "默认 5 秒 · 开麦后没有识别到有效语音就关麦": "Padrão 5 segundos · Desliga o microfone se não houver fala válida reconhecida",
+  "进入分店后与经理相同": "Igual ao gerente depois de entrar numa filial",
+  "自动关麦设置加载失败": "Não foi possível carregar a definição de desligar o microfone",
+  "请填写 {min} 到 {max} 之间的整数秒": "Introduza um número inteiro de segundos entre {min} e {max}",
+  "已保存自动关麦时间": "Tempo para desligar o microfone guardado",
+  "这是本分店的统一设置，对本店全部客房 AI 账号生效。": "Definição comum da filial, válida para todas as contas de IA de quarto.",
+  "请先在左上角进入分店，再修改这项设置。": "Entre primeiro numa filial no canto superior esquerdo e depois altere esta definição.",
+  "开麦后如果连续这么多秒没有识别到有效语音，会自动关麦，和手动点关麦相同。": "Depois de ligar o microfone, se não houver fala válida nestes segundos, ele desliga como no toque manual.",
+  "设置客房 AI 开麦后，多久没有识别到有效语音就自动关麦。默认 5 秒。": "Define quanto tempo a IA do quarto espera depois de ligar o microfone sem fala válida antes de o desligar. Predefinição: 5 segundos.",
+  "自动关麦秒数": "Segundos até desligar automaticamente",
 };
 
 export default catalog;

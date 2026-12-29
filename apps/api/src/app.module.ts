@@ -36,6 +36,7 @@ import { ArchiveModule } from "./modules/archive/archive.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { TranslateModule } from "./modules/translate/translate.module";
 import { BillingModule } from "./modules/billing/billing.module";
+import { GuestMicIdleModule } from "./modules/guest-mic/guest-mic.module";
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { BillingModule } from "./modules/billing/billing.module";
     VoiceModule,
     ArchiveModule,
     BillingModule,
+    GuestMicIdleModule,
   ],
   controllers: [HealthController],
 })

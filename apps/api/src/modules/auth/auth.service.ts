@@ -798,6 +798,14 @@ export class AuthService {
     };
   }
 
+  async touchPresence(accountId: string) {
+    await this.prisma.account.updateMany({
+      where: { id: accountId, status: AccountStatus.ACTIVE },
+      data: { lastSeenAt: new Date() },
+    });
+    return { ok: true };
+  }
+
   private toPrincipal(
     account: Account,
     purpose: AuthPurpose,

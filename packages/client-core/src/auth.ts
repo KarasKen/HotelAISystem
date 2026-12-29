@@ -11,6 +11,7 @@ import {
   type SavedLogin,
 } from "./loginCache";
 import { readQuickParam, type KeyValueStorage } from "./platform";
+import { useAccountPresence } from "./presence";
 import {
   sessionFromGuestBind,
   sessionFromLogin,
@@ -490,6 +491,7 @@ export function useAppShell(): AppShell {
   const { sessions, appPlatform, platform, baseUrl } = useHotelClient();
   const api = useApi();
   const session = useSessionState();
+  useAccountPresence(session);
   const quickAccount = readQuickParam("quick_account");
   const quickView = readQuickParam("quick_view");
   const [quickError, setQuickError] = useState<string | null>(null);
@@ -718,4 +720,4 @@ export function useAppShell(): AppShell {
   };
 }
 
-export const CLIENT_APP_VERSION = "0.0.2";
+export const CLIENT_APP_VERSION = "0.0.3";

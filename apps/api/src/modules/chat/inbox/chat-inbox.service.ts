@@ -14,6 +14,7 @@ import { PrismaService } from "../../../prisma/prisma.service";
 import { ChatConversationsService } from "../conversations/chat-conversations.service";
 import { TranslateService } from "../../translate/translate.service";
 import { groupHistorySince, visibleLastMessage } from "../history-visibility";
+import { isAccountOnline } from "../../auth/account-presence";
 
 /**
  * 列表预览要翻的那一句。AI 通知是多行固定格式，前端只显示其中「摘要：」一行，
@@ -60,6 +61,8 @@ type Person = {
   branch_name: string | null;
   created_by_admin_id: string | null;
   unread_count: number;
+  /** 对应登录账号当前是否在线。没有账号的 AI 实例视为不在线。 */
+  online: boolean;
 };
 
 @Injectable()
@@ -434,6 +437,7 @@ export class ChatInboxService {
         peer_ai_instance_id: person.ai_instance_id,
         ai_kind: person.ai_kind,
         stay_open: person.stay_open,
+        online: person.online,
         branch_id: person.branch_id,
         branch_name: person.branch_name,
         open_task_count: pin.count,
@@ -506,6 +510,7 @@ export class ChatInboxService {
         peer_ai_instance_id: peerPerson?.ai_instance_id ?? null,
         ai_kind: peerPerson?.ai_kind ?? null,
         stay_open: peerPerson?.stay_open ?? null,
+        online: isGroup ? null : (peerPerson?.online ?? isAccountOnline(peerMember?.account.lastSeenAt)),
         branch_id: conv.branchId,
         branch_name: conv.branch?.displayName ?? null,
         open_task_count: 0,
@@ -584,6 +589,7 @@ export class ChatInboxService {
         branch_name: account.branch?.displayName ?? null,
         created_by_admin_id: account.createdByAdminId,
         unread_count: 0,
+        online: isAccountOnline(account.lastSeenAt),
       });
     }
 
@@ -604,6 +610,7 @@ export class ChatInboxService {
         branch_name: instance.branch?.displayName ?? null,
         created_by_admin_id: instance.createdByAdminId,
         unread_count: 0,
+        online: false,
       });
     }
     return people;

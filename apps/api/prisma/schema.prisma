@@ -77,6 +77,8 @@ model HotelBranch {
   displayName  String   @map("display_name")
   /// 管辖副总（hotel_vp）。空=尚未划给副总，仅老板全局可见/可管。
   managedByAccountId String? @map("managed_by_account_id")
+  /// 客房 AI 开麦后，连续这么多秒没有识别到有效语音就自动关麦。默认 5。
+  guestMicIdleCloseSeconds Int @default(5) @map("guest_mic_idle_close_seconds")
   status       String   @default("active")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
@@ -172,6 +174,8 @@ model Account {
   avatarId         String?  @map("avatar_id")
   /// 界面语言（en / zh-CN / …）。空表示尚未选过，登录后沿用当前界面语言并写回
   uiLocale         String?  @map("ui_locale")
+  /// 最近一次在线心跳。超时未心跳视为不在线。
+  lastSeenAt       DateTime? @map("last_seen_at")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 

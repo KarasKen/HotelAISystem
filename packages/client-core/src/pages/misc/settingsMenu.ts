@@ -16,6 +16,7 @@ export type SettingsView =
   | "billing"
   | "tokenUsage"
   | "tokenLimits"
+  | "guestMicIdle"
   | "recycle"
   | "completed";
 
@@ -25,6 +26,10 @@ export type SettingsMenuItem = {
   /** 无副标题时为 null */
   subtitle: string | null;
 };
+
+function sessionRoleNeedsBranch(role: string, activeRegion: string): boolean {
+  return (role === "hotel_owner" || role === "hotel_vp") && activeRegion === "all";
+}
 
 /** 设置菜单顺序与角色可见规则（网页/移动共用，只此一份） */
 export function settingsMenuItems(role: string, activeRegion = "all"): SettingsMenuItem[] {
@@ -76,6 +81,14 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
       title: t(SETTINGS_VIEW_TITLE.tokenLimits),
       subtitle: t("客房 / 前台 / 播报三类 · 每个 AI 每日封顶 · 取三者最小值"),
     });
+    items.push({
+      id: "guestMicIdle",
+      title: t(SETTINGS_VIEW_TITLE.guestMicIdle),
+      subtitle:
+        sessionRoleNeedsBranch(role, activeRegion)
+          ? t("进入分店后与经理相同")
+          : t("默认 5 秒 · 开麦后没有识别到有效语音就关麦"),
+    });
   }
   items.push({ id: "recycle", title: t(SETTINGS_VIEW_TITLE.recycle), subtitle: t("退房归档 · 只读 · 满月清除") });
   items.push({
@@ -97,6 +110,7 @@ export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> 
   billing: tk("订阅与付费"),
   tokenUsage: tk("Token 用量"),
   tokenLimits: tk("每日 Token 上限"),
+  guestMicIdle: tk("自动关麦时间"),
   recycle: tk("回收站"),
   completed: tk("已完成内容库"),
 };

@@ -74,6 +74,8 @@ export function useOrgAccountList(session: Session, options: UseOrgAccountListOp
 
   useEffect(() => {
     void reload();
+    const timer = setInterval(() => void reload(), 8000);
+    return () => clearInterval(timer);
     // 账号切换也要重新拉
   }, [reload, session.accountId]);
 
