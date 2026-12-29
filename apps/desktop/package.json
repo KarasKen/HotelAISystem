@@ -1,0 +1,54 @@
+{
+  "name": "@hotel/desktop",
+  "version": "0.0.3",
+  "private": true,
+  "description": "酒店服务平台 PC 端 App",
+  "main": "main.cjs",
+  "author": "HotelAISystem",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --win nsis --x64"
+  },
+  "build": {
+    "appId": "com.hotel.aisystem.pc",
+    "productName": "酒店服务平台",
+    "copyright": "HotelAISystem",
+    "directories": {
+      "output": "../../dist-packages/pc"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "setup.html",
+      "server.json",
+      {
+        "from": "../portal-web/dist",
+        "to": "portal"
+      }
+    ],
+    "extraMetadata": {
+      "main": "main.cjs"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "HotelAISystem-PC-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "酒店服务平台",
+      "uninstallDisplayName": "酒店服务平台",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^37.2.6",
+    "electron-builder": "^26.0.12"
+  }
+}

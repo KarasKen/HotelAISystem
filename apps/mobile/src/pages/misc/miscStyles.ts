@@ -1,0 +1,58 @@
+import { StyleSheet } from "react-native";
+
+/** misc 页面共用样式（沿用原 App.tsx 的视觉） */
+export const miscStyles = StyleSheet.create({
+  card: { backgroundColor: "white", borderRadius: 16, padding: 14, gap: 8, marginBottom: 12 },
+  cardTitle: { fontSize: 18, fontWeight: "700", color: "#1c2430" },
+  sectionTitle: { fontSize: 15, fontWeight: "700", color: "#1c2430", marginTop: 4 },
+  muted: { color: "#5c6b7a" },
+  error: { color: "#9b2c2c" },
+  link: { color: "#1f3b57", textAlign: "center", marginTop: 8 },
+  input: {
+    backgroundColor: "white",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: "#d5dbe3",
+  },
+  button: { backgroundColor: "#1f3b57", borderRadius: 12, padding: 12, alignItems: "center" },
+  buttonDisabled: { opacity: 0.5 },
+  buttonText: { color: "white", fontWeight: "600" },
+  buttonGhost: {
+    borderRadius: 12,
+    padding: 12,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#d5dbe3",
+    backgroundColor: "white",
+  },
+  buttonGhostText: { color: "#1f3b57", fontWeight: "600" },
+  buttonRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  settingsItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#eef2f6",
+    gap: 12,
+  },
+  settingsItemText: { flex: 1 },
+  settingsItemTitle: { fontSize: 16, fontWeight: "600", color: "#1c2430" },
+  listRow: {
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: "#eef2f6",
+    gap: 4,
+  },
+  rowTitle: { fontWeight: "600", color: "#1c2430" },
+  hotelId: { fontSize: 20, fontWeight: "700", letterSpacing: 1, color: "#1f3b57" },
+  innerCard: {
+    borderWidth: 1,
+    borderColor: "#e4e9f0",
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
+  },
+});

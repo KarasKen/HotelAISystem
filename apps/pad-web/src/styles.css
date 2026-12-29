@@ -1,0 +1,74 @@
+:root {
+  color: #1c2430;
+  font-family: "Segoe UI", "Noto Sans SC", system-ui, sans-serif;
+  background: #ededed;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+.muted { color: #5c6b7a; }
+
+.pad-guest-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: #ededed;
+}
+
+.pad-guest-head {
+  padding: 12px 16px;
+  background: #2e2e2e;
+  color: white;
+}
+
+.pad-guest-head .muted { color: #c8c8c8; font-size: 12px; }
+
+.pad-guest-main {
+  display: grid;
+  grid-template-columns: 1fr 120px;
+  gap: 12px;
+  padding: 12px;
+  min-height: 0;
+}
+
+.pad-guest-figure-card {
+  height: 100%;
+  min-height: 140px;
+  border-radius: 16px;
+  background: linear-gradient(160deg, #dbe7f2, #f2f6fa);
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 8px;
+  color: #1f3b57;
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.pad-guest-figure-card em {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 500;
+  color: #5c6b7a;
+}
+
+.pad-ticker {
+  margin: 0 12px 12px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pad-ticker-service { background: #fff4d6; }
+.pad-ticker-hotel { background: #e8f1fb; }
+.pad-ticker-label { font-size: 12px; font-weight: 700; color: #1f3b57; }
+.pad-ticker-text { flex: 1; font-size: 13px; }
+.pad-ticker-count { font-size: 11px; color: #5c6b7a; }
+
+@media (max-width: 720px) {
+  .pad-guest-main { grid-template-columns: 1fr; }
+}

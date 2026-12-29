@@ -1,0 +1,31 @@
+{
+  "name": "@hotel/client-core",
+  "version": "0.0.1",
+  "private": true,
+  "description": "所有前端共用的业务逻辑层：HTTP/登录态、对客 AI、聊天工作台、后台页面状态机、语音引擎。前端只负责布局与渲染。",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src --max-warnings=0"
+  },
+  "dependencies": {
+    "@hotel/api-client": "workspace:*",
+    "socket.io-client": "^4.8.4"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.2",
+    "react": "^19.2.0",
+    "typescript": "^5.9.3"
+  }
+}

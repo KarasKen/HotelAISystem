@@ -1,0 +1,52 @@
+# dependencies
+node_modules
+.pnpm-store
+
+# builds
+dist
+build
+.turbo
+.expo
+web-build
+*.tsbuildinfo
+**/*.tsbuildinfo
+
+# env / secrets â€” never commit real values
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# logs / caches
+*.log
+npm-debug.log*
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json
+
+# prisma
+apps/api/prisma/*.db
+apps/api/prisma/*.db-journal
+
+# mobile
+**/android/app/build
+**/ios/build
+**/ios/Pods
+apps/mobile/android
+apps/mobile/ios
+
+# uploaded app installers
+data/app-packages
+
+# packaged installers
+dist-packages
+apps/desktop/dist
+
+# misc
+coverage
+tmp
+temp
+
+# i18n-check --keys Éú³ÉµÄ´ÊÌõÇåµ¥
+scripts/.i18n-keys.json
