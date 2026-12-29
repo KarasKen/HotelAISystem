@@ -9,6 +9,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { Avatar, avatarGrayStyle } from "./Avatar";
@@ -44,6 +45,8 @@ export function GuestAiSurface(props: {
     stayOpen: props.stayOpen,
   });
   const notice = ai.currentNotice;
+  const { width, height } = useWindowDimensions();
+  const landscape = width > height;
   const art = useAiAvatarImages(props.avatarId);
   const figureUrl = pickGuestFigureUrl(art, ai.speaking);
   const listRef = useRef<ScrollView>(null);
@@ -141,7 +144,7 @@ export function GuestAiSurface(props: {
         </View>
       </View>
 
-      <View style={styles.stage}>
+      <View style={[styles.stage, landscape ? styles.stageLandscape : null]}>
         <ScrollView
           ref={listRef}
           style={styles.messages}
@@ -187,7 +190,7 @@ export function GuestAiSurface(props: {
           {ai.error ? <Text style={styles.error}>{ai.error}</Text> : null}
         </ScrollView>
         {figureUrl ? (
-          <View style={styles.portrait}>
+          <View style={[styles.portrait, landscape ? styles.portraitLandscape : null]}>
             <ExpoImage
               source={{ uri: figureUrl }}
               style={[styles.portraitPic, ai.stayClosed ? avatarGrayStyle : null]}
@@ -223,16 +226,16 @@ export function GuestAiSurface(props: {
           <Text style={styles.closedBannerText}>{ai.closedBannerText}</Text>
         </View>
       ) : null}
-      <View style={styles.composer}>
+      <View style={[styles.composer, landscape ? styles.composerLandscape : null]}>
         <TextInput
-          style={styles.input}
+          style={[styles.input, landscape ? styles.inputLandscape : null]}
           value={ai.text}
           onChangeText={ai.setText}
           editable={!ai.stayClosed}
           placeholder={ai.placeholder}
           multiline
         />
-        <View style={styles.actions}>
+        <View style={[styles.actions, landscape ? styles.actionsLandscape : null]}>
           <Pressable
             style={[styles.iconBtn, ai.stayClosed ? styles.iconBtnDisabled : null]}
             disabled={ai.stayClosed}
@@ -251,7 +254,9 @@ export function GuestAiSurface(props: {
             <Pressable
               style={[
                 styles.iconBtn,
+                ai.emphasizeMic ? styles.micHero : null,
                 ai.voiceInputOn ? styles.micBtnOn : null,
+                ai.emphasizeMic && ai.voiceInputOn ? styles.micHeroOn : null,
                 ai.micDisabled ? styles.iconBtnDisabled : null,
               ]}
               disabled={ai.micDisabled}
@@ -261,9 +266,17 @@ export function GuestAiSurface(props: {
               accessibilityLabel={ai.micButtonLabel}
             >
               <Ionicons
-                name={ai.voiceInputOn ? "mic" : "mic-off"}
-                size={24}
-                color={ai.voiceInputOn ? "#0f7b4a" : "#8a96a3"}
+                name={ai.emphasizeMic || ai.voiceInputOn ? "mic" : "mic-off"}
+                size={ai.emphasizeMic ? 34 : 24}
+                color={
+                  ai.emphasizeMic
+                    ? ai.voiceInputOn
+                      ? "#0f7b4a"
+                      : "white"
+                    : ai.voiceInputOn
+                      ? "#0f7b4a"
+                      : "#8a96a3"
+                }
               />
             </Pressable>
           ) : null}
@@ -278,7 +291,7 @@ export function GuestAiSurface(props: {
           </Pressable>
         </View>
         {ai.voiceInputOn ? (
-          <View style={styles.micMeterBlock}>
+          <View style={[styles.micMeterBlock, landscape ? styles.micMeterLandscape : null]}>
             <Text style={styles.listenHint} numberOfLines={1}>
               {ai.micInputText}
             </Text>
@@ -288,7 +301,7 @@ export function GuestAiSurface(props: {
             <Text style={styles.listenHint}>{ai.micMeterHint}</Text>
           </View>
         ) : ai.listenHint ? (
-          <Text style={styles.listenHint}>{ai.listenHint}</Text>
+          <Text style={[styles.listenHint, landscape ? styles.micMeterLandscape : null]}>{ai.listenHint}</Text>
         ) : null}
       </View>
     </View>
@@ -296,7 +309,7 @@ export function GuestAiSurface(props: {
 }
 
 const styles = StyleSheet.create({
-  shell: { flex: 1, backgroundColor: "#ededed" },
+  shell: { flex: 1, width: "100%", backgroundColor: "#ededed" },
   head: {
     backgroundColor: "#2e2e2e",
     paddingHorizontal: 16,
@@ -329,7 +342,8 @@ const styles = StyleSheet.create({
     borderColor: "#d8dee6",
   },
   closedBannerText: { color: "#5c6b7a", fontSize: 13, lineHeight: 18 },
-  stage: { flex: 1, flexDirection: "row", paddingTop: 12 },
+  stage: { flex: 1, flexDirection: "row", paddingTop: 12, width: "100%" },
+  stageLandscape: { paddingHorizontal: 8 },
   messages: { flex: 1 },
   messagesBody: { padding: 12, gap: 10 },
   chatStamp: {
@@ -368,6 +382,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   portrait: { width: "38%", justifyContent: "flex-end", alignItems: "center", paddingRight: 4, overflow: "hidden" },
+  portraitLandscape: { width: "30%" },
   portraitPic: { width: "100%", aspectRatio: 3 / 4, maxHeight: "100%" },
   portraitLabel: {
     position: "absolute",
@@ -403,7 +418,9 @@ const styles = StyleSheet.create({
     borderTopColor: "#e6ebf0",
     padding: 10,
     gap: 8,
+    width: "100%",
   },
+  composerLandscape: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
   input: {
     minHeight: 56,
     borderWidth: 1,
@@ -413,7 +430,9 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     textAlignVertical: "top",
   },
-  actions: { flexDirection: "row", justifyContent: "flex-end", gap: 10, flexWrap: "wrap" },
+  inputLandscape: { flex: 1, minHeight: 64 },
+  actions: { flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: 10, flexWrap: "wrap" },
+  actionsLandscape: { flexShrink: 0 },
   iconBtn: {
     width: 48,
     height: 48,
@@ -429,9 +448,21 @@ const styles = StyleSheet.create({
     backgroundColor: "#d9ebe0",
     borderColor: "#7bb892",
   },
+  micHero: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: "#1f8a5b",
+    borderColor: "#18764c",
+  },
+  micHeroOn: {
+    backgroundColor: "#d9ebe0",
+    borderColor: "#1f8a5b",
+  },
   send: { backgroundColor: "#1f3b57" },
   listenHint: { color: "#5c6b7a", fontSize: 12, marginTop: 2 },
   micMeterBlock: { gap: 6 },
+  micMeterLandscape: { width: "100%" },
   micMeterTrack: {
     height: 8,
     borderRadius: 4,

@@ -226,7 +226,7 @@ export function GuestAiSurface(props: {
             {ai.voiceSupported ? (
               <button
                 type="button"
-                className={`icon-btn mic${ai.voiceInputOn ? " mic-on" : ""}${
+                className={`icon-btn mic${ai.emphasizeMic ? " mic-hero" : ""}${ai.voiceInputOn ? " mic-on" : ""}${
                   !ai.asrReady && !ai.voiceInputOn ? " connecting" : ""
                 }`}
                 aria-pressed={ai.voiceInputOn}
@@ -235,7 +235,7 @@ export function GuestAiSurface(props: {
                 disabled={ai.micDisabled}
                 onClick={() => void ai.toggleVoiceInput()}
               >
-                <MicIcon off={!ai.voiceInputOn} />
+                <MicIcon off={ai.emphasizeMic ? false : !ai.voiceInputOn} size={ai.emphasizeMic ? 32 : 22} />
               </button>
             ) : null}
             <button

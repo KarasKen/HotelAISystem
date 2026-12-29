@@ -15,6 +15,7 @@ import { createFileStorage, createSecureStorage } from "./nativeStorage";
 import { createNativeVoice } from "./nativeVoice";
 import { createUpdateInstaller } from "./nativeUpdate";
 import { mobileUi } from "./platformUi";
+import appConfig from "../app.json";
 
 /**
  * Expo Web（8081）走当前页同源，由 metro.config.js 代理到 API，
@@ -77,7 +78,9 @@ export const hotelClient = createHotelClient({
   platform: {
     ui: mobileUi,
     storage: prefs,
+    credentialStorage: isNative ? createSecureStorage() : createBrowserPrefsStorage(),
     copyText: copyTextInBrowser,
+    appVersion: appConfig.expo.version,
     ...(installUpdate ? { installUpdate } : {}),
   },
 });

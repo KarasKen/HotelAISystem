@@ -3,12 +3,12 @@ import {
   copyTextInBrowser,
   createBrowserPrefsStorage,
   createBrowserSessionStorage,
-  createBrowserUi,
   createHotelClient,
   createSessionStore,
   quickScopedKey,
   readQuickParam,
 } from "@hotel/client-core";
+import { portalUi } from "./platformUi";
 
 /**
  * 网页端的「平台接线」：这里只放浏览器差异（存储、弹窗、同源代理），
@@ -36,9 +36,11 @@ export const hotelClient = createHotelClient({
   sessions,
   ...(desktop ? { appPlatform: "desktop" as const, offlineStorage: window.localStorage } : {}),
   platform: {
-    ui: createBrowserUi(),
+    ui: portalUi,
     storage: createBrowserPrefsStorage(),
+    credentialStorage: createBrowserPrefsStorage(),
     copyText: copyTextInBrowser,
+    ...(desktop?.appVersion ? { appVersion: desktop.appVersion } : {}),
     ...(desktop ? { installUpdate: (pkg: { url: string; sha256: string | null }) => desktop.installUpdate(pkg) } : {}),
   },
 });

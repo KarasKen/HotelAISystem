@@ -8,7 +8,7 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
     onEnter: props.onEnter,
     initialError: props.initialError ?? null,
   });
-  const { mode, setMode, fields, setField, busy, error, notice } = form;
+  const { mode, setMode, fields, setField, busy, error, notice, savedLogins } = form;
 
   return (
     <ScrollView contentContainerStyle={styles.login}>
@@ -37,6 +37,27 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
       </View>
       {mode === "account" ? (
         <>
+          {savedLogins.length ? (
+            <View style={styles.savedBox}>
+              <Text style={styles.muted}>{t("本机已保存的账号")}</Text>
+              <Text style={styles.muted}>{t("点选一套即可填入账号、密码和酒店 ID")}</Text>
+              {savedLogins.map((item) => (
+                <View key={item.id} style={styles.savedRow}>
+                  <Pressable style={styles.savedPick} onPress={() => form.applySavedLogin(item.id)}>
+                    <Text style={styles.savedName}>{item.loginName}</Text>
+                    {item.hotelPublicId ? (
+                      <Text style={styles.muted}>
+                        {t("酒店 ID")} {item.hotelPublicId}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                  <Pressable onPress={() => void form.forgetSavedLogin(item.id)}>
+                    <Text style={styles.savedForget}>{t("删除")}</Text>
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          ) : null}
           <Text style={styles.muted}>{t("账号（必填）")}</Text>
           <TextInput
             style={styles.input}
@@ -232,4 +253,19 @@ const styles = StyleSheet.create({
   button: { backgroundColor: "#1f3b57", borderRadius: 12, padding: 12, alignItems: "center" },
   buttonText: { color: "white", fontWeight: "600" },
   error: { color: "#9b2c2c" },
+  savedBox: { gap: 8 },
+  savedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    backgroundColor: "white",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#d5dbe3",
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  savedPick: { flex: 1, gap: 2 },
+  savedName: { color: "#1f3b57", fontWeight: "700" },
+  savedForget: { color: "#9b2c2c" },
 });

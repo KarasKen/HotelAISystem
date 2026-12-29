@@ -593,6 +593,8 @@ const catalog: Record<string, string> = {
   "正在识别 AI 类型…": "AI-Typ wird erkannt…",
   "正在下载更新…": "Update wird heruntergeladen…",
   "更新失败，请稍后重试": "Update fehlgeschlagen. Bitte später erneut versuchen",
+  "正在下载 {version} 更新…": "Update {version} wird heruntergeladen…",
+  "当前版本 {current}，发现新版本 {version}": "Aktuelle Version {current}. Neue Version {version} verfügbar",
   "发现新版本 {version}": "Neue Version {version} verfügbar",
   "立即更新": "Jetzt aktualisieren",
   "服务器地址": "Serveradresse",
@@ -847,6 +849,14 @@ const catalog: Record<string, string> = {
   "搜索{target}": "Suchen: {target}",
   "请确认": "Bitte bestätigen",
   "请输入": "Bitte eingeben",
+  "退出前请输入登录密码": "Zum Abmelden das Anmeldepasswort eingeben",
+  "请输入登录密码": "Bitte das Anmeldepasswort eingeben",
+  "退出失败": "Abmelden fehlgeschlagen",
+  "密码不正确": "Passwort ist falsch",
+  "当前账号没有登录密码，无法退出": "Dieses Konto hat kein Anmeldepasswort und kann sich nicht abmelden",
+  "本机已保存的账号": "Auf diesem Gerät gespeicherte Konten",
+  "点选一套即可填入账号、密码和酒店 ID": "Tippen Sie auf einen gespeicherten Satz, um Konto, Passwort und Hotel-ID auszufüllen",
+  "从本机删除这组登录信息？": "Diese gespeicherten Anmeldedaten von diesem Gerät löschen?",
 };
 
 export default catalog;

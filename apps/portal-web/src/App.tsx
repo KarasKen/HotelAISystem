@@ -5,6 +5,7 @@ import { hotelClient, openServerSettings } from "./client";
 import { GuestAiSurface } from "./GuestAiSurface";
 import { LoginScreen } from "./LoginScreen";
 import { PageBody } from "./pages/PageBody";
+import { DialogHost } from "./platformUi";
 import { WeChatWorkspace } from "./WeChatWorkspace";
 
 function LocaleGate(props: { children: ReactNode }) {
@@ -16,10 +17,12 @@ function UpdateBar({ app }: { app: ReturnType<typeof useAppShell> }) {
   if (!notice) return null;
   const text =
     notice.phase === "working"
-      ? t("正在下载更新…")
+      ? t("正在下载 {version} 更新…", { version: notice.latest })
       : notice.phase === "failed"
         ? t("更新失败，请稍后重试")
-        : [t("发现新版本 {version}", { version: notice.latest }), notice.notes].filter(Boolean).join(" · ");
+        : [t("当前版本 {current}，发现新版本 {version}", { current: notice.current, version: notice.latest }), notice.notes]
+            .filter(Boolean)
+            .join(" · ");
   return (
     <div className={notice.force ? "update-bar force" : "update-bar"} role="status">
       <span>{text}</span>
@@ -131,6 +134,7 @@ export function App() {
     <HotelClientProvider client={hotelClient}>
       <ConnectionBar />
       <Shell />
+      <DialogHost />
     </HotelClientProvider>
   );
 }

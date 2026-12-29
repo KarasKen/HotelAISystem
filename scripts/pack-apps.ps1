@@ -17,8 +17,27 @@ $ErrorActionPreference = "Stop"
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $OutDir = Join-Path $ProjectRoot "dist-packages"
+$PackDir = $null
 $DesktopDir = Join-Path $ProjectRoot "apps\desktop"
 $MobileDir = Join-Path $ProjectRoot "apps\mobile"
+
+function Get-PackOutputDir {
+  if ($script:PackDir) { return $script:PackDir }
+  New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+  $prefix = "HotelAISystem"
+  $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
+  $name = "{0}_{1}" -f $prefix, $stamp
+  $dir = Join-Path $OutDir $name
+  $n = 1
+  while (Test-Path $dir) {
+    $dir = Join-Path $OutDir ("{0}_{1}" -f $name, $n)
+    $n++
+  }
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $script:PackDir = $dir
+  Write-Host "本次产物目录: $dir" -ForegroundColor Cyan
+  return $dir
+}
 
 function Write-Step([string]$Text) {
   Write-Host ""
@@ -119,9 +138,17 @@ function Ensure-ElectronRuntime {
   [System.IO.File]::WriteAllText((Join-Path $electronDir "path.txt"), "electron.exe", $utf8)
 }
 
+function Invoke-BumpVersion([string]$Platform) {
+  Ensure-Command "node"
+  $out = & node (Join-Path $PSScriptRoot "bump-app-version.mjs") $Platform
+  if ($LASTEXITCODE -ne 0) { throw "版本号没有加上" }
+  Write-Host "本次版本: $out" -ForegroundColor Cyan
+}
+
 function Pack-Pc([string]$ServerUrl) {
   Write-Step "打包 PC 端安装包"
   Ensure-Command "pnpm"
+  Invoke-BumpVersion "desktop"
   Push-Location $ProjectRoot
   try {
     Invoke-Pnpm @("--filter", "@hotel/portal-web", "build")
@@ -143,9 +170,10 @@ function Pack-Pc([string]$ServerUrl) {
   $setup = Get-ChildItem (Join-Path $OutDir "pc") -Filter "HotelAISystem-PC-Setup.exe" -Recurse -ErrorAction SilentlyContinue |
     Select-Object -First 1
   if (-not $setup) { throw "没有找到 PC 安装包 HotelAISystem-PC-Setup.exe" }
-  New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-  Copy-Item $setup.FullName (Join-Path $OutDir "HotelAISystem-PC-Setup.exe") -Force
-  Write-Host "PC 安装包: $(Join-Path $OutDir 'HotelAISystem-PC-Setup.exe')" -ForegroundColor Green
+  $packDir = Get-PackOutputDir
+  $dest = Join-Path $packDir "HotelAISystem-PC-Setup.exe"
+  Copy-Item $setup.FullName $dest -Force
+  Write-Host "PC 安装包: $dest" -ForegroundColor Green
 }
 
 function Ensure-AndroidToolchain {
@@ -420,6 +448,7 @@ function Restore-MobilePackageScripts {
 function Pack-Mobile([string]$ServerUrl) {
   Write-Step "打包移动端 Android 安装包"
   Ensure-Command "pnpm"
+  Invoke-BumpVersion "mobile"
   $tools = Ensure-AndroidToolchain
 
   Repair-LeftoverNativeRelocs
@@ -479,9 +508,10 @@ function Pack-Mobile([string]$ServerUrl) {
       Select-Object -First 1 -ExpandProperty FullName
   }
   if (-not $apk -or -not (Test-Path $apk)) { throw "没有找到 Android 安装包" }
-  New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
-  Copy-Item $apk (Join-Path $OutDir "HotelAISystem-mobile.apk") -Force
-  Write-Host "移动端安装包: $(Join-Path $OutDir 'HotelAISystem-mobile.apk')" -ForegroundColor Green
+  $packDir = Get-PackOutputDir
+  $dest = Join-Path $packDir "HotelAISystem-mobile.apk"
+  Copy-Item $apk $dest -Force
+  Write-Host "移动端安装包: $dest" -ForegroundColor Green
 }
 
 if (-not $ApiBaseUrl) { $ApiBaseUrl = Get-LanApiUrl }
@@ -520,7 +550,10 @@ switch ($Target) {
 }
 
 Write-Step "打包完成"
-Get-ChildItem $OutDir -File | ForEach-Object { Write-Host $_.FullName }
+if ($PackDir -and (Test-Path $PackDir)) {
+  Write-Host "本次产物目录: $PackDir" -ForegroundColor Green
+  Get-ChildItem $PackDir -File | ForEach-Object { Write-Host $_.FullName }
+}
 if (-not $NonInteractive) {
   Write-Host ""
   Read-Host "按回车键关闭"

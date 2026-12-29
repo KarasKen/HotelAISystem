@@ -95,6 +95,11 @@ export const changePasswordRequestSchema = z.object({
   refresh_token: z.string().min(1).optional(),
 });
 
+/** 已登录账号核对登录密码（AI 退出等防误操作场景） */
+export const verifyPasswordRequestSchema = z.object({
+  password: z.string().min(1).max(72),
+});
+
 export const tokenPairSchema = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
@@ -140,6 +145,7 @@ export type RecoverConfirmRequest = z.infer<typeof recoverConfirmSchema>;
 export type RefreshRequest = z.infer<typeof refreshRequestSchema>;
 export type LogoutRequest = z.infer<typeof logoutRequestSchema>;
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
+export type VerifyPasswordRequest = z.infer<typeof verifyPasswordRequestSchema>;
 export type TokenPair = z.infer<typeof tokenPairSchema>;
 export type AuthPrincipal = z.infer<typeof authPrincipalSchema>;
 export type LoginResponse = z.infer<typeof loginResponseSchema>;

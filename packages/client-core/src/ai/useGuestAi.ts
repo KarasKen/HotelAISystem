@@ -998,6 +998,8 @@ export function useGuestAi(opts: UseGuestAiOptions) {
     title: session.displayName,
     subtitle: stayClosed ? t(CLOSED_STAY_SUBTITLE) : subtitleFor(aiKind, isGuest),
     avatarLetter: avatarLetter(session.displayName),
+    /** 客房 AI 账号：麦克风要做得显眼，方便客人一眼看到 */
+    emphasizeMic: session.role === "ai" && aiKind === "room",
     stayClosed,
     closedBannerText: t(CLOSED_STAY_BANNER),
     // 对话

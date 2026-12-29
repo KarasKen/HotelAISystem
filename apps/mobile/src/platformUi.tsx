@@ -14,6 +14,7 @@ type DialogRequest =
       title: string;
       message: string;
       defaultValue: string;
+      password?: boolean;
       resolve: (value: string | null) => void;
     };
 
@@ -36,6 +37,17 @@ export const mobileUi: PlatformUi = {
   prompt: (message, defaultValue) =>
     new Promise<string | null>((resolve) => {
       enqueue({ kind: "prompt", title: t("请输入"), message, defaultValue: defaultValue ?? "", resolve });
+    }),
+  promptPassword: (message) =>
+    new Promise<string | null>((resolve) => {
+      enqueue({
+        kind: "prompt",
+        title: t("请输入"),
+        message,
+        defaultValue: "",
+        password: true,
+        resolve,
+      });
     }),
 };
 
@@ -74,7 +86,15 @@ export function DialogHost() {
           <Text style={styles.title}>{current.title}</Text>
           {current.message ? <Text style={styles.message}>{current.message}</Text> : null}
           {current.kind === "prompt" ? (
-            <TextInput style={styles.input} value={draft} onChangeText={setDraft} autoFocus />
+            <TextInput
+              style={styles.input}
+              value={draft}
+              onChangeText={setDraft}
+              autoFocus
+              secureTextEntry={Boolean(current.password)}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
           ) : null}
           <View style={styles.actions}>
             {current.kind !== "alert" ? (

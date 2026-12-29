@@ -57,11 +57,15 @@ function proxyToApi(req, res) {
   req.pipe(upstream);
 }
 
+// Gradle 打 APK 时会跑 export:embed。这时仍要把 Metro 根目录钉在 apps/mobile，
+// 否则 Windows 会从仓库根找 index.js，打包失败。
+// 平时 expo start --web 不能钉这个根目录：网页会去要 /apps/mobile/index.bundle，
+// HMR 再按 apps/mobile 解析就会崩，快速登录格子变空白。
+const isNativeEmbed = process.argv.some((arg) => String(arg).includes("export:embed"));
+
 config.server = {
   ...config.server,
-  // Expo SDK 54 在 Windows + pnpm workspace 下会把 Metro server root 指到仓库根，
-  // Gradle 打 APK 时就会找不到 apps/mobile/index.js。
-  ...(process.platform === "win32" ? { unstable_serverRoot: __dirname } : {}),
+  ...(process.platform === "win32" && isNativeEmbed ? { unstable_serverRoot: __dirname } : {}),
   enhanceMiddleware: (middleware) => {
     return (req, res, next) => {
       const url = req.url || "";

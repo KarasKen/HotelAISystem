@@ -10,6 +10,7 @@ const env = loadClientEnv({
 let token: string | null = localStorage.getItem("hotel_access_token");
 let refreshInFlight: Promise<string | null> | null = null;
 let onAuthLost: (() => void) | null = null;
+let onTokenRefresh: ((accessToken: string) => void) | null = null;
 
 export function setAccessToken(t: string | null) {
   token = t;
@@ -17,8 +18,20 @@ export function setAccessToken(t: string | null) {
   else localStorage.removeItem("hotel_access_token");
 }
 
+export function getAccessToken() {
+  return token ?? loadPlatformSession()?.accessToken ?? null;
+}
+
+export function getApiBaseUrl() {
+  return env.API_BASE_URL.replace(/\/$/, "");
+}
+
 export function setAuthLostHandler(handler: (() => void) | null) {
   onAuthLost = handler;
+}
+
+export function setTokenRefreshHandler(handler: ((accessToken: string) => void) | null) {
+  onTokenRefresh = handler;
 }
 
 async function refreshAccessToken(): Promise<string | null> {
@@ -49,6 +62,7 @@ async function refreshAccessToken(): Promise<string | null> {
       else if (session.refreshToken) next.refreshToken = session.refreshToken;
       savePlatformSession(next);
       setAccessToken(access);
+      onTokenRefresh?.(access);
       return access;
     } catch {
       return null;
@@ -74,3 +88,20 @@ export const realtime = new HotelRealtimeClient({
   url: env.API_BASE_URL,
   tokenProvider: async () => token,
 });
+
+/** 安装包按原始字节上传，不能走 JSON 客户端；过期登录态要先刷新再重试 */
+export async function authorizedFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const send = (access: string | null) => {
+    const headers = new Headers(init.headers);
+    if (access) headers.set("Authorization", `Bearer ${access}`);
+    return fetch(input, { ...init, headers });
+  };
+  const res = await send(getAccessToken());
+  if (res.status !== 401) return res;
+  const next = await refreshAccessToken();
+  if (!next) {
+    onAuthLost?.();
+    return res;
+  }
+  return send(next);
+}

@@ -188,6 +188,9 @@ app.whenReady().then(() => {
   ipcMain.on("hotel:server-url", (event) => {
     event.returnValue = currentServerUrl();
   });
+  ipcMain.on("hotel:app-version", (event) => {
+    event.returnValue = app.getVersion();
+  });
   ipcMain.handle("hotel:open-server-settings", () => openSetup());
   ipcMain.handle("hotel:open-app", () => loadApp());
   ipcMain.handle("hotel:save-server-url", (_event, url) => {

@@ -4,7 +4,13 @@ import { errorMessage, useApi, useHotelClient, useSessionState } from "./client"
 import { clearDrafts } from "./drafts";
 import { defaultPage, navForRole, usesWeChatShell, type NavItem } from "./labels";
 import { peekLocaleResume, t, tk, useLocale } from "./i18n";
-import { readQuickParam } from "./platform";
+import {
+  forgetSavedLogin,
+  listSavedLogins,
+  rememberSavedLogin,
+  type SavedLogin,
+} from "./loginCache";
+import { readQuickParam, type KeyValueStorage } from "./platform";
 import {
   sessionFromGuestBind,
   sessionFromLogin,
@@ -78,6 +84,10 @@ export type LoginForm = {
   sendRecoverCode: () => Promise<void>;
   /** 当前模式下提交按钮的文案 */
   submitLabel: string;
+  /** 本机记住的账号登录套件，退出后可再选 */
+  savedLogins: SavedLogin[];
+  applySavedLogin: (id: string) => void;
+  forgetSavedLogin: (id: string) => Promise<void>;
 };
 
 const SUBMIT_LABEL: Record<LoginMode, { idle: string; busy: string }> = {
@@ -93,12 +103,35 @@ export function useLoginForm(opts: {
   initialError?: string | null;
 }): LoginForm {
   const api = useApi();
+  const { platform } = useHotelClient();
+  const credentialStorage: KeyValueStorage = platform.credentialStorage ?? platform.storage;
+  const rememberEnabled = !readQuickParam("quick_account");
   const [mode, setMode] = useState<LoginMode>("account");
   const [fields, setFields] = useState<LoginFields>(EMPTY_FIELDS);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(opts.initialError ?? null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [savedLogins, setSavedLogins] = useState<SavedLogin[]>(() =>
+    rememberEnabled ? listSavedLogins(credentialStorage) : [],
+  );
   const { onEnter, initialError } = opts;
+
+  // 下次打开登录页时带上最近一套，其余的留给用户点选
+  useEffect(() => {
+    if (!rememberEnabled) return;
+    const latest = listSavedLogins(credentialStorage)[0];
+    if (!latest) return;
+    setFields((prev) =>
+      prev.loginName || prev.password || prev.hotelPublicId
+        ? prev
+        : {
+            ...prev,
+            loginName: latest.loginName,
+            password: latest.password,
+            hotelPublicId: latest.hotelPublicId,
+          },
+    );
+  }, [credentialStorage, rememberEnabled]);
 
   // 快速登录失败的提示来得比表单晚时同步进来
   useEffect(() => {
@@ -208,6 +241,15 @@ export function useLoginForm(opts: {
           body,
           auth: "none",
         });
+        if (rememberEnabled) {
+          setSavedLogins(
+            rememberSavedLogin(credentialStorage, {
+              loginName: fields.loginName,
+              password: fields.password,
+              hotelPublicId: fields.hotelPublicId,
+            }),
+          );
+        }
         onEnter(sessionFromLogin(res));
       } else if (mode === "otp") {
         const res = await api<LoginResponse>("/v1/auth/login-otp", {
@@ -284,7 +326,32 @@ export function useLoginForm(opts: {
     } finally {
       setBusy(false);
     }
-  }, [api, fields, mode, onEnter]);
+  }, [api, credentialStorage, fields, mode, onEnter, rememberEnabled]);
+
+  const applySavedLogin = useCallback(
+    (id: string) => {
+      const picked = savedLogins.find((item) => item.id === id);
+      if (!picked) return;
+      setMode("account");
+      setFields((prev) => ({
+        ...prev,
+        loginName: picked.loginName,
+        password: picked.password,
+        hotelPublicId: picked.hotelPublicId,
+      }));
+      setError(null);
+    },
+    [savedLogins],
+  );
+
+  const forgetSaved = useCallback(
+    async (id: string) => {
+      const ok = await Promise.resolve(platform.ui.confirm(t("从本机删除这组登录信息？")));
+      if (!ok) return;
+      setSavedLogins(forgetSavedLogin(credentialStorage, id));
+    },
+    [credentialStorage, platform.ui],
+  );
 
   const labels = SUBMIT_LABEL[mode];
   return {
@@ -300,6 +367,9 @@ export function useLoginForm(opts: {
     sendOtpCode,
     sendRecoverCode,
     submitLabel: t(busy ? labels.busy : labels.idle),
+    savedLogins,
+    applySavedLogin,
+    forgetSavedLogin: forgetSaved,
   };
 }
 
@@ -405,6 +475,7 @@ export type AppShell = {
   entitlementReason: string | null;
   updateNotice: {
     force: boolean;
+    current: string;
     latest: string;
     notes: string | null;
     /** 有安装包或网页可刷新时，才能点更新 */
@@ -442,10 +513,38 @@ export function useAppShell(): AppShell {
     [sessions],
   );
 
+  const logoutBusy = useRef(false);
   const logout = useCallback(() => {
-    clearDrafts(); // 退出登录：清掉未提交的表单草稿
-    sessions.set(null);
-  }, [sessions]);
+    void (async () => {
+      if (logoutBusy.current) return;
+      const current = sessions.get();
+      // AI 账号挂在客房 Pad 上，退出必须核对登录密码，避免客人误触
+      if (current?.role === "ai") {
+        logoutBusy.current = true;
+        try {
+          const ask =
+            platform.ui.promptPassword?.bind(platform.ui) ??
+            ((message: string) => platform.ui.prompt(message));
+          const password = await Promise.resolve(ask(t("退出前请输入登录密码")));
+          if (password == null) return;
+          if (!password) {
+            await Promise.resolve(platform.ui.alert(t("退出失败"), t("请输入登录密码")));
+            return;
+          }
+          try {
+            await api("/v1/auth/verify-password", { method: "POST", body: { password } });
+          } catch (err) {
+            await Promise.resolve(platform.ui.alert(t("退出失败"), errorMessage(err, t("密码不正确"))));
+            return;
+          }
+        } finally {
+          logoutBusy.current = false;
+        }
+      }
+      clearDrafts(); // 退出登录：清掉未提交的表单草稿
+      sessions.set(null);
+    })();
+  }, [api, platform, sessions]);
 
   useEffect(() => {
     if (!quickAccount) return;
@@ -486,6 +585,7 @@ export function useAppShell(): AppShell {
 
   useEffect(() => {
     let cancelled = false;
+    const currentVersion = platform.appVersion ?? CLIENT_APP_VERSION;
     const check = () => {
       api<{
         update_available?: boolean;
@@ -494,7 +594,7 @@ export function useAppShell(): AppShell {
         notes?: string | null;
         package_url?: string | null;
         sha256?: string | null;
-      }>("/v1/app/release", { query: { platform: appPlatform, version: CLIENT_APP_VERSION }, auth: "none" })
+      }>("/v1/app/release", { query: { platform: appPlatform, version: currentVersion }, auth: "none" })
         .then((res) => {
           if (cancelled) return;
           if (!res.update_available) {
@@ -509,7 +609,8 @@ export function useAppShell(): AppShell {
           const canInstall = appPlatform === "web" || Boolean(platform.installUpdate && updatePackageRef.current);
           setUpdateNotice((current) => ({
             force: Boolean(res.force),
-            latest: res.latest_version ?? CLIENT_APP_VERSION,
+            current: currentVersion,
+            latest: res.latest_version ?? currentVersion,
             notes: res.notes ?? null,
             canInstall,
             phase: current && current.latest === res.latest_version ? current.phase : "idle",
@@ -525,12 +626,12 @@ export function useAppShell(): AppShell {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [api, appPlatform, baseUrl, platform.installUpdate]);
+  }, [api, appPlatform, baseUrl, platform.appVersion, platform.installUpdate]);
 
-  // 安装包发现新版本后直接下载并交给系统安装；网页版仍等用户点刷新
+  // 强制更新才自动交给系统安装；普通更新先让用户看到当前版本和新版本
   useEffect(() => {
     if (appPlatform === "web") return;
-    if (!updateNotice?.canInstall || updateNotice.phase !== "idle") return;
+    if (!updateNotice?.force || !updateNotice.canInstall || updateNotice.phase !== "idle") return;
     if (updateStartedRef.current) return;
     applyUpdate();
   }, [appPlatform, applyUpdate, updateNotice]);

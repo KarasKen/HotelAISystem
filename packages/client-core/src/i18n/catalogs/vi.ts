@@ -593,6 +593,8 @@ const catalog: Record<string, string> = {
   "正在识别 AI 类型…": "Đang nhận dạng loại AI…",
   "正在下载更新…": "Đang tải bản cập nhật…",
   "更新失败，请稍后重试": "Cập nhật thất bại. Hãy thử lại sau",
+  "正在下载 {version} 更新…": "Downloading the {version} update…",
+  "当前版本 {current}，发现新版本 {version}": "Current version {current}. New version {version} is available",
   "发现新版本 {version}": "New version {version} is available",
   "立即更新": "Update now",
   "服务器地址": "Địa chỉ máy chủ",
@@ -847,6 +849,14 @@ const catalog: Record<string, string> = {
   "搜索{target}": "Tìm {target}",
   "请确认": "Vui lòng xác nhận",
   "请输入": "Vui lòng nhập",
+  "退出前请输入登录密码": "Nhập mật khẩu đăng nhập để đăng xuất",
+  "请输入登录密码": "Vui lòng nhập mật khẩu đăng nhập",
+  "退出失败": "Không thể đăng xuất",
+  "密码不正确": "Mật khẩu không đúng",
+  "当前账号没有登录密码，无法退出": "Tài khoản này không có mật khẩu đăng nhập nên không thể đăng xuất",
+  "本机已保存的账号": "Tài khoản đã lưu trên máy này",
+  "点选一套即可填入账号、密码和酒店 ID": "Chạm một bộ đã lưu để điền tài khoản, mật khẩu và mã khách sạn",
+  "从本机删除这组登录信息？": "Xóa bộ thông tin đăng nhập này khỏi máy?",
 };
 
 export default catalog;

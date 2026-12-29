@@ -8,7 +8,7 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
     onEnter: props.onEnter,
     initialError: props.initialError ?? null,
   });
-  const { mode, setMode, fields, setField, busy, error, notice } = form;
+  const { mode, setMode, fields, setField, busy, error, notice, savedLogins } = form;
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -46,6 +46,25 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
           </div>
           {mode === "account" ? (
             <form className="login-form" style={{ padding: 0 }} onSubmit={onSubmit}>
+              {savedLogins.length ? (
+                <div className="saved-logins">
+                  <p className="hint">{t("本机已保存的账号")}</p>
+                  <p className="hint">{t("点选一套即可填入账号、密码和酒店 ID")}</p>
+                  <div className="saved-login-list">
+                    {savedLogins.map((item) => (
+                      <div key={item.id} className="saved-login-row">
+                        <button type="button" className="saved-login-pick" onClick={() => form.applySavedLogin(item.id)}>
+                          <strong>{item.loginName}</strong>
+                          {item.hotelPublicId ? <span>{t("酒店 ID")} {item.hotelPublicId}</span> : null}
+                        </button>
+                        <button type="button" className="saved-login-forget" onClick={() => void form.forgetSavedLogin(item.id)}>
+                          {t("删除")}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
               <label>
                 <span className="field-title">
                   {t("账号")} <span className="req">{t("必填")}</span>

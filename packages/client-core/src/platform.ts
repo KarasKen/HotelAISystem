@@ -17,12 +17,19 @@ export interface PlatformUi {
   confirm(message: string): boolean | Promise<boolean>;
   /** 单行输入；取消返回 null */
   prompt(message: string, defaultValue?: string): string | null | Promise<string | null>;
+  /** 密码输入（遮罩）；取消返回 null。未实现时退回普通 prompt */
+  promptPassword?(message: string): string | null | Promise<string | null>;
 }
 
 export interface PlatformAdapter {
   ui: PlatformUi;
   /** 偏好存储（置顶、区域等）；无存储能力的环境传内存实现 */
   storage: KeyValueStorage;
+  /**
+   * 本机登录缓存（账号 / 密码 / 酒店 ID）。
+   * 原生端应走系统加密存储；不传则退回 storage。
+   */
+  credentialStorage?: KeyValueStorage;
   /** 复制到剪贴板；不支持时返回 false */
   copyText(text: string): Promise<boolean>;
   /**
@@ -30,6 +37,8 @@ export interface PlatformAdapter {
    * 网页版不传，发现新版本时刷新页面即可。
    */
   installUpdate?(pkg: { url: string; sha256: string | null }): Promise<void>;
+  /** 当前安装包自己的版本号；不传则退回 CLIENT_APP_VERSION */
+  appVersion?: string;
 }
 
 /** 内存存储：无 localStorage 的环境（原生 App）兜底 */

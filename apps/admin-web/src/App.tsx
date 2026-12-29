@@ -6,7 +6,7 @@ import { PlatformAccountsPage } from "./features/accounts/PlatformAccountsPage";
 import { AvatarRulesPanel } from "./features/llm/AvatarRulesPanel";
 import { LlmProvidersPage } from "./features/llm/LlmProvidersPage";
 import { ChangePasswordPage } from "./features/security/ChangePasswordPage";
-import { api, setAccessToken, setAuthLostHandler } from "./lib/client";
+import { api, setAccessToken, setAuthLostHandler, setTokenRefreshHandler } from "./lib/client";
 import {
   isPlatformRole,
   loadPlatformSession,
@@ -66,7 +66,13 @@ export function App() {
       setAccessToken(null);
       setSession(null);
     });
-    return () => setAuthLostHandler(null);
+    setTokenRefreshHandler((accessToken) => {
+      setSession((prev) => (prev ? { ...prev, accessToken } : prev));
+    });
+    return () => {
+      setAuthLostHandler(null);
+      setTokenRefreshHandler(null);
+    };
   }, []);
 
   useEffect(() => {

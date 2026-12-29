@@ -1,6 +1,16 @@
 import { useState, type FormEvent } from "react";
-import { api } from "../../lib/client";
-import { loadPlatformSession } from "../../session";
+import { mapHttpError } from "@hotel/api-client";
+import { api, authorizedFetch, getApiBaseUrl } from "../../lib/client";
+
+async function readErrorMessage(res: Response, fallback: string) {
+  const text = await res.text();
+  if (!text) return fallback;
+  try {
+    return mapHttpError(res.status, JSON.parse(text) as unknown).message;
+  } catch {
+    return text;
+  }
+}
 
 export function AppReleasePage() {
   const [platform, setPlatform] = useState<"mobile" | "desktop">("mobile");
@@ -21,22 +31,18 @@ export function AppReleasePage() {
     setBusy(true);
     setMessage(null);
     try {
-      const session = loadPlatformSession();
-      const base = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
-      const uploaded = await fetch(
-        `${base}/v1/app/release/package?platform=${platform}&version=${encodeURIComponent(version.trim())}`,
+      const uploaded = await authorizedFetch(
+        `${getApiBaseUrl()}/v1/app/release/package?platform=${platform}&version=${encodeURIComponent(version.trim())}`,
         {
           method: "POST",
           headers: {
-            Authorization: `Bearer ${session?.accessToken ?? ""}`,
             "Content-Type": "application/octet-stream",
           },
           body: file,
         },
       );
       if (!uploaded.ok) {
-        const detail = await uploaded.text();
-        throw new Error(detail || "安装包上传失败");
+        throw new Error(await readErrorMessage(uploaded, "安装包上传失败"));
       }
       await api.request("POST", "/v1/app/release", {
         body: {
@@ -58,7 +64,7 @@ export function AppReleasePage() {
   return (
     <form onSubmit={(event) => void publish(event)}>
       <h2>发布安装包</h2>
-      <p>上传后，已安装的新版本 App 会自己检查。手机上仍需在系统提示里确认安装。</p>
+      <p>上传后，已安装的新版本 App 会自己检查。手机上仍需在系统提示里确认安装。版本号必须和安装包内部版本一致，打包时会自动加一号。</p>
       <label>
         平台
         <select value={platform} onChange={(event) => setPlatform(event.target.value as "mobile" | "desktop")}>

@@ -18,10 +18,10 @@ function UpdateBar({ app }: { app: ReturnType<typeof useAppShell> }) {
   if (!notice) return null;
   const text =
     notice.phase === "working"
-      ? t("正在下载更新…")
+      ? t("正在下载 {version} 更新…", { version: notice.latest })
       : notice.phase === "failed"
         ? t("更新失败，请稍后重试")
-        : t("发现新版本 {version}", { version: notice.latest });
+        : t("当前版本 {current}，发现新版本 {version}", { current: notice.current, version: notice.latest });
   return (
     <View style={notice.force ? styles.updateForce : styles.update}>
       <Text style={styles.updateText}>{text}</Text>
@@ -141,7 +141,7 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "#f4f1ea" },
+  safe: { flex: 1, width: "100%", backgroundColor: "#f4f1ea" },
   hero: { fontSize: 32, fontWeight: "700", color: "#1f3b57" },
   channelOnDark: { letterSpacing: 1, color: "#d7e3ee", marginBottom: 4 },
   muted: { color: "#5c6b7a" },

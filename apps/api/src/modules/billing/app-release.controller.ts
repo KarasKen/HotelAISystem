@@ -31,16 +31,18 @@ export class AppReleaseController {
         size_bytes: null,
       };
     }
-    const outdated = compareVersion(version, latest.version) < 0;
-    const tooOld = compareVersion(version, latest.minVersion) < 0;
     const stored = readPackage(latest.platform, latest.version);
+    // 对外以安装包自己的版本为准。发布号写成 0.0.3、包里仍是 0.0.2 时，不能再提示更新。
+    const offered = stored?.versionName || latest.version;
+    const outdated = compareVersion(version, offered) < 0;
+    const tooOld = compareVersion(version, latest.minVersion) < 0;
     const packageUrl = stored
       ? `/v1/app/package?platform=${encodeURIComponent(latest.platform)}&version=${encodeURIComponent(latest.version)}`
       : null;
     return {
       update_available: outdated || tooOld,
       force: tooOld || latest.force,
-      latest_version: latest.version,
+      latest_version: offered,
       min_version: latest.minVersion,
       notes: latest.notes,
       bundle_url: latest.bundleUrl,
@@ -81,8 +83,15 @@ export class AppReleaseController {
       throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有系统管理员可以发布版本");
     }
     const input = parseContract(appReleasePublishSchema, body, "版本信息不完整");
-    if ((input.platform === "mobile" || input.platform === "desktop") && !readPackage(input.platform, input.version) && !input.bundle_url) {
+    const stored = input.platform === "mobile" || input.platform === "desktop" ? readPackage(input.platform, input.version) : null;
+    if ((input.platform === "mobile" || input.platform === "desktop") && !stored && !input.bundle_url) {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请先上传这个版本的安装包");
+    }
+    if (stored?.versionName && stored.versionName !== input.version) {
+      throw new PersistenceError(
+        ErrorReasonCode.VALIDATION_FAILED,
+        `安装包内部版本是 ${stored.versionName}，和填写的 ${input.version} 不一致`,
+      );
     }
     const row = await this.prisma.appRelease.upsert({
       where: { platform_version: { platform: input.platform, version: input.version } },

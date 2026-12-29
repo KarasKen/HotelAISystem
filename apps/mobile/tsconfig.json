@@ -10,5 +10,5 @@
     "declarationMap": false,
     "types": ["react"]
   },
-  "include": ["App.tsx", "index.js", "env.d.ts", "src"]
+  "include": ["App.tsx", "index.js", "env.d.ts", "src", "app.json"]
 }

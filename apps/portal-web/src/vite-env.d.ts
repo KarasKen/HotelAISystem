@@ -4,6 +4,7 @@
 interface Window {
   hotelDesktop?: {
     serverUrl: string;
+    appVersion: string;
     openServerSettings(): Promise<void>;
     installUpdate(pkg: { url: string; sha256: string | null }): Promise<void>;
   };

@@ -166,6 +166,13 @@ export class AuthController {
     await this.auth.logout(principal.account_id, body?.refresh_token);
   }
 
+  @Post("verify-password")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  verifyPassword(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: unknown) {
+    return this.auth.verifyPassword(principal.account_id, body);
+  }
+
   @Post("change-password")
   @HttpCode(200)
   @UseGuards(AuthGuard)

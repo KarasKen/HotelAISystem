@@ -7,6 +7,7 @@ import {
   type LoginResponse,
   parseContract,
   changePasswordRequestSchema,
+  verifyPasswordRequestSchema,
   loginOtpRequestSchema,
   loginRequestSchema,
   recoverConfirmSchema,
@@ -508,6 +509,24 @@ export class AuthService {
       where: { accountId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+  }
+
+  async verifyPassword(accountId: string, raw: unknown): Promise<{ ok: true }> {
+    const input = parseContract(verifyPasswordRequestSchema, raw, "Invalid verify password request");
+    const account = await this.prisma.account.findUnique({ where: { id: accountId } });
+    if (!account) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Account not found");
+    }
+    this.assertAccountActive(account);
+    if (!account.passwordHash) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "当前账号没有登录密码，无法退出");
+    }
+    const matched = await this.passwords.verify(input.password, account.passwordHash);
+    if (!matched) {
+      // 不用 401，避免前端把「密码填错」当成登录过期去刷新 token
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "密码不正确");
+    }
+    return { ok: true };
   }
 
   async changePassword(accountId: string, raw: unknown): Promise<{ ok: true }> {
