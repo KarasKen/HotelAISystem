@@ -2,12 +2,23 @@
   color: #1c2430;
   font-family: "Segoe UI", "Noto Sans SC", system-ui, sans-serif;
   background: #f4f1ea;
+  --app-vvh: 100dvh;
+  --app-vv-top: 0px;
 }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; width: 100%; }
 body { margin: 0; }
-body:has(.guest-ai-shell) { overflow: hidden; }
+body:has(.guest-ai-shell),
+body:has(.wx-shell) {
+  overflow: hidden;
+  height: var(--app-vvh);
+}
+body:has(.guest-ai-shell) #root,
+body:has(.wx-shell) #root {
+  height: var(--app-vvh);
+  transform: translateY(var(--app-vv-top));
+}
 button, input, textarea { font: inherit; }
 button { cursor: pointer; }
 
@@ -346,8 +357,7 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 
 .guest-ai-shell {
   width: 100%;
-  height: 100vh;
-  height: 100dvh;
+  height: var(--app-vvh);
   min-height: 0;
   overflow: hidden;
   display: grid;
@@ -760,10 +770,12 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 }
 
 .wx-shell {
-  min-height: 100vh;
+  min-height: 0;
+  height: var(--app-vvh);
   display: grid;
   grid-template-columns: 76px 320px 1fr;
   background: #ededed;
+  overflow: hidden;
 }
 .wx-rail {
   background: #2e2e2e;
@@ -844,7 +856,8 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   background: #f7f7f7;
   border-right: 1px solid #e3e3e3;
   overflow: auto;
-  min-height: 100vh;
+  min-height: 0;
+  height: 100%;
 }
 .wx-list-head { padding: 16px 16px 8px; }
 .wx-search {
@@ -1023,8 +1036,8 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
 .wx-contact > span:nth-child(2) { flex: 1; min-width: 0; display: grid; }
 .wx-empty, .wx-error { padding: 8px 12px; }
 .wx-main {
-  min-height: 100vh;
-  height: 100vh;
+  min-height: 0;
+  height: 100%;
   background: #f3f3f3;
   overflow: hidden;
   display: flex;
@@ -1444,14 +1457,14 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   .wx-shell { grid-template-columns: 1fr; padding-bottom: 64px; }
   .wx-rail { display: none; }
   .wx-region-mobile { display: grid; }
-  .wx-list { min-height: calc(100vh - 64px); }
-  .wx-main { display: none; min-height: calc(100vh - 64px); }
+  .wx-list { min-height: 0; height: calc(var(--app-vvh) - 64px); }
+  .wx-main { display: none; min-height: 0; height: calc(var(--app-vvh) - 64px); }
   .wx-shell.chat-open .wx-list,
   .wx-shell.tab-tasks .wx-list,
   .wx-shell.tab-settings .wx-list { display: none; }
   .wx-shell.chat-open .wx-main,
   .wx-shell.tab-tasks .wx-main,
-  .wx-shell.tab-settings .wx-main { display: block; }
+  .wx-shell.tab-settings .wx-main { display: flex; }
   .wx-shell:not(.chat-open):not(.tab-tasks):not(.tab-settings) .wx-main { display: none; }
   .wx-back { display: inline; }
   .wx-tabs {
@@ -1474,6 +1487,17 @@ th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid #e6ebf0; f
   }
   .wx-task-actions { width: 100%; justify-content: flex-end; }
   .wx-task-goto { margin-left: 0; }
+}
+
+html.keyboard-open .wx-shell {
+  padding-bottom: 0;
+}
+html.keyboard-open .wx-tabs {
+  display: none;
+}
+html.keyboard-open .wx-list,
+html.keyboard-open .wx-main {
+  height: var(--app-vvh);
 }
 
 @media (max-width: 860px) {

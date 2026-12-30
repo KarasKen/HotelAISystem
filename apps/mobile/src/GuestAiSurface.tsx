@@ -19,6 +19,7 @@ import { Avatar, avatarGrayStyle } from "./Avatar";
 import { LanguageButton } from "./LanguagePicker";
 import {
   buildChatTimelineRows,
+  isChatComposerSendKey,
   t,
   pickGuestFigureUrl,
   useAiAvatarImages,
@@ -237,6 +238,23 @@ export function GuestAiSurface(props: {
           editable={!ai.stayClosed}
           placeholder={ai.placeholder}
           multiline
+          blurOnSubmit={false}
+          onKeyPress={(event) => {
+            if (Platform.OS !== "web") return;
+            const native = event.nativeEvent as { key?: string; shiftKey?: boolean; isComposing?: boolean };
+            if (
+              !isChatComposerSendKey({
+                key: native.key ?? "",
+                shiftKey: Boolean(native.shiftKey),
+                isComposing: native.isComposing,
+              })
+            ) {
+              return;
+            }
+            event.preventDefault?.();
+            if (ai.sendDisabled) return;
+            sendAndStick();
+          }}
         />
         <View style={[styles.actions, landscape ? styles.actionsLandscape : null]}>
           <Pressable

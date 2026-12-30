@@ -33,3 +33,4 @@ export {
 export { useChatMessageAssist } from "./useChatMessageAssist";
 export type { ChatVoiceCapture } from "./voiceMessage";
 export { useChatVoicePlayback } from "./useChatVoicePlayback";
+export { isChatComposerSendKey } from "./helpers";

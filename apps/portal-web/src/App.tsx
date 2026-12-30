@@ -12,6 +12,39 @@ function LocaleGate(props: { children: ReactNode }) {
   return props.children;
 }
 
+/** 手机浏览器弹出键盘时，用可视区域高度托住整页，避免输入栏被挡住 */
+function useVisualViewportFrame() {
+  useEffect(() => {
+    const root = document.documentElement;
+    const apply = () => {
+      const vv = window.visualViewport;
+      const height = Math.round(vv?.height ?? window.innerHeight);
+      const top = Math.round(vv?.offsetTop ?? 0);
+      root.style.setProperty("--app-vvh", `${height}px`);
+      root.style.setProperty("--app-vv-top", `${top}px`);
+      const keyboardOpen = window.innerHeight - height > 80 || top > 40;
+      root.classList.toggle("keyboard-open", keyboardOpen);
+    };
+    apply();
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", apply);
+    vv?.addEventListener("scroll", apply);
+    window.addEventListener("resize", apply);
+    window.addEventListener("orientationchange", apply);
+    window.addEventListener("focusin", apply);
+    window.addEventListener("focusout", apply);
+    return () => {
+      vv?.removeEventListener("resize", apply);
+      vv?.removeEventListener("scroll", apply);
+      window.removeEventListener("resize", apply);
+      window.removeEventListener("orientationchange", apply);
+      window.removeEventListener("focusin", apply);
+      window.removeEventListener("focusout", apply);
+      root.classList.remove("keyboard-open");
+    };
+  }, []);
+}
+
 function UpdateBar({ app }: { app: ReturnType<typeof useAppShell> }) {
   const notice = app.updateNotice;
   if (!notice) return null;
@@ -126,6 +159,7 @@ function Shell() {
 
 export function App() {
   const locale = useLocale();
+  useVisualViewportFrame();
   useEffect(() => {
     document.documentElement.lang = locale;
     document.title = t("酒店服务平台");

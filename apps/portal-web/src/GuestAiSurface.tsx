@@ -4,6 +4,7 @@ import { MicIcon, SendIcon, SpeakerIcon } from "./icons";
 import { LanguageSelect } from "./LanguagePicker";
 import {
   buildChatTimelineRows,
+  isChatComposerSendKey,
   t,
   pickGuestFigureUrl,
   useAiAvatarImages,
@@ -209,7 +210,14 @@ export function GuestAiSurface(props: {
           <textarea
             value={ai.text}
             onChange={(event) => ai.setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (!isChatComposerSendKey(event)) return;
+              event.preventDefault();
+              if (ai.sendDisabled) return;
+              sendAndStick();
+            }}
             rows={2}
+            enterKeyHint="send"
             placeholder={ai.placeholder}
           />
           <div className="guest-ai-composer-actions">

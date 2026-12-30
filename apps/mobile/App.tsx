@@ -1,5 +1,15 @@
-import type { ReactNode } from "react";
-import { Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
+import { useEffect, type ReactNode } from "react";
+import {
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { HotelClientProvider, roleLabel, t, useAppShell, useConnectionNotice, useLocale } from "@hotel/client-core";
 import { AiSurfaceRouter } from "./src/AiSurfaceRouter";
 import { hotelClient } from "./src/client";
@@ -19,9 +29,49 @@ function ShellSafeArea(props: { children: ReactNode }) {
   return (
     <SafeAreaView style={[styles.safe, ANDROID_TOP_INSET ? { paddingTop: ANDROID_TOP_INSET } : null]}>
       <StatusBar backgroundColor="#f4f1ea" barStyle="dark-content" />
-      {props.children}
+      <KeyboardAvoidingView
+        style={styles.safe}
+        behavior={Platform.OS === "ios" ? "padding" : Platform.OS === "android" ? "height" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : ANDROID_TOP_INSET}
+      >
+        {props.children}
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
+}
+
+/** 手机浏览器 / Expo Web：键盘弹出时把页面收到可视高度，避免挡住输入栏 */
+function useWebVisualViewportFrame() {
+  useEffect(() => {
+    if (Platform.OS !== "web" || typeof window === "undefined" || typeof document === "undefined") return;
+    const apply = () => {
+      const vv = window.visualViewport;
+      const height = Math.round(vv?.height ?? window.innerHeight);
+      const top = Math.round(vv?.offsetTop ?? 0);
+      const html = document.documentElement;
+      html.style.height = `${height}px`;
+      document.body.style.height = `${height}px`;
+      const root = document.getElementById("root");
+      if (root) {
+        root.style.height = `${height}px`;
+        root.style.transform = top ? `translateY(${top}px)` : "";
+      }
+    };
+    apply();
+    const vv = window.visualViewport;
+    vv?.addEventListener("resize", apply);
+    vv?.addEventListener("scroll", apply);
+    window.addEventListener("resize", apply);
+    window.addEventListener("focusin", apply);
+    window.addEventListener("focusout", apply);
+    return () => {
+      vv?.removeEventListener("resize", apply);
+      vv?.removeEventListener("scroll", apply);
+      window.removeEventListener("resize", apply);
+      window.removeEventListener("focusin", apply);
+      window.removeEventListener("focusout", apply);
+    };
+  }, []);
 }
 
 function UpdateBar({ app }: { app: ReturnType<typeof useAppShell> }) {
@@ -139,6 +189,7 @@ function Shell() {
 }
 
 export default function App() {
+  useWebVisualViewportFrame();
   return (
     <HotelClientProvider client={hotelClient}>
       <Shell />
