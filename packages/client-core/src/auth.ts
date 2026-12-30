@@ -724,4 +724,4 @@ export function useAppShell(): AppShell {
   };
 }
 
-export const CLIENT_APP_VERSION = "0.0.6";
+export const CLIENT_APP_VERSION = "0.0.9";

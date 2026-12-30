@@ -30,7 +30,7 @@ function absUrl(base: string, path: string): string {
 
 async function loadPlatform(
   api: ReturnType<typeof useHotelClient>["api"],
-  platform: "mobile" | "desktop",
+  platform: "mobile" | "desktop" | "ios",
 ): Promise<{ available: boolean; version: string | null }> {
   const res = await api<ReleaseCheck>("/v1/app/release", {
     query: { platform, version: "0.0.0" },
@@ -40,7 +40,7 @@ async function loadPlatform(
   return { available: Boolean(res.package_url), version };
 }
 
-/** 网页登录页用：分别读取安卓、Windows 是否已有可下载安装包。iOS 下阶段再打包。 */
+/** 网页登录页用：分别读取安卓、Windows、iOS 当前已发布、可下载的安装包。 */
 export function useAppDownloads(): AppDownloadItem[] {
   const { api, baseUrl } = useHotelClient();
   const [items, setItems] = useState<AppDownloadItem[]>(EMPTY);
@@ -48,8 +48,8 @@ export function useAppDownloads(): AppDownloadItem[] {
   useEffect(() => {
     let cancelled = false;
     const load = () => {
-      Promise.all([loadPlatform(api, "mobile"), loadPlatform(api, "desktop")])
-        .then(([android, windows]) => {
+      Promise.all([loadPlatform(api, "mobile"), loadPlatform(api, "desktop"), loadPlatform(api, "ios")])
+        .then(([android, windows, ios]) => {
           if (cancelled) return;
           setItems([
             {
@@ -66,7 +66,13 @@ export function useAppDownloads(): AppDownloadItem[] {
               version: windows.version,
               href: windows.available ? absUrl(baseUrl(), "/v1/app/download?os=windows") : null,
             },
-            { os: "ios", available: false, comingSoon: true, version: null, href: null },
+            {
+              os: "ios",
+              available: ios.available,
+              comingSoon: !ios.available,
+              version: ios.version,
+              href: ios.available ? absUrl(baseUrl(), "/v1/app/download?os=ios") : null,
+            },
           ]);
         })
         .catch(() => {
@@ -74,10 +80,14 @@ export function useAppDownloads(): AppDownloadItem[] {
         });
     };
     load();
-    const timer = setInterval(load, 60_000);
+    const timer = setInterval(load, 15_000);
+    const onFocus = () => load();
+    const focusTarget = typeof window !== "undefined" ? window : null;
+    focusTarget?.addEventListener?.("focus", onFocus);
     return () => {
       cancelled = true;
       clearInterval(timer);
+      focusTarget?.removeEventListener?.("focus", onFocus);
     };
   }, [api, baseUrl]);
 

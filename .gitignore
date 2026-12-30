@@ -38,6 +38,7 @@ apps/mobile/ios
 
 # uploaded app installers
 data/app-packages
+data/app-verify
 data/app-icons
 
 # pack-time brand assets

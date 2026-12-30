@@ -48,7 +48,7 @@ pnpm dev:platform
 
 统一 App 直连同一服务器。手机上的 `localhost` 指向手机自身，真机调试时把 `EXPO_PUBLIC_API_BASE_URL` 设为电脑的局域网地址，例如 `http://192.168.1.8:3000`。本机也可以打开 http://localhost:8081 查看 App 排版。
 
-实机安装包：双击工作区根目录的 `一键打包.exe`，选择 PC 端、移动端或两端，并填写服务器局域网地址。每次打包会把对应端版本号加一，并在 `Project/dist-packages/` 下新建 `HotelAISystem_年月日_时分秒` 文件夹，安装包 `HotelAISystem-PC-Setup.exe` 与 `HotelAISystem-mobile.apk` 放在该文件夹里。发布时填写的版本号必须和安装包内部版本一致。
+实机安装包：双击工作区根目录的 `一键打包.exe`，选择 PC 端、移动端或两端，并填写服务器局域网地址。打发布版用旁边的 `一键打包发布版.exe`，安装包会固定连 `https://karashotel.com`。每次打包会把对应端版本号加一。局域网包在 `Project/dist-packages/` 下新建 `HotelAISystem_年月日_时分秒` 文件夹；发布版包放在 `Project/dist-packages/正式版/` 下同样的时间戳文件夹里，安装包 `HotelAISystem-PC-Setup.exe` 与 `HotelAISystem-mobile.apk` 放在该文件夹里。发布时填写的版本号必须和安装包内部版本一致。
 
 平台工作台：http://localhost:5173 （系统管理员 / 运营人员登录后可配置火山方舟等大模型）
 

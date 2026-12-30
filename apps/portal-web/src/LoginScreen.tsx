@@ -12,6 +12,7 @@ function downloadAction(item: AppDownloadItem) {
   if (item.comingSoon) return t("即将推出");
   if (!item.available) return t("暂未发布安装包");
   if (item.os === "android") return t("下载安卓安装包");
+  if (item.os === "ios") return t("下载 iOS 安装包");
   return t("下载 Windows 安装包");
 }
 

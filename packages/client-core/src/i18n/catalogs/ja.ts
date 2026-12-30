@@ -695,6 +695,7 @@ const catalog: Record<string, string> = {
   "即将推出": "近日公開",
   "暂未发布安装包": "インストールパッケージはまだ公開されていません",
   "下载安卓安装包": "Android 版をダウンロード",
+  "下载 iOS 安装包": "iOS 版をダウンロード",
   "下载 Windows 安装包": "Windows 版をダウンロード",
   "下载 App": "アプリをダウンロード",
   "版本 {version}": "バージョン {version}",

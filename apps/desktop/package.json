@@ -1,6 +1,6 @@
 {
   "name": "@hotel/desktop",
-  "version": "0.0.6",
+  "version": "0.0.9",
   "private": true,
   "description": "酒店服务平台 PC 端 App",
   "main": "main.cjs",

@@ -695,6 +695,7 @@ const catalog: Record<string, string> = {
   "即将推出": "곧 제공",
   "暂未发布安装包": "설치 파일이 아직 게시되지 않았습니다",
   "下载安卓安装包": "Android 설치 파일 다운로드",
+  "下载 iOS 安装包": "iOS 설치 파일 다운로드",
   "下载 Windows 安装包": "Windows 설치 파일 다운로드",
   "下载 App": "앱 다운로드",
   "版本 {version}": "버전 {version}",

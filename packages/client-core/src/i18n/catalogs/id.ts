@@ -695,6 +695,7 @@ const catalog: Record<string, string> = {
   "即将推出": "Segera hadir",
   "暂未发布安装包": "Paket instalasi belum diterbitkan",
   "下载安卓安装包": "Unduh pemasang Android",
+  "下载 iOS 安装包": "Unduh pemasang iOS",
   "下载 Windows 安装包": "Unduh pemasang Windows",
   "下载 App": "Unduh aplikasi",
   "版本 {version}": "Versi {version}",

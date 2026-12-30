@@ -695,6 +695,7 @@ const catalog: Record<string, string> = {
   "即将推出": "Demnächst verfügbar",
   "暂未发布安装包": "Installationspaket noch nicht veröffentlicht",
   "下载安卓安装包": "Android-Installationspaket herunterladen",
+  "下载 iOS 安装包": "iOS-Installationspaket herunterladen",
   "下载 Windows 安装包": "Windows-Installationspaket herunterladen",
   "下载 App": "App herunterladen",
   "版本 {version}": "Version {version}",

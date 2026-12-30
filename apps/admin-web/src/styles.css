@@ -123,6 +123,54 @@ button {
   padding: 24px;
 }
 
+.stack {
+  display: grid;
+  gap: 16px;
+}
+
+.verify-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.verify-list li {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid #d5dbe3;
+  border-radius: 12px;
+}
+
+.build-log {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  background: #f4f7fb;
+  border-radius: 10px;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.build-notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+
+.build-notice.ok {
+  background: #e8f6ee;
+  color: #17663a;
+}
+
+.build-notice.bad {
+  background: #fdecec;
+  color: #9b1c1c;
+}
+
 .panel {
   background: white;
   border-radius: 16px;
