@@ -237,6 +237,24 @@ export function recycleChatView(row: ChatRecycleChat): ChatRecycleChatView {
   };
 }
 
+/**
+ * PC / 网页聊天框：回车发送。
+ * Shift+回车换行；输入法组字过程中的回车不发送。
+ */
+export function isChatComposerSendKey(event: {
+  key: string;
+  shiftKey: boolean;
+  isComposing?: boolean | undefined;
+  keyCode?: number | undefined;
+  nativeEvent?: { isComposing?: boolean | undefined; keyCode?: number | undefined };
+}): boolean {
+  if (event.key !== "Enter" || event.shiftKey) return false;
+  const composing = event.isComposing ?? event.nativeEvent?.isComposing;
+  const keyCode = event.keyCode ?? event.nativeEvent?.keyCode;
+  if (composing || keyCode === 229) return false;
+  return true;
+}
+
 /** 任务页码：夹到 [1, pageCount] */
 export function clampPage(raw: number | string, pageCount: number): number | null {
   const parsed = typeof raw === "number" ? raw : Number.parseInt(raw, 10);

@@ -78,6 +78,18 @@ export class AiAvatarService {
   private readonly recent = new Map<string, number[]>();
   private readonly inFlight = new Set<string>();
   private readonly upgrading = new Map<string, Promise<AiAvatar | null>>();
+  /** 动画生成进度：POST 仍等到做完，进行中可供页面轮询 */
+  private readonly animJobs = new Map<
+    string,
+    {
+      kind: AnimKind;
+      status: "running" | "done" | "failed";
+      step: number;
+      total: number;
+      message: string;
+      error: string;
+    }
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -318,6 +330,7 @@ export class AiAvatarService {
         width: row.width,
         height: row.height,
         ...flags,
+        anim_job: this.animJobs.get(row.id) ?? null,
       };
     }
     if (variant === "idle" || variant === "speaking") {
@@ -414,10 +427,33 @@ export class AiAvatarService {
 
     this.takeQuota(actor.account_id);
     this.inFlight.add(actor.account_id);
+    const specs = kind === "idle" ? IDLE_KEYFRAMES : SPEAKING_KEYFRAMES;
+    this.setAnimJob(row.id, {
+      kind,
+      status: "running",
+      step: 0,
+      total: specs.length,
+      message:
+        kind === "idle"
+          ? "正在生成待机动画：准备关键帧"
+          : "正在生成说话动画：准备关键帧",
+      error: "",
+    });
     try {
-      const specs = kind === "idle" ? IDLE_KEYFRAMES : SPEAKING_KEYFRAMES;
       const generated: Buffer[] = [];
-      for (const spec of specs) {
+      for (let i = 0; i < specs.length; i++) {
+        const spec = specs[i]!;
+        this.setAnimJob(row.id, {
+          kind,
+          status: "running",
+          step: i + 1,
+          total: specs.length,
+          message:
+            kind === "idle"
+              ? `正在生成待机动画：第 ${i + 1}/${specs.length} 帧`
+              : `正在生成说话动画：第 ${i + 1}/${specs.length} 帧`,
+          error: "",
+        });
         const bytes = await this.callImageModel(spec.prompt, canvasW, canvasH, reference);
         generated.push(await matteAnimFrame(bytes, canvas.width, canvas.height));
       }
@@ -451,14 +487,48 @@ export class AiAvatarService {
         targetId: row.id,
         afterSummary: { purpose: "ai.avatar.animation", kind, format: ANIM_MIME },
       });
+      this.setAnimJob(row.id, {
+        kind,
+        status: "done",
+        step: specs.length,
+        total: specs.length,
+        message: kind === "idle" ? "待机动画已生成" : "说话动画已生成",
+        error: "",
+      });
       return this.animPayload(updated);
     } catch (error) {
+      const message =
+        error instanceof PersistenceError
+          ? error.message
+          : "动画生成失败，请稍后重试";
+      this.setAnimJob(row.id, {
+        kind,
+        status: "failed",
+        step: 0,
+        total: specs.length,
+        message,
+        error: message,
+      });
       if (error instanceof PersistenceError) throw error;
       this.logger.warn(`avatar animation failed: ${error instanceof Error ? error.message : "unknown"}`);
       throw new PersistenceError(ErrorReasonCode.DEPENDENCY_UNAVAILABLE, "动画生成失败，请稍后重试");
     } finally {
       this.inFlight.delete(actor.account_id);
     }
+  }
+
+  private setAnimJob(
+    avatarId: string,
+    job: {
+      kind: AnimKind;
+      status: "running" | "done" | "failed";
+      step: number;
+      total: number;
+      message: string;
+      error: string;
+    },
+  ) {
+    this.animJobs.set(avatarId, job);
   }
 
   /** 删除一段或全部动画；立绘本身保留 */

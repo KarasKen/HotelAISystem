@@ -167,6 +167,32 @@ function Invoke-BumpVersion([string]$Platform) {
   Write-Host "本次版本: $out" -ForegroundColor Cyan
 }
 
+function Clear-MetroCache {
+  $dirs = @(
+    (Join-Path $env:TEMP "metro-cache"),
+    (Join-Path $env:LOCALAPPDATA "Temp\metro-cache"),
+    (Join-Path $MobileDir ".metro"),
+    (Join-Path $ProjectRoot "node_modules\.cache\metro")
+  )
+  foreach ($dir in $dirs) {
+    if ($dir -and (Test-Path $dir)) {
+      Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+  foreach ($root in @($env:TEMP, (Join-Path $env:LOCALAPPDATA "Temp"))) {
+    if (-not $root -or -not (Test-Path $root)) { continue }
+    Get-ChildItem $root -Directory -ErrorAction SilentlyContinue |
+      Where-Object { $_.Name -like "metro-*" -or $_.Name -like "haste-map-*" } |
+      ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+  }
+}
+
+function Assert-PackageApiUrl([string]$Kind, [string]$File, [string]$ServerUrl) {
+  Ensure-Command "node"
+  & node (Join-Path $PSScriptRoot "assert-package-api-url.mjs") --kind $Kind --file $File --api $ServerUrl
+  if ($LASTEXITCODE -ne 0) { throw "安装包没有写入本次服务器地址 $ServerUrl" }
+}
+
 function Pack-Pc([string]$ServerUrl) {
   Write-Step "打包 PC 端安装包"
   Ensure-Command "pnpm"
@@ -223,6 +249,7 @@ function Pack-Pc([string]$ServerUrl) {
   $packDir = Get-PackOutputDir
   $dest = Join-Path $packDir "HotelAISystem-PC-Setup.exe"
   Copy-Item $setup.FullName $dest -Force
+  Assert-PackageApiUrl "pc" $dest $ServerUrl
   Write-Host "PC 安装包: $dest" -ForegroundColor Green
 }
 
@@ -509,6 +536,8 @@ function Pack-Mobile([string]$ServerUrl) {
     $env:CI = "1"
     # 本机 Expo Web 常占 8081。打包 Metro 另开端口，避免打到一半挂死。
     $env:RCT_METRO_PORT = "8088"
+    # 先清 Metro 缓存，避免上次局域网地址被写进这次的发布版 APK。
+    Clear-MetroCache
     Write-Host "移动端将连接: $ServerUrl"
     $brandPng = Join-Path $MobileDir "assets\brand-icon.png"
     Remove-Item $brandPng -Force -ErrorAction SilentlyContinue
@@ -578,6 +607,7 @@ function Pack-Mobile([string]$ServerUrl) {
   $packDir = Get-PackOutputDir
   $dest = Join-Path $packDir "HotelAISystem-mobile.apk"
   Copy-Item $apk $dest -Force
+  Assert-PackageApiUrl "apk" $dest $ServerUrl
   Write-Host "移动端安装包: $dest" -ForegroundColor Green
 }
 

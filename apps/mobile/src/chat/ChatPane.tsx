@@ -15,6 +15,7 @@ import {
   buildChatTimelineRows,
   errorMessage,
   formatVoiceDurationLabel,
+  isChatComposerSendKey,
   t,
   useChatMessageWindow,
   useChatStickState,
@@ -316,6 +317,30 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
               value={ws.draft}
               onChangeText={ws.setDraft}
               editable={!recording}
+              blurOnSubmit={false}
+              onSubmitEditing={() => {
+                if (Platform.OS === "web") return;
+                if (!ws.canSubmitDraft || recording) return;
+                stickBottom();
+                void ws.submitDraft().then(() => stickBottom());
+              }}
+              onKeyPress={(event) => {
+                if (Platform.OS !== "web") return;
+                const native = event.nativeEvent as { key?: string; shiftKey?: boolean; isComposing?: boolean };
+                if (
+                  !isChatComposerSendKey({
+                    key: native.key ?? "",
+                    shiftKey: Boolean(native.shiftKey),
+                    isComposing: native.isComposing,
+                  })
+                ) {
+                  return;
+                }
+                event.preventDefault?.();
+                if (!ws.canSubmitDraft || recording) return;
+                stickBottom();
+                void ws.submitDraft().then(() => stickBottom());
+              }}
             />
             <View style={styles.composerActions}>
               {ws.canRecordVoice ? (

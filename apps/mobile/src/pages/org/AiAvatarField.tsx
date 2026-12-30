@@ -72,9 +72,10 @@ export function AiAvatarField(props: { avatar: AiAvatarState }) {
             <Pressable style={styles.button} disabled={locked} onPress={() => void avatar.generateAnims()}>
               <Text style={styles.buttonText}>
                 {generatingAnims
-                  ? avatar.animBusy === "speaking"
-                    ? t("正在生成说话动画…")
-                    : t("正在生成待机动画…")
+                  ? avatar.animProgress ||
+                    (avatar.animBusy === "speaking"
+                      ? t("正在生成说话动画…")
+                      : t("正在生成待机动画…"))
                   : avatar.hasAnims
                     ? t("重新生成动画")
                     : t("生成动画")}
@@ -86,6 +87,11 @@ export function AiAvatarField(props: { avatar: AiAvatarState }) {
               </Pressable>
             ) : null}
           </View>
+          {avatar.animBusy ? (
+            <Text style={styles.muted}>
+              {avatar.animProgress || t("动画要连续画好几帧，通常需要 1～3 分钟，请稍候，不要离开这一页。")}
+            </Text>
+          ) : null}
           {avatar.idleUrl || avatar.speakingUrl ? (
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
               {avatar.idleUrl ? (

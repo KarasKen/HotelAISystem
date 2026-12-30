@@ -6,6 +6,13 @@ const path = require("node:path");
 
 const config = getDefaultConfig(__dirname);
 
+// Expo 会把 EXPO_PUBLIC_API_BASE_URL 写进 JS。Metro 默认缓存键不含这个地址，
+// 先打局域网包再打发布版时，会把上次的局域网地址原样打进 APK。
+const packedApi = String(process.env.EXPO_PUBLIC_API_BASE_URL || "")
+  .trim()
+  .replace(/\/$/, "");
+config.cacheVersion = `${config.cacheVersion ?? "1"}|api:${packedApi || "unset"}`;
+
 // 共享包 @hotel/client-core 以源码方式被引用，其自带的 node_modules/react 版本可能与本 App 不同。
 // 必须让它和本 App 共用同一份 React，否则会出现「Invalid hook call」。
 const SINGLETON_DEPS = ["react", "react-dom", "react-native"];

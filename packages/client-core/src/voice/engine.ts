@@ -560,6 +560,11 @@ export class PcmMicStreamer {
     return !this.stopped && (this.nativeOn || Boolean(this.context));
   }
 
+  /** 开麦后正在把帧交给识别。关麦后应为 false，采集器本身可以继续预热 */
+  get forwarding(): boolean {
+    return this.holding || this.liveFrame != null;
+  }
+
   /** 浏览器和原生采音都汇到这里：报音量、喂打断门控、切成 200ms 识别包 */
   private acceptPcm16k(pcm: Int16Array) {
     let peak = 0;
@@ -721,6 +726,10 @@ export type PreparedAsrSession = {
   pushPcm: (pcm: Int16Array) => void;
   /** true=开麦采样；false=关麦。不重新建立识别会话 */
   setAcceptingMic: (on: boolean) => void;
+  /** 当前识别会话是否在收麦克风 PCM */
+  isAcceptingMic: () => boolean;
+  /** 当前这一段还在说话。一句话识别要等停顿才出字，关麦倒计时要看这个。 */
+  isHearingSpeech: () => boolean;
   close: () => void;
 };
 
@@ -767,6 +776,8 @@ export async function prepareAsrSession(opts: {
   token: string;
   onPartial: (text: string) => void;
   onUtterance?: (text: string, language?: string) => void;
+  /** 采集到达到开口阈值的声音。一句话识别此时还没出字。 */
+  onSpeech?: () => void;
   /** 对客 AI 打开多语种一句话识别，说完一句再出字并带语种 */
   multilingual?: boolean;
   /** 会话意外断开（可在外部自动重连） */
@@ -783,8 +794,10 @@ export async function prepareAsrSession(opts: {
   let lastEmittedUtterance = "";
   let lastLanguage = "";
   const multilingual = opts.multilingual === true;
-  /** 已经处理过的识别前缀：发给过大模型，或关麦时丢掉。重连不清。 */
+  /** 已经处理过的识别前缀：发给过大模型，或确认本轮已收尾。重连不清。 */
   let consumedText = "";
+  /** 关麦后仍等这一轮识别结果，出字交给上层发送，避免堆到下一次开麦 */
+  let awaitingCloseResult = false;
   let speechSeen = false;
   let silenceFrames = 0;
   const ring: Int16Array[] = [];
@@ -924,13 +937,14 @@ export async function prepareAsrSession(opts: {
   };
 
   const emitUtterance = (raw: string) => {
-    // 关麦后不再往大模型送字；晚到的识别结果直接丢
-    if (!acceptingMic) return;
+    // 开麦中，或关麦后仍在等这一轮结果：都要把字交给上层发送
+    if (!acceptingMic && !awaitingCloseResult) return;
     let text = stripDiscardedPrefix(raw, consumedText);
     if (!text || text === lastEmittedUtterance) return;
     if (isTrivialUtterance(text)) return;
     lastEmittedUtterance = text;
     consumedText = (finalText || raw).trim();
+    awaitingCloseResult = false;
     opts.onUtterance?.(text, lastLanguage || undefined);
     lastLanguage = "";
     speechSeen = false;
@@ -955,11 +969,29 @@ export async function prepareAsrSession(opts: {
     opts.onLost?.(error);
   };
 
-  /** 关麦后 / 开麦前：当前识别到的字都当作「未发送已丢弃」，下次只认这之后的新字 */
+  /** 开麦前：当前识别到的字都当作上一轮的，下次只认这之后的新字 */
   const discardRecognizedText = () => {
     if (finalText.trim()) consumedText = finalText.trim();
     lastEmittedUtterance = "";
+    awaitingCloseResult = false;
     opts.onPartial("");
+  };
+
+  const finishOpenUtterance = () => {
+    if (!multilingual) {
+      emitUtterance(finalText);
+      return;
+    }
+    // 一句话识别要收到最后一包才出字和语种
+    if (phase === "streaming" && upstreamReady) {
+      upstreamReady = false;
+      phase = "buffering";
+      try {
+        socket.emit("asr.end", {});
+      } catch {
+        /* ignore */
+      }
+    }
   };
 
   const onDelta = (data: {
@@ -971,28 +1003,30 @@ export async function prepareAsrSession(opts: {
     const text = data.text ?? "";
     if (text) finalText = text;
     if (data.language?.trim()) lastLanguage = data.language.trim();
-    if (!acceptingMic) {
-      // 关麦后才传回来的字：没送给大模型，直接丢弃标记
+    if (!acceptingMic && !awaitingCloseResult) {
       discardRecognizedText();
       return;
     }
-    if (text && phase === "streaming") {
+    if (text && (phase === "streaming" || awaitingCloseResult)) {
       const display = stripDiscardedPrefix(text, consumedText);
       opts.onPartial(display);
     }
     if (data.definite) {
-      emitUtterance(data.definite_utterance || text);
+      // 一句话识别一次交回全部分句。只取最后一句，长话就只剩后半截。
+      emitUtterance(multilingual ? text || data.definite_utterance || "" : data.definite_utterance || text);
     }
   };
   const onDone = (data?: { text?: string; language?: string }) => {
     upstreamReady = false;
     if (data?.text?.trim()) finalText = data.text.trim();
     if (data?.language?.trim()) lastLanguage = data.language.trim();
-    if (!acceptingMic) {
+    if (!acceptingMic && !awaitingCloseResult) {
       discardRecognizedText();
-    } else if ((phase === "streaming" || phase === "arming" || multilingual) && finalText.trim()) {
+    } else if ((phase === "streaming" || phase === "arming" || multilingual || awaitingCloseResult) && finalText.trim()) {
       // 上游一包结束时常只给 done、不给 definite；这里必须落成一句
       emitUtterance(finalText);
+    } else if (awaitingCloseResult) {
+      awaitingCloseResult = false;
     }
     if (phase === "streaming" || phase === "arming" || multilingual) {
       phase = "buffering";
@@ -1038,6 +1072,12 @@ export async function prepareAsrSession(opts: {
       }
       const rms = frameRms(pcm);
       const isSpeech = rms >= SPEECH_RMS;
+      if (isSpeech) {
+        speechSeen = true;
+        silenceFrames = 0;
+        // 一句话识别要停顿后才出字。说话过程中先把「还在说」告诉上层，避免关麦倒计时把麦掐掉。
+        opts.onSpeech?.();
+      }
 
       if (phase !== "streaming" || !upstreamReady) {
         pushRing(pcm);
@@ -1046,47 +1086,51 @@ export async function prepareAsrSession(opts: {
       }
 
       sendPcmUpstream(pcm);
-      if (isSpeech) {
-        speechSeen = true;
-        silenceFrames = 0;
-      } else if (speechSeen) {
+      if (!isSpeech && speechSeen) {
         silenceFrames += 1;
         if (silenceFrames >= END_SILENCE_FRAMES) {
           speechSeen = false;
           silenceFrames = 0;
-          if (multilingual) {
-            // 一句话识别要收到最后一包才出字和语种
-            if (phase === "streaming" && upstreamReady) {
-              upstreamReady = false;
-              phase = "buffering";
-              try {
-                socket.emit("asr.end", {});
-              } catch {
-                /* ignore */
-              }
-            }
-          } else {
-            emitUtterance(finalText);
-          }
+          finishOpenUtterance();
         }
       }
     },
     setAcceptingMic: (on) => {
-      acceptingMic = on;
-      speechSeen = false;
-      silenceFrames = 0;
+      const hadSpeech = speechSeen || Boolean(finalText.trim()) || ring.length > 0;
       micAudioLive = false;
-      // 还没送给 ASR 的音频 → 删掉，不要再传
-      ring.splice(0, ring.length);
+      silenceFrames = 0;
       if (on) {
-        // 开麦：此刻已有的识别结果都是上一轮没发送的，整段丢弃
+        acceptingMic = true;
+        awaitingCloseResult = false;
+        speechSeen = false;
+        // 开麦：上一轮若已发送或已收尾，从这里起只认新字
         discardRecognizedText();
+        ring.splice(0, ring.length);
+      } else if (!acceptingMic) {
+        // 已经关麦：不要重复发最后一包，继续等这一轮结果
+        if (!closed) startKeepalive();
+        return;
       } else {
-        // 关麦：已识别、没送给大模型的字 → 丢弃
-        discardRecognizedText();
+        // 关麦：停收新声音。已采集未送出的帧先补给识别，再发最后一包等出字
+        if (ring.length && upstreamReady && phase === "streaming") {
+          flushRingUpstream();
+        } else {
+          ring.splice(0, ring.length);
+        }
+        const needEnd = hadSpeech || speechSeen;
+        acceptingMic = false;
+        speechSeen = false;
+        if (needEnd) {
+          awaitingCloseResult = true;
+          finishOpenUtterance();
+        } else {
+          awaitingCloseResult = false;
+        }
       }
       if (!closed) startKeepalive();
     },
+    isAcceptingMic: () => acceptingMic && !closed,
+    isHearingSpeech: () => acceptingMic && speechSeen && !closed,
     close: () => {
       if (closed) return;
       closed = true;

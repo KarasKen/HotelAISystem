@@ -6,6 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -88,6 +89,28 @@ function findAndroidSdk() {
   return "";
 }
 
+function clearMetroCache() {
+  const mobileDir = path.join(root, "apps", "mobile");
+  const dirs = [
+    path.join(os.tmpdir(), "metro-cache"),
+    path.join(mobileDir, ".metro"),
+    path.join(root, "node_modules", ".cache", "metro"),
+  ];
+  for (const dir of dirs) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  if (!fs.existsSync(os.tmpdir())) return;
+  for (const name of fs.readdirSync(os.tmpdir())) {
+    if (name === "metro-cache" || name.startsWith("metro-") || name.startsWith("haste-map-")) {
+      fs.rmSync(path.join(os.tmpdir(), name), { recursive: true, force: true });
+    }
+  }
+}
+
+function assertPackageApiUrl(kind, file, api) {
+  run(process.execPath, [path.join(root, "scripts", "assert-package-api-url.mjs"), "--kind", kind, "--file", file, "--api", api]);
+}
+
 function packWindows(api, outFile) {
   if (process.platform !== "win32" && !which("wine") && !which("wine64")) {
     throw new Error("这台 Linux 服务器还没有 wine，暂时打不出 Windows 安装包");
@@ -108,6 +131,7 @@ function packWindows(api, outFile) {
     ? setup
     : walkFind(path.join(root, "dist-packages", "pc"), "HotelAISystem-PC-Setup.exe");
   if (!found) throw new Error("没有找到 PC 安装包 HotelAISystem-PC-Setup.exe");
+  assertPackageApiUrl("pc", found, api);
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.copyFileSync(found, outFile);
   process.stdout.write(`VERSION=${version}\n`);
@@ -134,6 +158,8 @@ function packAndroid(api, outFile) {
   if (!jdk) throw new Error("线上打安卓包需要 JDK 17");
   if (!sdk) throw new Error("线上打安卓包需要 Android SDK，请设置 ANDROID_HOME");
   const version = bump("mobile");
+  clearMetroCache();
+  fs.rmSync(path.join(root, "apps", "mobile", "android", "app", "build", "generated"), { recursive: true, force: true });
   const brandPng = path.join(root, "apps", "mobile", "assets", "brand-icon.png");
   fs.rmSync(brandPng, { force: true });
   run(process.execPath, [path.join(root, "scripts", "fetch-brand-icon.mjs"), "--api", api, "--png", brandPng]);
@@ -175,10 +201,12 @@ function packAndroid(api, outFile) {
       NODE_ENV: "production",
       RCT_METRO_PORT: "8088",
       CI: "1",
+      EXPO_PUBLIC_API_BASE_URL: api,
     },
   });
   const apk = path.join(androidDir, "app", "build", "outputs", "apk", "release", "app-release.apk");
   if (!fs.existsSync(apk)) throw new Error("没有找到 Android 安装包");
+  assertPackageApiUrl("apk", apk, api);
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   fs.copyFileSync(apk, outFile);
   process.stdout.write(`VERSION=${version}\n`);

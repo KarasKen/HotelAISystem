@@ -5,6 +5,7 @@ import {
   buildChatTimelineRows,
   errorMessage,
   formatVoiceDurationLabel,
+  isChatComposerSendKey,
   t,
   useChatMessageWindow,
   useChatStickState,
@@ -255,7 +256,15 @@ export function ChatPane({ ws }: { ws: ChatWorkspace }) {
           <textarea
             value={ws.draft}
             onChange={(event) => ws.setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (!isChatComposerSendKey(event)) return;
+              event.preventDefault();
+              if (!ws.canSubmitDraft || recording) return;
+              stickBottom();
+              void ws.submitDraft().then(() => stickBottom());
+            }}
             rows={3}
+            enterKeyHint="send"
             placeholder={
               recording
                 ? t("正在录音 {duration} / 60″", { duration: formatVoiceDurationLabel(recordMs) })

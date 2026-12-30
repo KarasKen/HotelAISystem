@@ -199,15 +199,21 @@ export function extractAsrTranscript(payloadMsg: unknown): {
   const utterances = result.utterances as Array<{ text?: string; definite?: boolean }> | undefined;
   let definite = false;
   let definiteUtterance = "";
+  const definitePieces: string[] = [];
   if (Array.isArray(utterances)) {
     for (const item of utterances) {
       if (item?.definite) {
         definite = true;
         const piece = typeof item.text === "string" ? item.text.trim() : "";
-        if (piece) definiteUtterance = piece;
+        if (piece) {
+          definiteUtterance = piece;
+          definitePieces.push(piece);
+        }
       }
     }
   }
+  // 对客一句话识别一次会带回多句。拼起来才能保住长话的前半截。
+  if (definitePieces.length > 1) definiteUtterance = definitePieces.join("");
   return {
     text,
     definite,
