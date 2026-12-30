@@ -15,5 +15,6 @@ export * from "./pages/org";
 export * from "./pages/misc";
 export * from "./auth";
 export * from "./brand";
+export * from "./appDownloads";
 export * from "./loginCache";
 export * from "./avatars";

@@ -24,12 +24,23 @@ export const billingWhitelistAddSchema = z.object({
 });
 
 export const appReleasePublishSchema = z.object({
-  platform: z.enum(["web", "mobile", "pad", "desktop"]),
+  platform: z.enum(["web", "mobile", "pad", "desktop", "ios"]),
   version: z.string().trim().min(1).max(32),
   min_version: z.string().trim().min(1).max(32),
   force: z.boolean().optional(),
   notes: z.string().trim().max(500).optional(),
   bundle_url: z.string().trim().max(500).optional(),
+  /** 从验证区选中的安装包。有值时不必再上传。 */
+  verify_id: z.string().trim().min(1).max(64).optional(),
+});
+
+export const appBuildStartSchema = z.object({
+  /** pc / windows 都打电脑安装包；android 打安卓包；ios 下阶段再打。 */
+  target: z.enum(["pc", "windows", "android", "ios"]),
+});
+
+export const appBuildDismissSchema = z.object({
+  id: z.string().trim().min(1).max(64),
 });
 
 export type BillingPlan = z.infer<typeof billingPlanSchema>;

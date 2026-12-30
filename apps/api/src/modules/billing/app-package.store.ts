@@ -6,7 +6,7 @@ import type { Request } from "express";
 import { PersistenceError } from "../../common/persistence/errors";
 import { ErrorReasonCode } from "@hotel/domain";
 
-const PLATFORMS = new Set(["mobile", "desktop"]);
+const PLATFORMS = new Set(["mobile", "desktop", "ios"]);
 const VERSION = /^[0-9A-Za-z._-]{1,32}$/;
 const MAX_BYTES = 250 * 1024 * 1024;
 
@@ -34,7 +34,8 @@ function assertKey(platform: string, version: string) {
 
 function paths(platform: string, version: string) {
   const dir = join(rootDir(), platform, version);
-  return { dir, meta: join(dir, "package.json"), file: join(dir, platform === "mobile" ? "app.apk" : "setup.exe") };
+  const fileName = platform === "mobile" ? "app.apk" : platform === "ios" ? "app.ipa" : "setup.exe";
+  return { dir, meta: join(dir, "package.json"), file: join(dir, fileName) };
 }
 
 function findAapt(): string | null {
@@ -49,7 +50,36 @@ function findAapt(): string | null {
       if (existsSync(exe)) return exe;
     }
   }
+  for (const candidate of ["/usr/bin/aapt", "/usr/local/bin/aapt"]) {
+    if (existsSync(candidate)) return candidate;
+  }
   return null;
+}
+
+function readUtf16Z(buf: Buffer, start: number): string {
+  let end = start;
+  while (end + 1 < buf.length && !(buf[end] === 0 && buf[end + 1] === 0)) end += 2;
+  return buf.subarray(start, end).toString("utf16le").trim();
+}
+
+/** Linux 等非 Windows 环境从 PE 资源里读电脑安装包版本。 */
+function readPeProductVersion(filePath: string): string {
+  const buf = readFileSync(filePath);
+  for (const key of ["ProductVersion", "FileVersion"]) {
+    const needle = Buffer.from(key, "utf16le");
+    let from = 0;
+    while (from < buf.length) {
+      const idx = buf.indexOf(needle, from);
+      if (idx < 0) break;
+      let pos = idx + needle.length;
+      if (pos + 1 < buf.length && buf[pos] === 0 && buf[pos + 1] === 0) pos += 2;
+      pos = (pos + 3) & ~3;
+      const value = readUtf16Z(buf, pos);
+      if (/^\d+(\.\d+){1,3}/.test(value)) return normalizeVersionName(value);
+      from = idx + 2;
+    }
+  }
+  throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "读不到安装包内部版本号");
 }
 
 function normalizeVersionName(raw: string): string {
@@ -67,6 +97,9 @@ export function readPackageVersionName(platform: string, filePath: string): stri
     if (!match?.[1]) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "读不到安装包内部版本号");
     return normalizeVersionName(match[1]);
   }
+  if (platform === "ios") {
+    throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "iOS 安装包下阶段再核对版本");
+  }
   if (process.platform === "win32") {
     const escaped = filePath.replace(/'/g, "''");
     const out = execFileSync(
@@ -78,7 +111,7 @@ export function readPackageVersionName(platform: string, filePath: string): stri
     if (!version) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "读不到安装包内部版本号");
     return version;
   }
-  throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "当前系统无法核对电脑安装包版本");
+  return readPeProductVersion(filePath);
 }
 
 export function readPackage(platform: string, version: string): (StoredPackage & { path: string }) | null {
@@ -103,23 +136,30 @@ export function openPackage(platform: string, version: string) {
   return { ...stored, stream: createReadStream(stored.path) };
 }
 
-/** 把请求体原样写成安装包。同一版本再传会覆盖。 */
-export async function savePackage(platform: string, version: string, req: Request): Promise<StoredPackage> {
-  assertKey(platform, version);
-  const declared = Number(req.headers["content-length"] ?? 0);
-  if (declared > MAX_BYTES) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "安装包超过 250MB");
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buf.length;
-    if (size > MAX_BYTES) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "安装包超过 250MB");
-    chunks.push(buf);
+function packageFileName(platform: string) {
+  if (platform === "mobile") return "HotelAISystem-mobile.apk";
+  if (platform === "ios") return "HotelAISystem-ios.ipa";
+  return "HotelAISystem-PC-Setup.exe";
+}
+
+function assertMagic(platform: string, body: Buffer) {
+  if (platform === "mobile" || platform === "ios") {
+    if (body.subarray(0, 2).toString() !== "PK") {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, platform === "mobile" ? "请上传安卓安装包" : "请上传 iOS 安装包");
+    }
+    return;
   }
-  if (size < 1024) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "安装包是空的");
-  const body = Buffer.concat(chunks);
-  const magic = platform === "mobile" ? body.subarray(0, 2).toString() === "PK" : body.subarray(0, 2).toString() === "MZ";
-  if (!magic) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, platform === "mobile" ? "请上传安卓安装包" : "请上传 Windows 安装包");
+  if (body.subarray(0, 2).toString() !== "MZ") {
+    throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请上传 Windows 安装包");
+  }
+}
+
+/** 把安装包字节写成正式发布文件。同一版本再传会覆盖。 */
+export function savePackageBytes(platform: string, version: string, body: Buffer): StoredPackage {
+  assertKey(platform, version);
+  if (body.length > MAX_BYTES) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "安装包超过 250MB");
+  if (body.length < 1024) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "安装包是空的");
+  assertMagic(platform, body);
   const loc = paths(platform, version);
   mkdirSync(loc.dir, { recursive: true });
   writeFileSync(loc.file, body);
@@ -147,10 +187,30 @@ export async function savePackage(platform: string, version: string, req: Reques
   }
   const meta: StoredPackage = {
     sha256: createHash("sha256").update(body).digest("hex"),
-    size,
-    fileName: platform === "mobile" ? "HotelAISystem-mobile.apk" : "HotelAISystem-PC-Setup.exe",
+    size: body.length,
+    fileName: packageFileName(platform),
     versionName,
   };
   writeFileSync(loc.meta, JSON.stringify(meta));
   return meta;
+}
+
+export function savePackageFromFile(platform: string, version: string, filePath: string): StoredPackage {
+  return savePackageBytes(platform, version, readFileSync(filePath));
+}
+
+/** 把请求体原样写成安装包。同一版本再传会覆盖。 */
+export async function savePackage(platform: string, version: string, req: Request): Promise<StoredPackage> {
+  assertKey(platform, version);
+  const declared = Number(req.headers["content-length"] ?? 0);
+  if (declared > MAX_BYTES) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "安装包超过 250MB");
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    size += buf.length;
+    if (size > MAX_BYTES) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "安装包超过 250MB");
+    chunks.push(buf);
+  }
+  return savePackageBytes(platform, version, Buffer.concat(chunks));
 }

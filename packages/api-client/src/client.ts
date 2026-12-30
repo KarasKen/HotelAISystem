@@ -277,8 +277,8 @@ export class HotelApiClient {
   register(body: {
     email: string;
     phone_e164: string;
-    email_code: string;
-    phone_code: string;
+    email_code?: string;
+    phone_code?: string;
     password: string;
     display_name?: string;
     hotel_display_name?: string;

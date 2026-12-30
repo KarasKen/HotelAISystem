@@ -111,7 +111,7 @@ export function LoginScreen(props: {
       ) : mode === "register" ? (
         <>
           <Text style={styles.muted}>
-            {t("注册只创建酒店老板账号。必须同时验证国际邮箱和带国家区号的手机号。没有免费试用，开通后按订阅、按量或综合付费。")}
+            {t("注册只创建酒店老板账号。请填写国际邮箱和带国家区号的手机号。验证码可以现在填，也可以注册后在个人设置里再绑定。没有免费试用，开通后按订阅、按量或综合付费。")}
           </Text>
           <TextInput
             style={styles.input}
@@ -132,13 +132,13 @@ export function LoginScreen(props: {
           </Pressable>
           <TextInput
             style={styles.input}
-            placeholder={t("邮箱验证码")}
+            placeholder={t("邮箱验证码（可选）")}
             value={fields.emailCode}
             onChangeText={(v) => setField("emailCode", v)}
           />
           <TextInput
             style={styles.input}
-            placeholder={t("短信验证码")}
+            placeholder={t("短信验证码（可选）")}
             value={fields.phoneCode}
             onChangeText={(v) => setField("phoneCode", v)}
           />

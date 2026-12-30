@@ -39,11 +39,24 @@ export const loginRequestSchema = z.object({
   client: z.enum(["hotel", "platform"]).optional(),
 });
 
+const optionalVerifyCode = z
+  .union([z.string(), z.undefined(), z.null()])
+  .transform((value) => {
+    if (typeof value !== "string") return undefined;
+    const text = value.trim();
+    return text ? text : undefined;
+  })
+  .refine((value) => value === undefined || (value.length >= 4 && value.length <= 8), {
+    message: "验证码格式不正确",
+  });
+
 export const registerRequestSchema = z.object({
   email: z.string().trim().email().max(128),
   phone_e164: z.string().trim().min(8).max(20),
-  email_code: z.string().trim().min(4).max(8),
-  phone_code: z.string().trim().min(4).max(8),
+  /** 选填。填了才会当场核验邮箱；不填可稍后在个人设置里绑定。 */
+  email_code: optionalVerifyCode.optional(),
+  /** 选填。填了才会当场核验手机；不填可稍后在个人设置里绑定。 */
+  phone_code: optionalVerifyCode.optional(),
   password: z.string().min(6).max(72),
   /** Optional at registration; the owner can fill this later in account settings. */
   display_name: z.string().trim().max(64).optional(),
@@ -100,6 +113,21 @@ export const verifyPasswordRequestSchema = z.object({
   password: z.string().min(1).max(72),
 });
 
+export const bindSendSchema = z.object({
+  channel: z.enum(["email", "sms"]),
+  target: z.string().trim().min(3).max(128),
+});
+
+export const bindEmailSchema = z.object({
+  email: z.string().trim().email().max(128),
+  code: z.string().trim().min(4).max(8),
+});
+
+export const bindPhoneSchema = z.object({
+  phone_e164: z.string().trim().min(8).max(20),
+  code: z.string().trim().min(4).max(8),
+});
+
 export const tokenPairSchema = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
@@ -146,6 +174,9 @@ export type RefreshRequest = z.infer<typeof refreshRequestSchema>;
 export type LogoutRequest = z.infer<typeof logoutRequestSchema>;
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
 export type VerifyPasswordRequest = z.infer<typeof verifyPasswordRequestSchema>;
+export type BindSendRequest = z.infer<typeof bindSendSchema>;
+export type BindEmailRequest = z.infer<typeof bindEmailSchema>;
+export type BindPhoneRequest = z.infer<typeof bindPhoneSchema>;
 export type TokenPair = z.infer<typeof tokenPairSchema>;
 export type AuthPrincipal = z.infer<typeof authPrincipalSchema>;
 export type LoginResponse = z.infer<typeof loginResponseSchema>;

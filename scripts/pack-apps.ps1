@@ -4,33 +4,37 @@
 #   powershell -File scripts\pack-apps.ps1 -Target pc -ApiBaseUrl http://192.168.1.23:3000
 #   powershell -File scripts\pack-apps.ps1 -Target mobile -ApiBaseUrl http://192.168.1.23:3000
 #   powershell -File scripts\pack-apps.ps1 -Target both -ApiBaseUrl http://192.168.1.23:3000
+#   powershell -File scripts\pack-apps.ps1 -Target both -ApiBaseUrl https://karashotel.com -Release
 
 param(
   [ValidateSet("ask", "pc", "mobile", "both")]
   [string]$Target = "ask",
   [string]$ApiBaseUrl = "",
-  [switch]$NonInteractive
+  [switch]$NonInteractive,
+  [switch]$Release
 )
 
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$OutDir = Join-Path $ProjectRoot "dist-packages"
+$DistDir = Join-Path $ProjectRoot "dist-packages"
+$OutDir = $DistDir
+$PackRoot = $DistDir
 $PackDir = $null
 $DesktopDir = Join-Path $ProjectRoot "apps\desktop"
 $MobileDir = Join-Path $ProjectRoot "apps\mobile"
 
 function Get-PackOutputDir {
   if ($script:PackDir) { return $script:PackDir }
-  New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+  New-Item -ItemType Directory -Force -Path $PackRoot | Out-Null
   $prefix = "HotelAISystem"
   $stamp = Get-Date -Format "yyyyMMdd_HHmmss"
   $name = "{0}_{1}" -f $prefix, $stamp
-  $dir = Join-Path $OutDir $name
+  $dir = Join-Path $PackRoot $name
   $n = 1
   while (Test-Path $dir) {
-    $dir = Join-Path $OutDir ("{0}_{1}" -f $name, $n)
+    $dir = Join-Path $PackRoot ("{0}_{1}" -f $name, $n)
     $n++
   }
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -503,6 +507,8 @@ function Pack-Mobile([string]$ServerUrl) {
     $env:EXPO_PUBLIC_API_BASE_URL = $ServerUrl
     $env:EXPO_NO_GIT_STATUS = "1"
     $env:CI = "1"
+    # 本机 Expo Web 常占 8081。打包 Metro 另开端口，避免打到一半挂死。
+    $env:RCT_METRO_PORT = "8088"
     Write-Host "移动端将连接: $ServerUrl"
     $brandPng = Join-Path $MobileDir "assets\brand-icon.png"
     Remove-Item $brandPng -Force -ErrorAction SilentlyContinue
@@ -594,11 +600,19 @@ if ($Target -eq "ask" -and -not $NonInteractive) {
 }
 
 $ApiBaseUrl = Normalize-ApiUrl $ApiBaseUrl
+if ($Release -or $ApiBaseUrl -eq "https://karashotel.com") {
+  $PackRoot = Join-Path $DistDir "正式版"
+}
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+New-Item -ItemType Directory -Force -Path $PackRoot | Out-Null
 
 Write-Host "打包目标: $Target"
 Write-Host "服务器地址: $ApiBaseUrl"
-Write-Host "实机安装后，手机和另一台电脑都要能访问这个地址；本机服务也需先启动。"
+if ($PackRoot -ne $DistDir) {
+  Write-Host "正式版产物目录: $PackRoot"
+} else {
+  Write-Host "实机安装后，手机和另一台电脑都要能访问这个地址；本机服务也需先启动。"
+}
 
 switch ($Target) {
   "pc" { Pack-Pc $ApiBaseUrl }

@@ -1,6 +1,60 @@
 import type { FormEvent } from "react";
-import { t, useLoginForm, type Session } from "@hotel/client-core";
+import { t, useAppDownloads, useLoginForm, type AppDownloadItem, type Session } from "@hotel/client-core";
 import { LanguageSelect } from "./LanguagePicker";
+
+function downloadLabel(item: AppDownloadItem) {
+  if (item.os === "android") return t("安卓");
+  if (item.os === "windows") return t("Windows");
+  return t("iOS");
+}
+
+function downloadAction(item: AppDownloadItem) {
+  if (item.comingSoon) return t("即将推出");
+  if (!item.available) return t("暂未发布安装包");
+  if (item.os === "android") return t("下载安卓安装包");
+  if (item.os === "ios") return t("下载 iOS 安装包");
+  return t("下载 Windows 安装包");
+}
+
+function AppDownloadLinks() {
+  const items = useAppDownloads();
+  if (window.hotelDesktop) return null;
+  return (
+    <div className="login-downloads">
+      <p className="login-downloads-title">{t("下载 App")}</p>
+      <div className="login-download-list">
+        {items.map((item) => {
+          const body = (
+            <>
+              <strong>{downloadLabel(item)}</strong>
+              <span>
+                {downloadAction(item)}
+                {item.available && item.version ? (
+                  <>
+                    {" · "}
+                    {t("版本 {version}", { version: item.version })}
+                  </>
+                ) : null}
+              </span>
+            </>
+          );
+          if (item.href) {
+            return (
+              <a key={item.os} className="login-download" href={item.href}>
+                {body}
+              </a>
+            );
+          }
+          return (
+            <div key={item.os} className="login-download is-disabled">
+              {body}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 /** 登录页：只负责布局与渲染，登录流程在 client-core 的 useLoginForm */
 export function LoginScreen(props: {
@@ -32,6 +86,7 @@ export function LoginScreen(props: {
           ) : null}
           <h1>{t("酒店服务平台")}</h1>
           <p>{t("所有角色使用同一个入口登录。系统按账号身份打开对应权限的页面。")}</p>
+          <AppDownloadLinks />
         </div>
         <div className="login-form">
           <div className="tabs">
@@ -141,7 +196,7 @@ export function LoginScreen(props: {
           ) : mode === "register" ? (
             <form className="login-form" style={{ padding: 0 }} onSubmit={onSubmit}>
               <p className="hint">
-                {t("注册只创建酒店老板账号。必须同时验证国际邮箱和带国家区号的手机号。没有免费试用，开通后按订阅、按量或综合付费。")}
+                {t("注册只创建酒店老板账号。请填写国际邮箱和带国家区号的手机号。验证码可以现在填，也可以注册后在个人设置里再绑定。没有免费试用，开通后按订阅、按量或综合付费。")}
               </p>
               <label>
                 <span className="field-title">
@@ -170,15 +225,15 @@ export function LoginScreen(props: {
               </button>
               <label>
                 <span className="field-title">
-                  {t("邮箱验证码")} <span className="req">{t("必填")}</span>
+                  {t("邮箱验证码")} <span className="opt">{t("可选")}</span>
                 </span>
-                <input value={fields.emailCode} onChange={(e) => setField("emailCode", e.target.value)} required />
+                <input value={fields.emailCode} onChange={(e) => setField("emailCode", e.target.value)} />
               </label>
               <label>
                 <span className="field-title">
-                  {t("短信验证码")} <span className="req">{t("必填")}</span>
+                  {t("短信验证码")} <span className="opt">{t("可选")}</span>
                 </span>
-                <input value={fields.phoneCode} onChange={(e) => setField("phoneCode", e.target.value)} required />
+                <input value={fields.phoneCode} onChange={(e) => setField("phoneCode", e.target.value)} />
               </label>
               <label>
                 <span className="field-title">

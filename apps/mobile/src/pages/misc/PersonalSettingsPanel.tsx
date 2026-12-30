@@ -3,6 +3,7 @@ import { personalSettingsSummary, t, type Session } from "@hotel/client-core";
 import { LanguagePanel } from "../../LanguagePicker";
 import { AvatarPanel } from "./AvatarPanel";
 import { ChangePasswordPanel } from "./ChangePasswordPanel";
+import { ContactBindPanel } from "./ContactBindPanel";
 import { miscStyles as s } from "./miscStyles";
 
 export function PersonalSettingsPanel(props: { session: Session; onBack?: () => void }) {
@@ -20,6 +21,7 @@ export function PersonalSettingsPanel(props: { session: Session; onBack?: () => 
       </View>
       <LanguagePanel />
       <AvatarPanel session={props.session} />
+      <ContactBindPanel session={props.session} />
       <ChangePasswordPanel session={props.session} />
     </View>
   );

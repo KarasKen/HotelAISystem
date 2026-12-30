@@ -28,7 +28,11 @@ internal sealed class PackForm : Form
 
     public PackForm()
     {
+#if RELEASE_PACK
+        Text = "酒店服务平台 · 一键打包发布版";
+#else
         Text = "酒店服务平台 · 一键打包";
+#endif
         Width = 520;
         Height = 340;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -38,7 +42,11 @@ internal sealed class PackForm : Form
 
         var title = new Label
         {
+#if RELEASE_PACK
+            Text = "请选择要打包的发布版 App",
+#else
             Text = "请选择要打包的 App",
+#endif
             Left = 24,
             Top = 20,
             Width = 450,
@@ -63,7 +71,11 @@ internal sealed class PackForm : Form
 
         var apiLabel = new Label
         {
+#if RELEASE_PACK
+            Text = "发布版地址（安装后连线上服务器）",
+#else
             Text = "服务器地址（实机请填电脑局域网地址）",
+#endif
             Left = 24,
             Top = 168,
             Width = 450,
@@ -73,7 +85,12 @@ internal sealed class PackForm : Form
         api.Left = 24;
         api.Top = 196;
         api.Width = 456;
+#if RELEASE_PACK
+        api.Text = "https://karashotel.com";
+        api.ReadOnly = true;
+#else
         api.Text = DetectApiUrl();
+#endif
 
         start.Text = "开始打包";
         start.Left = 24;
@@ -97,14 +114,22 @@ internal sealed class PackForm : Form
         string script = FindPackScript();
         if (script == null)
         {
+#if RELEASE_PACK
+            MessageBox.Show("找不到 Project\\scripts\\pack-apps.ps1", "一键打包发布版", MessageBoxButtons.OK, MessageBoxIcon.Error);
+#else
             MessageBox.Show("找不到 Project\\scripts\\pack-apps.ps1", "一键打包", MessageBoxButtons.OK, MessageBoxIcon.Error);
+#endif
             return;
         }
 
         var psi = new ProcessStartInfo
         {
             FileName = "powershell.exe",
+#if RELEASE_PACK
+            Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -Target " + target + " -ApiBaseUrl \"" + api.Text.Trim() + "\" -Release",
+#else
             Arguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\" -Target " + target + " -ApiBaseUrl \"" + api.Text.Trim() + "\"",
+#endif
             UseShellExecute = true,
             WorkingDirectory = Path.GetDirectoryName(Path.GetDirectoryName(script)),
         };

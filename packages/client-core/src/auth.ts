@@ -268,18 +268,18 @@ export function useLoginForm(opts: {
         const body: {
           email: string;
           phone_e164: string;
-          email_code: string;
-          phone_code: string;
+          email_code?: string;
+          phone_code?: string;
           password: string;
           display_name?: string;
           hotel_display_name?: string;
         } = {
           email: fields.email.trim(),
           phone_e164: fields.phone.trim(),
-          email_code: fields.emailCode.trim(),
-          phone_code: fields.phoneCode.trim(),
           password: fields.password,
         };
+        if (fields.emailCode.trim()) body.email_code = fields.emailCode.trim();
+        if (fields.phoneCode.trim()) body.phone_code = fields.phoneCode.trim();
         if (fields.displayName.trim()) body.display_name = fields.displayName.trim();
         if (fields.hotelName.trim()) body.hotel_display_name = fields.hotelName.trim();
         const res = await api<LoginResponse>("/v1/auth/register", {
@@ -724,4 +724,4 @@ export function useAppShell(): AppShell {
   };
 }
 
-export const CLIENT_APP_VERSION = "0.0.6";
+export const CLIENT_APP_VERSION = "0.0.9";
