@@ -1,6 +1,6 @@
 {
   "name": "@hotel/desktop",
-  "version": "0.0.3",
+  "version": "0.0.6",
   "private": true,
   "description": "酒店服务平台 PC 端 App",
   "main": "main.cjs",
@@ -21,6 +21,9 @@
       "preload.cjs",
       "setup.html",
       "server.json",
+      "display-names.json",
+      "icon.ico",
+      "icon.png",
       {
         "from": "../portal-web/dist",
         "to": "portal"
@@ -30,6 +33,7 @@
       "main": "main.cjs"
     },
     "win": {
+      "icon": "icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -43,6 +47,8 @@
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "酒店服务平台",
       "uninstallDisplayName": "酒店服务平台",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
     }

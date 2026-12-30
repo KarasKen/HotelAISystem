@@ -3,7 +3,11 @@ import { t, useLoginForm, type Session } from "@hotel/client-core";
 import { LanguageSelect } from "./LanguagePicker";
 
 /** 登录页：只负责布局与渲染，登录流程在 client-core 的 useLoginForm */
-export function LoginScreen(props: { onEnter: (session: Session) => void; initialError?: string | null }) {
+export function LoginScreen(props: {
+  onEnter: (session: Session) => void;
+  initialError?: string | null;
+  brandIconUrl?: string | null;
+}) {
   const form = useLoginForm({
     onEnter: props.onEnter,
     initialError: props.initialError ?? null,
@@ -23,6 +27,9 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
             <div className="channel">{t("网页版")}</div>
             <LanguageSelect className="on-dark" />
           </div>
+          {props.brandIconUrl ? (
+            <img className="login-brand-icon" src={props.brandIconUrl} alt={t("酒店服务平台")} />
+          ) : null}
           <h1>{t("酒店服务平台")}</h1>
           <p>{t("所有角色使用同一个入口登录。系统按账号身份打开对应权限的页面。")}</p>
         </div>

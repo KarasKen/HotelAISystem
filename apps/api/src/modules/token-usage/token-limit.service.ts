@@ -6,6 +6,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { canAccessBranch } from "../access-control/branch-scope";
 import { AuditActions, AuditService } from "../audit/audit.service";
 import type { LlmUsageContext } from "../llm/llm-usage";
+import { safeBranchTimeZone, startOfZonedDay } from "../../common/timezone";
 
 const AI_KINDS = ["room", "front_desk", "broadcast"] as const;
 type AiKind = (typeof AI_KINDS)[number];
@@ -67,13 +68,13 @@ export class TokenLimitService {
         hotelId: true,
         branchId: true,
         kind: true,
-        branch: { select: { managedByAccountId: true } },
+        branch: { select: { managedByAccountId: true, timezone: true } },
       },
     });
     if (!ai || !isAiKind(ai.kind)) return;
     const effective = await this.effectiveFor(ai.hotelId, ai.branchId, ai.branch.managedByAccountId, ai.kind);
     if (effective == null) return;
-    const used = await this.todayUsed(aiInstanceId);
+    const used = await this.todayUsed(aiInstanceId, safeBranchTimeZone(ai.branch.timezone));
     if (used < effective) return;
     throw new PersistenceError(ErrorReasonCode.RATE_LIMITED, "该 AI 今日 Token 已达上限", {
       reason: AI_DAILY_TOKEN_LIMIT_REASON,
@@ -238,9 +239,9 @@ export class TokenLimitService {
     return { hotelId, branchId: null, branchVpId: null, view: "hotel", label: "全酒店" };
   }
 
-  private async todayUsed(aiInstanceId: string): Promise<number> {
+  private async todayUsed(aiInstanceId: string, timeZone: string): Promise<number> {
     const agg = await this.prisma.llmTokenUsage.aggregate({
-      where: { aiInstanceId, createdAt: { gte: startOfLocalDay(new Date()) } },
+      where: { aiInstanceId, createdAt: { gte: startOfZonedDay(new Date(), timeZone) } },
       _sum: { totalTokens: true },
     });
     return agg._sum.totalTokens ?? 0;
@@ -286,6 +287,3 @@ function parseLimitBody(body: TokenLimitUpdateBody): number | null {
   return n;
 }
 
-function startOfLocalDay(now: Date): Date {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-}

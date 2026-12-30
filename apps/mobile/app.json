@@ -2,8 +2,9 @@
   "expo": {
     "name": "酒店服务平台",
     "slug": "hotel-mobile",
-    "version": "0.0.3",
+    "version": "0.0.6",
     "orientation": "default",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "scheme": "hotelai",
     "ios": {
@@ -12,7 +13,7 @@
     },
     "android": {
       "package": "com.hotel.aisystem",
-      "versionCode": 3,
+      "versionCode": 6,
       "usesCleartextTraffic": true,
       "allowBackup": false,
       "permissions": [
@@ -23,7 +24,8 @@
         "android.permission.REQUEST_INSTALL_PACKAGES"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#E8EEF5"
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#C45C3E"
       }
     },
     "plugins": [

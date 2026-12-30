@@ -10,6 +10,7 @@ const OPEN_PREFIXES = [
   "/v1/billing",
   "/v1/app/release",
   "/v1/app/package",
+  "/v1/app/icon",
   "/v1/admin",
   "/v1/system",
 ];

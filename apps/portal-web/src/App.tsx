@@ -67,7 +67,7 @@ function Shell() {
           </main>
         </div>
       ) : (
-        <LoginScreen onEnter={app.enter} initialError={app.quickError} />
+        <LoginScreen onEnter={app.enter} initialError={app.quickError} brandIconUrl={app.brandIconUrl} />
       );
   } else if (app.shell === "wechat") {
     page = <WeChatWorkspace session={session} onLogout={app.logout} />;

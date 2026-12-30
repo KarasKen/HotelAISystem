@@ -39,6 +39,11 @@ export interface PlatformAdapter {
   installUpdate?(pkg: { url: string; sha256: string | null }): Promise<void>;
   /** 当前安装包自己的版本号；不传则退回 CLIENT_APP_VERSION */
   appVersion?: string;
+  /**
+   * 换成服务器上刚发布的图标。电脑端改窗口和桌面快捷方式；
+   * 手机桌面图标由系统锁在安装包里，这里只给打开后的界面用。
+   */
+  applyBrandIcon?(icon: { url: string; version: string }): Promise<void>;
 }
 
 /** 内存存储：无 localStorage 的环境（原生 App）兜底 */

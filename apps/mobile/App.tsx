@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
+import { Platform, Pressable, SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, View } from "react-native";
 import { HotelClientProvider, roleLabel, t, useAppShell, useConnectionNotice, useLocale } from "@hotel/client-core";
 import { AiSurfaceRouter } from "./src/AiSurfaceRouter";
 import { hotelClient } from "./src/client";
@@ -13,6 +13,17 @@ function LocaleGate(props: { children: ReactNode }) {
   return props.children;
 }
 
+const ANDROID_TOP_INSET = Platform.OS === "android" ? StatusBar.currentHeight ?? 0 : 0;
+
+function ShellSafeArea(props: { children: ReactNode }) {
+  return (
+    <SafeAreaView style={[styles.safe, ANDROID_TOP_INSET ? { paddingTop: ANDROID_TOP_INSET } : null]}>
+      <StatusBar backgroundColor="#f4f1ea" barStyle="dark-content" />
+      {props.children}
+    </SafeAreaView>
+  );
+}
+
 function UpdateBar({ app }: { app: ReturnType<typeof useAppShell> }) {
   const notice = app.updateNotice;
   if (!notice) return null;
@@ -22,15 +33,16 @@ function UpdateBar({ app }: { app: ReturnType<typeof useAppShell> }) {
       : notice.phase === "failed"
         ? t("更新失败，请稍后重试")
         : t("当前版本 {current}，发现新版本 {version}", { current: notice.current, version: notice.latest });
+  const canTap = Boolean(notice.canInstall && notice.phase !== "working");
   return (
-    <View style={notice.force ? styles.updateForce : styles.update}>
+    <Pressable
+      onPress={canTap ? app.applyUpdate : undefined}
+      disabled={!canTap}
+      style={notice.force ? styles.updateForce : styles.update}
+    >
       <Text style={styles.updateText}>{text}</Text>
-      {notice.canInstall && notice.phase !== "working" ? (
-        <Pressable onPress={app.applyUpdate}>
-          <Text style={styles.updateAction}>{t("立即更新")}</Text>
-        </Pressable>
-      ) : null}
-    </View>
+      {canTap ? <Text style={styles.updateAction}>{t("立即更新")}</Text> : null}
+    </Pressable>
   );
 }
 
@@ -54,8 +66,7 @@ function Shell() {
   let page: ReactNode;
   if (!session) {
     page = (
-      <SafeAreaView style={styles.safe}>
-        <StatusBar />
+      <ShellSafeArea>
         <ConnectionBar />
         <UpdateBar app={app} />
         {app.phase === "quick-logging-in" ? (
@@ -63,14 +74,13 @@ function Shell() {
             <Text style={styles.hero}>{t("正在登录…")}</Text>
           </View>
         ) : (
-          <LoginScreen onEnter={app.enter} initialError={app.quickError} />
+          <LoginScreen onEnter={app.enter} initialError={app.quickError} brandIconUrl={app.brandIconUrl} />
         )}
-      </SafeAreaView>
+      </ShellSafeArea>
     );
   } else if (app.shell === "wechat") {
     page = (
-      <SafeAreaView style={styles.safe}>
-        <StatusBar />
+      <ShellSafeArea>
         <ConnectionBar />
         <UpdateBar app={app} />
         <WeChatWorkspace
@@ -78,30 +88,27 @@ function Shell() {
           initialTab={app.quickView === "settings" ? "settings" : "messages"}
           onLogout={app.logout}
         />
-      </SafeAreaView>
+      </ShellSafeArea>
     );
   } else if (app.shell === "ai") {
     page = (
-      <SafeAreaView style={styles.safe}>
-        <StatusBar />
+      <ShellSafeArea>
         <ConnectionBar />
         <UpdateBar app={app} />
         <AiSurfaceRouter session={session} onLogout={app.logout} />
-      </SafeAreaView>
+      </ShellSafeArea>
     );
   } else if (app.shell === "guest") {
     page = (
-      <SafeAreaView style={styles.safe}>
-        <StatusBar />
+      <ShellSafeArea>
         <ConnectionBar />
         <UpdateBar app={app} />
         <GuestAiSurface session={session} onLogout={app.logout} />
-      </SafeAreaView>
+      </ShellSafeArea>
     );
   } else {
     page = (
-      <SafeAreaView style={styles.safe}>
-        <StatusBar />
+      <ShellSafeArea>
         <ConnectionBar />
         <UpdateBar app={app} />
         <View style={styles.appHeader}>
@@ -123,7 +130,7 @@ function Shell() {
             </Pressable>
           ))}
         </View>
-      </SafeAreaView>
+      </ShellSafeArea>
     );
   }
 
@@ -147,9 +154,29 @@ const styles = StyleSheet.create({
   muted: { color: "#5c6b7a" },
   error: { color: "#9b2c2c" },
   offline: { backgroundColor: "#8a5a12", color: "white", textAlign: "center", paddingVertical: 6, paddingHorizontal: 12, fontSize: 13 },
-  update: { backgroundColor: "#1f3b57", paddingVertical: 8, paddingHorizontal: 12, flexDirection: "row", justifyContent: "center", gap: 12 },
-  updateForce: { backgroundColor: "#9b2c2c", paddingVertical: 8, paddingHorizontal: 12, flexDirection: "row", justifyContent: "center", gap: 12 },
-  updateText: { color: "white", fontSize: 13 },
+  update: {
+    backgroundColor: "#1f3b57",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    minHeight: 44,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+  },
+  updateForce: {
+    backgroundColor: "#9b2c2c",
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    minHeight: 44,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+  },
+  updateText: { color: "white", fontSize: 13, flexShrink: 1 },
   updateAction: { color: "white", fontSize: 13, fontWeight: "700" },
   appHeader: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8, backgroundColor: "#1f3b57" },
   title: { color: "white", fontSize: 20, fontWeight: "700" },

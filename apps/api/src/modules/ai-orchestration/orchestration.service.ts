@@ -12,6 +12,7 @@ import { TaskDraftService } from "./task-draft/task-draft.service";
 import { LlmService } from "../llm/llm.service";
 import type { LlmUsageContext } from "../llm/llm-usage";
 import { isAiDailyTokenLimitError } from "../token-usage/token-limit.service";
+import { formatHotelClock, safeBranchTimeZone } from "../../common/timezone";
 
 export type TurnResult = Awaited<ReturnType<OrchestrationService["handleTurn"]>>;
 
@@ -203,10 +204,21 @@ export class OrchestrationService {
             );
             return "";
           });
+    const branchClock = await this.prisma.hotelBranch
+      .findUnique({
+        where: { id: input.branch_id },
+        select: { timezone: true },
+      })
+      .catch((error: unknown) => {
+        this.logger.warn(`load branch timezone failed: ${error instanceof Error ? error.message : "unknown"}`);
+        return null;
+      });
+    const branchTimeZone = safeBranchTimeZone(branchClock?.timezone);
+    const clockLine = `当前时间（酒店当地时间，${branchTimeZone}）：${formatHotelClock(new Date(), branchTimeZone)}`;
     const policyContext =
       aiProfile?.kind === AiKind.FRONT_DESK || aiProfile?.kind === AiKind.BROADCAST
-        ? ""
-        : this.policies.buildPromptContext(policy);
+        ? clockLine
+        : this.policies.buildPromptContext(policy, new Date(), branchTimeZone);
     const modelContext = [policyContext, knowledgeContext].filter(Boolean).join("\n\n");
     const usageBase = this.usageContext(actor, input, aiProfile, "guest_chat");
     let intent: Awaited<ReturnType<IntentPipeline["recognize"]>>;

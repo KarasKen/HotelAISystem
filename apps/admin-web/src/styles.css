@@ -134,6 +134,34 @@ button {
   margin: 0 0 8px;
 }
 
+.panel form,
+form.panel {
+  display: grid;
+  gap: 12px;
+}
+
+form.panel label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+}
+
+form.panel input,
+form.panel select {
+  border: 1px solid #d5dbe3;
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+
+form.panel button {
+  border: 0;
+  background: #1f3b57;
+  color: white;
+  border-radius: 10px;
+  padding: 10px 14px;
+  justify-self: start;
+}
+
 .muted {
   color: #5b677a;
 }

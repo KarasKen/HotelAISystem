@@ -38,6 +38,15 @@ apps/mobile/ios
 
 # uploaded app installers
 data/app-packages
+data/app-icons
+
+# pack-time brand assets
+apps/desktop/display-names.json
+apps/desktop/brand-icon.ico
+apps/desktop/brand-icon.png
+apps/desktop/package.json.bak-pack
+apps/mobile/assets/brand-icon.png
+apps/mobile/app.json.bak-pack
 
 # packaged installers
 dist-packages

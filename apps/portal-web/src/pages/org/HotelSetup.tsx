@@ -80,6 +80,29 @@ export function HotelSetup(props: { session: Session; onChanged?: () => void }) 
           />
         </label>
         <label>
+          {t("分店时区")}
+          <select
+            value={state.branchTimezoneSelect}
+            onChange={(e) => state.setBranchTimezoneSelect(e.target.value)}
+          >
+            {state.branchTimezoneOptions.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {state.showCustomBranchTimezone ? (
+          <label>
+            {t("IANA 时区")}
+            <input
+              value={state.branchTimezoneCustom}
+              placeholder="Asia/Tokyo"
+              onChange={(e) => state.setBranchTimezoneCustom(e.target.value)}
+            />
+          </label>
+        ) : null}
+        <label>
           {t("酒店经理姓名")}
           <input value={state.managerName} onChange={(e) => state.setManagerName(e.target.value)} />
         </label>

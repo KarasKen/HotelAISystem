@@ -17,6 +17,7 @@ export type SettingsView =
   | "tokenUsage"
   | "tokenLimits"
   | "guestMicIdle"
+  | "branchTimezone"
   | "recycle"
   | "completed";
 
@@ -89,6 +90,14 @@ export function settingsMenuItems(role: string, activeRegion = "all"): SettingsM
           ? t("进入分店后与经理相同")
           : t("默认 5 秒 · 开麦后没有识别到有效语音就关麦"),
     });
+    items.push({
+      id: "branchTimezone",
+      title: t(SETTINGS_VIEW_TITLE.branchTimezone),
+      subtitle:
+        sessionRoleNeedsBranch(role, activeRegion)
+          ? t("进入分店后与经理相同")
+          : t("AI 报时 · 每日 Token · 营业时段按酒店当地时间"),
+    });
   }
   items.push({ id: "recycle", title: t(SETTINGS_VIEW_TITLE.recycle), subtitle: t("退房归档 · 只读 · 满月清除") });
   items.push({
@@ -111,6 +120,7 @@ export const SETTINGS_VIEW_TITLE: Record<Exclude<SettingsView, "menu">, string> 
   tokenUsage: tk("Token 用量"),
   tokenLimits: tk("每日 Token 上限"),
   guestMicIdle: tk("自动关麦时间"),
+  branchTimezone: tk("分店时区"),
   recycle: tk("回收站"),
   completed: tk("已完成内容库"),
 };

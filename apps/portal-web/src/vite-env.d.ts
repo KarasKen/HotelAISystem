@@ -7,5 +7,6 @@ interface Window {
     appVersion: string;
     openServerSettings(): Promise<void>;
     installUpdate(pkg: { url: string; sha256: string | null }): Promise<void>;
+    applyBrandIcon(icon: { url: string; version: string }): Promise<void>;
   };
 }

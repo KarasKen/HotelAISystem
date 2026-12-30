@@ -11,6 +11,13 @@ import {
   type LlmUsagePurpose,
 } from "../llm/llm-usage";
 import { PrismaService } from "../../prisma/prisma.service";
+import {
+  DEFAULT_BRANCH_TIMEZONE,
+  dateKeyInTimeZone,
+  safeBranchTimeZone,
+  startOfZonedDay,
+  timeZoneOffsetMinutes,
+} from "../../common/timezone";
 
 const PURPOSE_LABEL: Record<LlmUsagePurpose, string> = {
   guest_chat: "对客对话",
@@ -110,11 +117,12 @@ export class TokenUsageService {
     const scope = await this.resolveScope(actor, query);
     const filters = this.parseFilters(query);
     const now = new Date();
-    const range = this.periodRange(filters.period, now);
+    const timeZone = await this.resolveScopeTimeZone(scope);
+    const range = await this.periodRangeForScope(scope, filters.period, now, timeZone);
     const where = this.buildWhere(scope, filters, range);
-    const weekWhere = this.buildWhere(scope, filters, this.periodRange("week", now));
-    const monthWhere = this.buildWhere(scope, filters, this.periodRange("month", now));
-    const yearWhere = this.buildWhere(scope, filters, this.periodRange("year", now));
+    const weekWhere = this.buildWhere(scope, filters, this.periodRange("week", now, timeZone));
+    const monthWhere = this.buildWhere(scope, filters, this.periodRange("month", now, timeZone));
+    const yearWhere = this.buildWhere(scope, filters, this.periodRange("year", now, timeZone));
 
     const [totalAgg, weekAgg, monthAgg, yearAgg, byPurpose, byKind, unassignedAgg, aiCount, branchCount] =
       await Promise.all([
@@ -198,7 +206,7 @@ export class TokenUsageService {
   async ais(actor: AuthPrincipal, query: TokenUsageQuery) {
     const scope = await this.resolveScope(actor, query);
     const filters = this.parseFilters(query);
-    const range = this.resolveRange(query, filters);
+    const range = await this.resolveRange(scope, query, filters);
     const where = this.buildWhere(scope, filters, range);
     const [grouped, ais, branches] = await Promise.all([
       this.prisma.llmTokenUsage.groupBy({
@@ -228,7 +236,7 @@ export class TokenUsageService {
   async branches(actor: AuthPrincipal, query: TokenUsageQuery) {
     const scope = await this.resolveScope(actor, query);
     const filters = this.parseFilters(query);
-    const range = this.resolveRange(query, filters);
+    const range = await this.resolveRange(scope, query, filters);
     const where = this.buildWhere(scope, filters, range);
     const [grouped, branches] = await Promise.all([
       this.prisma.llmTokenUsage.groupBy({
@@ -303,7 +311,7 @@ export class TokenUsageService {
   async records(actor: AuthPrincipal, query: TokenUsageQuery) {
     const scope = await this.resolveScope(actor, query);
     const filters = this.parseFilters(query);
-    const range = this.resolveRange(query, filters);
+    const range = await this.resolveRange(scope, query, filters);
     const where = this.buildWhere(scope, filters, range);
     const page = Math.max(1, Number(query.page) || 1);
     const pageSize = Math.min(50, Math.max(1, Number(query.page_size) || 20));
@@ -363,26 +371,47 @@ export class TokenUsageService {
     const scope = await this.resolveScope(actor, query);
     const filters = this.parseFilters(query);
     const now = new Date();
-    const explicit = this.resolveRange(query, filters);
+    const timeZone = await this.resolveScopeTimeZone(scope);
+    const explicit = await this.resolveRange(scope, query, filters);
     const from = explicit.from ?? new Date(now.getTime() - 30 * DAY_MS);
     const to = explicit.to ?? now;
     if (to.getTime() - from.getTime() > MAX_DAILY_SPAN_DAYS * DAY_MS) {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "查询区间过长，请缩短到一年以内");
     }
-    const offset = clampOffset(query.tz_offset);
-    const rows = await this.prisma.$queryRaw<Array<{ day: string; tokens: bigint | number; calls: bigint | number }>>(
-      Prisma.sql`
-        SELECT to_char(created_at + (${offset}::int * interval '1 minute'), 'YYYY-MM-DD') AS day,
-               COALESCE(SUM(total_tokens), 0)::bigint AS tokens,
-               COUNT(*)::bigint AS calls
-        FROM llm_token_usages
-        WHERE ${this.whereSql(scope, filters, { from, to })}
-        GROUP BY 1
-        ORDER BY 1`,
-    );
+    const mixed = await this.scopeHasMixedTimeZones(scope);
+    const rows = mixed
+      ? await this.prisma.$queryRaw<Array<{ day: string; tokens: bigint | number; calls: bigint | number }>>(
+          Prisma.sql`
+            SELECT to_char(
+                     ((u.created_at AT TIME ZONE 'UTC') AT TIME ZONE COALESCE(NULLIF(b.timezone, ''), ${DEFAULT_BRANCH_TIMEZONE})),
+                     'YYYY-MM-DD'
+                   ) AS day,
+                   COALESCE(SUM(u.total_tokens), 0)::bigint AS tokens,
+                   COUNT(*)::bigint AS calls
+            FROM (
+              SELECT created_at, total_tokens, branch_id
+              FROM llm_token_usages
+              WHERE ${this.whereSql(scope, filters, { from, to })}
+            ) u
+            LEFT JOIN hotel_branches b ON b.id = u.branch_id
+            GROUP BY 1
+            ORDER BY 1`,
+        )
+      : await this.prisma.$queryRaw<Array<{ day: string; tokens: bigint | number; calls: bigint | number }>>(
+          Prisma.sql`
+            SELECT to_char(((created_at AT TIME ZONE 'UTC') AT TIME ZONE ${timeZone}), 'YYYY-MM-DD') AS day,
+                   COALESCE(SUM(total_tokens), 0)::bigint AS tokens,
+                   COUNT(*)::bigint AS calls
+            FROM llm_token_usages
+            WHERE ${this.whereSql(scope, filters, { from, to })}
+            GROUP BY 1
+            ORDER BY 1`,
+        );
     return {
       scope: this.scopeDto(scope),
-      tz_offset: offset,
+      timezone: timeZone,
+      today: dateKeyInTimeZone(now, timeZone),
+      tz_offset: timeZoneOffsetMinutes(now, timeZone),
       days: rows.map((row) => ({
         date: row.day,
         total_tokens: Number(row.tokens),
@@ -502,7 +531,7 @@ export class TokenUsageService {
   }
 
   /** start_at / end_at 齐全时按起止时间，否则按 period */
-  private resolveRange(query: TokenUsageQuery, filters: Filters): Range {
+  private async resolveRange(scope: Scope, query: TokenUsageQuery, filters: Filters): Promise<Range> {
     const from = asDate(query.start_at);
     const to = asDate(query.end_at);
     if (from && to) {
@@ -511,7 +540,8 @@ export class TokenUsageService {
       }
       return { from, to };
     }
-    return this.periodRange(filters.period, new Date());
+    const timeZone = await this.resolveScopeTimeZone(scope);
+    return this.periodRangeForScope(scope, filters.period, new Date(), timeZone);
   }
 
   private buildWhere(scope: Scope, filters: Filters, range: Range): Prisma.LlmTokenUsageWhereInput {
@@ -573,12 +603,48 @@ export class TokenUsageService {
     return Prisma.join(parts, " AND ");
   }
 
-  private periodRange(period: string, now: Date): Range {
-    if (period === "day") return { from: startOfLocalDay(now), to: null };
+  private async periodRangeForScope(scope: Scope, period: string, now: Date, timeZone: string): Promise<Range> {
+    if (period === "day") {
+      const zones = await this.scopeTimeZones(scope);
+      const starts = zones.map((tz) => startOfZonedDay(now, tz).getTime());
+      return { from: new Date(Math.min(...starts)), to: null };
+    }
+    return this.periodRange(period, now, timeZone);
+  }
+
+  private periodRange(period: string, now: Date, timeZone: string): Range {
+    if (period === "day") return { from: startOfZonedDay(now, timeZone), to: null };
     if (period === "week") return { from: new Date(now.getTime() - 7 * DAY_MS), to: null };
     if (period === "month") return { from: new Date(now.getTime() - 30 * DAY_MS), to: null };
     if (period === "year") return { from: new Date(now.getTime() - 365 * DAY_MS), to: null };
     return { from: null, to: null };
+  }
+
+  private async resolveScopeTimeZone(scope: Scope): Promise<string> {
+    const zones = await this.scopeTimeZones(scope);
+    const unique = [...new Set(zones)];
+    return unique.length === 1 ? unique[0]! : DEFAULT_BRANCH_TIMEZONE;
+  }
+
+  private async scopeHasMixedTimeZones(scope: Scope): Promise<boolean> {
+    const unique = [...new Set(await this.scopeTimeZones(scope))];
+    return unique.length > 1;
+  }
+
+  private async scopeTimeZones(scope: Scope): Promise<string[]> {
+    if (scope.branchId) {
+      const branch = await this.prisma.hotelBranch.findUnique({
+        where: { id: scope.branchId },
+        select: { timezone: true },
+      });
+      return [safeBranchTimeZone(branch?.timezone)];
+    }
+    const rows = await this.prisma.hotelBranch.findMany({
+      where: this.visibleBranchWhere(scope),
+      select: { timezone: true },
+    });
+    if (!rows.length) return [DEFAULT_BRANCH_TIMEZONE];
+    return rows.map((row) => safeBranchTimeZone(row.timezone));
   }
 
   private async spanDays(scope: Scope, filters: Filters, from: Date | null, now: Date): Promise<number> {
@@ -675,18 +741,8 @@ function asDate(value?: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function clampOffset(value: string | number | undefined): number {
-  const n = Math.round(Number(value));
-  if (!Number.isFinite(n)) return 480;
-  return Math.min(840, Math.max(-720, n));
-}
-
 function utcStamp(date: Date): string {
   return date.toISOString().replace("Z", "");
-}
-
-function startOfLocalDay(now: Date): Date {
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
 }
 
 function round1(n: number): number {

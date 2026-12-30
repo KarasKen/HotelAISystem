@@ -1,9 +1,13 @@
-﻿import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+﻿import { Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { t, useLoginForm, type Session } from "@hotel/client-core";
 import { LanguageButton } from "./LanguagePicker";
 
 /** 登录页：只负责布局与渲染，登录流程在 client-core 的 useLoginForm */
-export function LoginScreen(props: { onEnter: (session: Session) => void; initialError?: string | null }) {
+export function LoginScreen(props: {
+  onEnter: (session: Session) => void;
+  initialError?: string | null;
+  brandIconUrl?: string | null;
+}) {
   const form = useLoginForm({
     onEnter: props.onEnter,
     initialError: props.initialError ?? null,
@@ -16,6 +20,7 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
         <Text style={styles.channel}>App</Text>
         <LanguageButton />
       </View>
+      {props.brandIconUrl ? <Image source={{ uri: props.brandIconUrl }} style={styles.brandIcon} /> : null}
       <Text style={styles.hero}>{t("酒店服务")}</Text>
       <Text style={styles.muted}>{t("同一个 App 登录，按身份显示对应功能。")}</Text>
       <View style={styles.modeRow}>
@@ -236,6 +241,7 @@ export function LoginScreen(props: { onEnter: (session: Session) => void; initia
 
 const styles = StyleSheet.create({
   login: { padding: 24, gap: 12 },
+  brandIcon: { width: 72, height: 72, borderRadius: 16 },
   hero: { fontSize: 32, fontWeight: "700", color: "#1f3b57" },
   topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   channel: { letterSpacing: 1, color: "#5c6b7a", marginBottom: 4 },

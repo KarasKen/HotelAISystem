@@ -3,6 +3,7 @@ import { ApiClientError } from "@hotel/api-client";
 import { errorMessage, useApi, useHotelClient, useSessionState } from "./client";
 import { clearDrafts } from "./drafts";
 import { defaultPage, navForRole, usesWeChatShell, type NavItem } from "./labels";
+import { useAppBrandIcon } from "./brand";
 import { peekLocaleResume, t, tk, useLocale } from "./i18n";
 import {
   forgetSavedLogin,
@@ -485,6 +486,7 @@ export type AppShell = {
   } | null;
   applyUpdate: () => void;
   reloadApp: () => void;
+  brandIconUrl: string | null;
 };
 
 export function useAppShell(): AppShell {
@@ -492,6 +494,7 @@ export function useAppShell(): AppShell {
   const api = useApi();
   const session = useSessionState();
   useAccountPresence(session);
+  const brandIcon = useAppBrandIcon();
   const quickAccount = readQuickParam("quick_account");
   const quickView = readQuickParam("quick_view");
   const [quickError, setQuickError] = useState<string | null>(null);
@@ -630,10 +633,10 @@ export function useAppShell(): AppShell {
     };
   }, [api, appPlatform, baseUrl, platform.appVersion, platform.installUpdate]);
 
-  // 强制更新才自动交给系统安装；普通更新先让用户看到当前版本和新版本
+  // 手机和电脑发现可安装的新版本就自动下载并拉起系统安装；网页仍由用户点更新
   useEffect(() => {
     if (appPlatform === "web") return;
-    if (!updateNotice?.force || !updateNotice.canInstall || updateNotice.phase !== "idle") return;
+    if (!updateNotice?.canInstall || updateNotice.phase !== "idle") return;
     if (updateStartedRef.current) return;
     applyUpdate();
   }, [appPlatform, applyUpdate, updateNotice]);
@@ -717,7 +720,8 @@ export function useAppShell(): AppShell {
     updateNotice,
     applyUpdate,
     reloadApp,
+    brandIconUrl: brandIcon.url,
   };
 }
 
-export const CLIENT_APP_VERSION = "0.0.3";
+export const CLIENT_APP_VERSION = "0.0.6";
