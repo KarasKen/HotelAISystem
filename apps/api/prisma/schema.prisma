@@ -79,6 +79,8 @@ model HotelBranch {
   managedByAccountId String? @map("managed_by_account_id")
   /// 客房 AI 开麦后，连续这么多秒没有识别到有效语音就自动关麦。默认 5。
   guestMicIdleCloseSeconds Int @default(5) @map("guest_mic_idle_close_seconds")
+  /// 分店当地 IANA 时区。AI 报时、每日 Token、营业时段都按它计算。老数据默认 Asia/Shanghai。
+  timezone     String   @default("Asia/Shanghai")
   status       String   @default("active")
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")

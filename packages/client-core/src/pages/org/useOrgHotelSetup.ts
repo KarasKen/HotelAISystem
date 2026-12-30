@@ -5,6 +5,13 @@ import { t } from "../../i18n";
 import type { Session } from "../../session";
 import type { OrgHotelProfileItem } from "./orgRules";
 import { usePasswordFields } from "./usePasswordFields";
+import {
+  CUSTOM_TIMEZONE_OPTION,
+  DEFAULT_BRANCH_TIMEZONE,
+  isKnownBranchTimeZone,
+  isValidTimeZone,
+} from "../../timezone";
+import { branchTimezoneSelectOptions } from "../../timezoneLabels";
 
 export type UseOrgHotelSetupOptions = {
   /** 默认老板/副总全局模式启用；分店模式等场景传 false 不取数 */
@@ -48,6 +55,8 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
 
   const managerDraft = `org-manager-create:${session.accountId}`;
   const [branchHotelName, setBranchHotelName] = useDraftState(`${managerDraft}:branch`, "");
+  const [branchTimezone, setBranchTimezone] = useDraftState(`${managerDraft}:timezone`, DEFAULT_BRANCH_TIMEZONE);
+  const [branchTimezoneCustom, setBranchTimezoneCustom] = useDraftState(`${managerDraft}:timezone-custom`, "");
   const [managerName, setManagerName] = useDraftState(`${managerDraft}:name`, "");
   const [managerLogin, setManagerLogin] = useDraftState(`${managerDraft}:login`, "");
   const passwordFields = usePasswordFields(managerDraft);
@@ -134,6 +143,13 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
       setError(t("缺少酒店归属，无法创建"));
       return;
     }
+    const timezoneValue = (
+      isKnownBranchTimeZone(branchTimezone) ? branchTimezone : branchTimezoneCustom
+    ).trim();
+    if (!timezoneValue || !isValidTimeZone(timezoneValue)) {
+      setError(t("请填写有效的 IANA 时区，例如 Asia/Tokyo"));
+      return;
+    }
     setBusy(true);
     try {
       await api("/v1/organization/accounts", {
@@ -145,9 +161,12 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
           role: "branch_admin",
           hotel_id: session.hotelId,
           branch_display_name: branchHotelName.trim(),
+          branch_timezone: timezoneValue,
         },
       });
       setBranchHotelName("");
+      setBranchTimezone(DEFAULT_BRANCH_TIMEZONE);
+      setBranchTimezoneCustom("");
       setManagerName("");
       setManagerLogin("");
       passwordFields.clear();
@@ -165,10 +184,14 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
     reload,
     session.hotelId,
     branchHotelName,
+    branchTimezone,
+    branchTimezoneCustom,
     managerName,
     managerLogin,
     passwordFields,
     setBranchHotelName,
+    setBranchTimezone,
+    setBranchTimezoneCustom,
     setManagerName,
     setManagerLogin,
   ]);
@@ -304,6 +327,20 @@ export function useOrgHotelSetup(session: Session, options: UseOrgHotelSetupOpti
     saveProfile,
     branchHotelName,
     setBranchHotelName,
+    branchTimezone,
+    branchTimezoneSelect: isKnownBranchTimeZone(branchTimezone) ? branchTimezone : CUSTOM_TIMEZONE_OPTION,
+    setBranchTimezoneSelect: (value: string) => {
+      if (value === CUSTOM_TIMEZONE_OPTION) {
+        setBranchTimezone(CUSTOM_TIMEZONE_OPTION);
+        return;
+      }
+      setBranchTimezone(value);
+      setBranchTimezoneCustom("");
+    },
+    branchTimezoneCustom,
+    setBranchTimezoneCustom,
+    showCustomBranchTimezone: !isKnownBranchTimeZone(branchTimezone),
+    branchTimezoneOptions: branchTimezoneSelectOptions(),
     managerName,
     setManagerName,
     managerLogin,

@@ -42,5 +42,8 @@ export const hotelClient = createHotelClient({
     copyText: copyTextInBrowser,
     ...(desktop?.appVersion ? { appVersion: desktop.appVersion } : {}),
     ...(desktop ? { installUpdate: (pkg: { url: string; sha256: string | null }) => desktop.installUpdate(pkg) } : {}),
+    ...(desktop?.applyBrandIcon
+      ? { applyBrandIcon: (icon: { url: string; version: string }) => desktop.applyBrandIcon(icon) }
+      : {}),
   },
 });

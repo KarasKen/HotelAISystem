@@ -37,6 +37,7 @@ import { PrismaModule } from "./prisma/prisma.module";
 import { TranslateModule } from "./modules/translate/translate.module";
 import { BillingModule } from "./modules/billing/billing.module";
 import { GuestMicIdleModule } from "./modules/guest-mic/guest-mic.module";
+import { BranchTimezoneModule } from "./modules/branch-timezone/branch-timezone.module";
 
 @Module({
   imports: [
@@ -76,6 +77,7 @@ import { GuestMicIdleModule } from "./modules/guest-mic/guest-mic.module";
     ArchiveModule,
     BillingModule,
     GuestMicIdleModule,
+    BranchTimezoneModule,
   ],
   controllers: [HealthController],
 })

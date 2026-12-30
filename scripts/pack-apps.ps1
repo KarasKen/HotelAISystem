@@ -44,6 +44,24 @@ function Write-Step([string]$Text) {
   Write-Host "== $Text ==" -ForegroundColor Cyan
 }
 
+function Copy-DisplayNames {
+  $src = Join-Path $PSScriptRoot "app-display-names.json"
+  Copy-Item $src (Join-Path $DesktopDir "display-names.json") -Force
+}
+
+function Fetch-BrandIcon([string]$ServerUrl, [string]$PngPath, [string]$IcoPath) {
+  Ensure-Command "node"
+  $args = @((Join-Path $PSScriptRoot "fetch-brand-icon.mjs"), "--api", $ServerUrl, "--png", $PngPath)
+  if ($IcoPath) { $args += @("--ico", $IcoPath) }
+  & node @args
+}
+
+function Apply-AndroidAppNames {
+  Ensure-Command "node"
+  & node (Join-Path $PSScriptRoot "apply-android-app-names.mjs")
+  if ($LASTEXITCODE -ne 0) { throw "写入多语言应用名失败" }
+}
+
 function Get-LanApiUrl {
   $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     Where-Object {
@@ -150,11 +168,36 @@ function Pack-Pc([string]$ServerUrl) {
   Ensure-Command "pnpm"
   Invoke-BumpVersion "desktop"
   Push-Location $ProjectRoot
+  $desktopPkg = Join-Path $DesktopDir "package.json"
+  $desktopPkgBackup = Join-Path $DesktopDir "package.json.bak-pack"
   try {
     Invoke-Pnpm @("--filter", "@hotel/portal-web", "build")
     Ensure-ElectronRuntime
+    Copy-DisplayNames
+    Ensure-Command "node"
+    & node (Join-Path $PSScriptRoot "ensure-desktop-icon.mjs")
+    if ($LASTEXITCODE -ne 0) { throw "生成电脑默认图标失败" }
+    $icoPath = Join-Path $DesktopDir "brand-icon.ico"
+    $pngPath = Join-Path $DesktopDir "brand-icon.png"
+    Remove-Item $icoPath, $pngPath -Force -ErrorAction SilentlyContinue
+    Fetch-BrandIcon $ServerUrl $pngPath $icoPath
     $serverJson = "{`r`n  `"serverUrl`": `"$ServerUrl`"`r`n}`r`n"
     Write-Utf8NoBom (Join-Path $DesktopDir "server.json") $serverJson
+    if (Test-Path $pngPath) {
+      & node (Join-Path $PSScriptRoot "ensure-desktop-icon.mjs") --png $pngPath --ico $icoPath
+      if ($LASTEXITCODE -ne 0) { throw "生成电脑上传图标失败" }
+    }
+    if (Test-Path $icoPath) {
+      Copy-Item $desktopPkg $desktopPkgBackup -Force
+      $pkgText = [System.IO.File]::ReadAllText($desktopPkg)
+      $pkgText = $pkgText -replace '"icon":\s*"icon.ico"', '"icon": "brand-icon.ico"'
+      $pkgText = $pkgText -replace '"installerIcon":\s*"icon.ico"', '"installerIcon": "brand-icon.ico"'
+      $pkgText = $pkgText -replace '"uninstallerIcon":\s*"icon.ico"', '"uninstallerIcon": "brand-icon.ico"'
+      if ($pkgText -notmatch '"brand-icon.ico"') {
+        $pkgText = $pkgText -replace '("icon.ico",)', "`$1`r`n      `"brand-icon.ico`","
+      }
+      Write-Utf8NoBom $desktopPkg $pkgText
+    }
     Push-Location $DesktopDir
     try {
       $env:CSC_IDENTITY_AUTO_DISCOVERY = "false"
@@ -164,6 +207,9 @@ function Pack-Pc([string]$ServerUrl) {
       Pop-Location
     }
   } finally {
+    if (Test-Path $desktopPkgBackup) {
+      Move-Item $desktopPkgBackup $desktopPkg -Force
+    }
     Pop-Location
   }
 
@@ -458,8 +504,23 @@ function Pack-Mobile([string]$ServerUrl) {
     $env:EXPO_NO_GIT_STATUS = "1"
     $env:CI = "1"
     Write-Host "移动端将连接: $ServerUrl"
-    & pnpm exec expo prebuild --platform android
-    if ($LASTEXITCODE -ne 0) { throw "生成 Android 工程失败" }
+    $brandPng = Join-Path $MobileDir "assets\brand-icon.png"
+    Remove-Item $brandPng -Force -ErrorAction SilentlyContinue
+    Fetch-BrandIcon $ServerUrl $brandPng ""
+    $appJsonPath = Join-Path $MobileDir "app.json"
+    $appJsonBackup = Join-Path $MobileDir "app.json.bak-pack"
+    if (Test-Path $brandPng) {
+      Copy-Item $appJsonPath $appJsonBackup -Force
+      & node (Join-Path $PSScriptRoot "apply-mobile-brand-icon.mjs")
+      if ($LASTEXITCODE -ne 0) { throw "写入本次打包图标失败" }
+    }
+    try {
+      & pnpm exec expo prebuild --platform android
+      if ($LASTEXITCODE -ne 0) { throw "生成 Android 工程失败" }
+      Apply-AndroidAppNames
+    } finally {
+      if (Test-Path $appJsonBackup) { Move-Item $appJsonBackup $appJsonPath -Force }
+    }
 
     $localProps = Join-Path $MobileDir "android\local.properties"
     $sdkDir = $tools.Sdk.Replace("\", "\\")

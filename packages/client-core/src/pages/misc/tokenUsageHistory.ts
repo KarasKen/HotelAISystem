@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { errorMessage, useApi } from "../../client";
 import { intlLocale, t, tk } from "../../i18n";
 import { formatTime } from "../../labels";
+import { addDateKey, dateKeyInTimeZone, zonedDateStartIso } from "../../timezone";
 
 export function formatTokens(n: number | undefined): string {
   return `${Math.round(n ?? 0).toLocaleString(intlLocale())} Token`;
@@ -206,7 +207,12 @@ type RecordsResponse = {
   }>;
 };
 
-type DailyResponse = { days: Array<{ date: string; total_tokens: number; call_count: number }> };
+type DailyResponse = {
+  timezone?: string;
+  today?: string;
+  days: Array<{ date: string; total_tokens: number; call_count: number }>;
+};
+type TimezoneResponse = { need_branch?: boolean; timezone?: string };
 type DayTotal = { tokens: number; calls: number };
 
 function dayStart(d: Date): Date {
@@ -268,8 +274,9 @@ function toDayMap(res: DailyResponse | null): Map<string, DayTotal> {
 export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUsageHistoryState {
   const { enabled, hotelId, baseBranchId, target, clearTarget, openSeq, seedKind, seedPurpose } = options;
   const api = useApi();
-  const today = dayStart(new Date());
-  const todayKey = toKey(today);
+  const [hotelTz, setHotelTz] = useState<string | null>(null);
+  const todayKey = hotelTz ? dateKeyInTimeZone(new Date(), hotelTz) : toKey(dayStart(new Date()));
+  const today = fromKey(todayKey);
   const [range, setRange] = useState(() => presetRange("month", dayStart(new Date())));
   const [pending, setPending] = useState<string | null>(null);
   const [viewMonth, setViewMonth] = useState(() => ({ y: today.getFullYear(), m: today.getMonth() }));
@@ -311,10 +318,36 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    api<TimezoneResponse>("/v1/hotel/timezone", {
+      query: { hotel_id: hotelId, branch_id: branchId },
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const tz = !res.need_branch && res.timezone?.trim() ? res.timezone.trim() : null;
+        setHotelTz(tz);
+        if (tz) {
+          const anchor = fromKey(dateKeyInTimeZone(new Date(), tz));
+          setRange(presetRange("month", anchor));
+          setViewMonth({ y: anchor.getFullYear(), m: anchor.getMonth() });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHotelTz(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, enabled, hotelId, branchId]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
     const rangeQuery = {
       ...baseQuery,
-      start_at: fromKey(range.start).toISOString(),
-      end_at: addDays(fromKey(range.end), 1).toISOString(),
+      start_at: hotelTz ? zonedDateStartIso(range.start, hotelTz) : fromKey(range.start).toISOString(),
+      end_at: hotelTz
+        ? zonedDateStartIso(addDateKey(range.end, 1), hotelTz)
+        : addDays(fromKey(range.end), 1).toISOString(),
     };
     setLoading(true);
     Promise.all([
@@ -339,15 +372,24 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, enabled, baseKey, range.start, range.end, page, tick]);
+  }, [api, enabled, baseKey, range.start, range.end, page, tick, hotelTz]);
 
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
+    const monthStart = `${viewMonth.y}-${String(viewMonth.m + 1).padStart(2, "0")}-01`;
+    const nextMonth =
+      viewMonth.m === 11
+        ? `${viewMonth.y + 1}-01-01`
+        : `${viewMonth.y}-${String(viewMonth.m + 2).padStart(2, "0")}-01`;
     const start = new Date(viewMonth.y, viewMonth.m, 1);
     const end = new Date(viewMonth.y, viewMonth.m + 1, 1);
     api<DailyResponse>("/v1/hotel/token-usage/daily", {
-      query: { ...baseQuery, start_at: start.toISOString(), end_at: end.toISOString() },
+      query: {
+        ...baseQuery,
+        start_at: hotelTz ? zonedDateStartIso(monthStart, hotelTz) : start.toISOString(),
+        end_at: hotelTz ? zonedDateStartIso(nextMonth, hotelTz) : end.toISOString(),
+      },
     })
       .then((res) => {
         if (!cancelled) setMonthDays(toDayMap(res));
@@ -359,7 +401,7 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, enabled, baseKey, viewMonth.y, viewMonth.m, tick]);
+  }, [api, enabled, baseKey, viewMonth.y, viewMonth.m, tick, hotelTz]);
 
   const pick = (key: string) => {
     if (key > todayKey) return;
@@ -415,7 +457,7 @@ export function useTokenUsageHistory(options: TokenUsageHistoryOptions): TokenUs
   const spanDays = daysBetween(range.start, range.end);
   const groups: TokenUsageStatementGroup[] = [];
   for (const row of records?.items ?? []) {
-    const key = toKey(new Date(row.created_at));
+    const key = hotelTz ? dateKeyInTimeZone(new Date(row.created_at), hotelTz) : toKey(new Date(row.created_at));
     let group = groups[groups.length - 1];
     if (!group || group.key !== key) {
       const day = rangeDays.get(key);

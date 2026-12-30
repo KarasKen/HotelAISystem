@@ -8,6 +8,7 @@ import { PersonalSettingsPanel } from "./PersonalSettingsPanel";
 import { RoomsPage } from "./RoomsPage";
 import { ServicePolicyPage } from "./ServicePolicyPage";
 import { GuestMicIdlePage } from "./GuestMicIdlePage";
+import { BranchTimezonePage } from "./BranchTimezonePage";
 import { TokenLimitsPage } from "./TokenLimitsPage";
 import { TokenUsagePage } from "./TokenUsagePage";
 import { miscStyles as s } from "./miscStyles";
@@ -107,6 +108,13 @@ export function MobileSettingsMenu(props: {
         <View>
           {backLink}
           <GuestMicIdlePage session={props.session} activeRegion={props.activeRegion} />
+        </View>
+      );
+    case "branchTimezone":
+      return (
+        <View>
+          {backLink}
+          <BranchTimezonePage session={props.session} activeRegion={props.activeRegion} />
         </View>
       );
     case "recycle":

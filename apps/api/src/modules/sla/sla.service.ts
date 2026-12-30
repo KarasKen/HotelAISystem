@@ -6,6 +6,7 @@ import { TaskAction, TaskStatus } from "@hotel/domain";
 import { TaskEventWriter } from "../../common/persistence/task-event.writer";
 import { PrismaService } from "../../prisma/prisma.service";
 import { NotificationService } from "../notification/notification.service";
+import { DEFAULT_BRANCH_TIMEZONE, safeBranchTimeZone, zonedMinutesOfDay } from "../../common/timezone";
 
 export interface SlaComputation {
   accept_due_at: string;
@@ -67,16 +68,19 @@ export class SlaService implements OnModuleInit, OnModuleDestroy {
     complete_minutes?: number;
     business_hours?: { windows?: Array<{ start: string; end: string }> };
     now?: Date;
+    /** 分店 IANA 时区；营业时段按酒店当地时间判断 */
+    timezone?: string;
   }): SlaComputation {
     const now = input.now ?? new Date();
     const acceptMin = input.accept_minutes ?? (input.priority === "urgent" ? 5 : 15);
     const completeMin = input.complete_minutes ?? (input.priority === "urgent" ? 30 : 120);
+    const timeZone = safeBranchTimeZone(input.timezone ?? DEFAULT_BRANCH_TIMEZONE);
 
     // Off-hours strategy: defer start to next window if configured and currently closed.
     let offHours = false;
     let start = now;
     if (input.business_hours?.windows?.length) {
-      const hour = now.getUTCHours() * 60 + now.getUTCMinutes();
+      const hour = zonedMinutesOfDay(now, timeZone);
       const open = input.business_hours.windows.some((w) => {
         const [sh, sm] = w.start.split(":").map(Number);
         const [eh, em] = w.end.split(":").map(Number);

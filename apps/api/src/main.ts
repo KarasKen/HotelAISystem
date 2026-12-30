@@ -23,7 +23,7 @@ function isLocalOrLanHost(host: string): boolean {
 /** 安装包按原始字节上传，不能先被 JSON 解析吃掉 */
 function isPackageUpload(req: Request): boolean {
   const path = (req.originalUrl || req.url || "").split("?")[0] ?? "";
-  return req.method === "POST" && path.endsWith("/v1/app/release/package");
+  return req.method === "POST" && (path.endsWith("/v1/app/release/package") || path.endsWith("/v1/app/icon"));
 }
 
 function isVoiceDuplexPath(req: Request): boolean {

@@ -95,7 +95,7 @@ export class OrganizationController {
   @Post("branches")
   createBranch(
     @CurrentPrincipal() principal: AuthPrincipal,
-    @Body() body: { hotel_id: string; display_name: string },
+    @Body() body: { hotel_id: string; display_name: string; timezone?: string },
   ) {
     return this.org.createBranch(principal, body);
   }
@@ -120,6 +120,7 @@ export class OrganizationController {
       hotel_id: string;
       branch_id?: string | null;
       branch_display_name?: string;
+      branch_timezone?: string;
       department_id?: string | null;
       voice_speaker?: string | null;
       /** AI 用途：room | front_desk | broadcast */

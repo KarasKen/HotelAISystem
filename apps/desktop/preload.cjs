@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld("hotelDesktop", {
   openServerSettings: () => ipcRenderer.invoke("hotel:open-server-settings"),
   openApp: () => ipcRenderer.invoke("hotel:open-app"),
   installUpdate: (pkg) => ipcRenderer.invoke("hotel:install-update", pkg),
+  applyBrandIcon: (icon) => ipcRenderer.invoke("hotel:apply-brand-icon", icon),
 });

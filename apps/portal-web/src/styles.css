@@ -37,6 +37,14 @@ button { cursor: pointer; }
   color: #f7f4ef;
 }
 
+.login-brand-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+  object-fit: cover;
+  margin-bottom: 8px;
+  background: #fff;
+}
 .login-brand h1 { margin: 8px 0 12px; font-size: 32px; }
 .login-brand p { line-height: 1.6; opacity: 0.86; }
 

@@ -1,11 +1,17 @@
 const { app, BrowserWindow, Menu, ipcMain, net, protocol, session } = require("electron");
 const { createHash } = require("node:crypto");
-const { existsSync, mkdirSync, readFileSync, writeFileSync } = require("node:fs");
+const { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
 const { readFile } = require("node:fs/promises");
 const { extname, join, normalize, sep } = require("node:path");
 const { spawn } = require("node:child_process");
 
 const DEFAULT_SERVER = "http://127.0.0.1:3000";
+const DEFAULT_DISPLAY_NAME = "酒店服务平台";
+
+function defaultIconPath() {
+  const candidates = [join(__dirname, "icon.ico"), join(__dirname, "icon.png")];
+  return candidates.find((file) => existsSync(file)) || null;
+}
 
 /**
  * 页面随安装包走，用自有协议打开，不再直接打开服务器上的网页：
@@ -126,14 +132,128 @@ function handleAppRequest(request) {
 }
 
 let mainWindow = null;
+let currentDisplayName = DEFAULT_DISPLAY_NAME;
+let currentIconPath = null;
+
+function loadDisplayNames() {
+  const candidates = [join(__dirname, "display-names.json"), join(__dirname, "../../scripts/app-display-names.json")];
+  for (const file of candidates) {
+    try {
+      if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      /* 读不到就用内置名字 */
+    }
+  }
+  return { "zh-CN": DEFAULT_DISPLAY_NAME };
+}
+
+function displayNameForLocale(locale) {
+  const names = loadDisplayNames();
+  const raw = String(locale || "").trim();
+  if (names[raw]) return names[raw];
+  const lower = raw.toLowerCase();
+  if (lower.startsWith("zh-tw") || lower.startsWith("zh-hk") || lower.startsWith("zh-hant") || lower.startsWith("zh-mo")) {
+    return names["zh-TW"] || DEFAULT_DISPLAY_NAME;
+  }
+  if (lower.startsWith("zh")) return names["zh-CN"] || DEFAULT_DISPLAY_NAME;
+  const lang = lower.split("-")[0];
+  if (lang === "in") return names.id || names.en || DEFAULT_DISPLAY_NAME;
+  return names[lang] || names.en || names["zh-CN"] || DEFAULT_DISPLAY_NAME;
+}
+
+function pngToIco(png) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(1, 4);
+  const entry = Buffer.alloc(16);
+  entry[0] = 0;
+  entry[1] = 0;
+  entry.writeUInt16LE(1, 4);
+  entry.writeUInt16LE(32, 6);
+  entry.writeUInt32LE(png.length, 8);
+  entry.writeUInt32LE(22, 12);
+  return Buffer.concat([header, entry, png]);
+}
+
+function shortcutDirs() {
+  const dirs = [];
+  try {
+    dirs.push(app.getPath("desktop"));
+  } catch {
+    /* ignore */
+  }
+  const appData = process.env.APPDATA;
+  const programData = process.env.PROGRAMDATA;
+  if (appData) dirs.push(join(appData, "Microsoft", "Windows", "Start Menu", "Programs"));
+  if (programData) dirs.push(join(programData, "Microsoft", "Windows", "Start Menu", "Programs"));
+  return dirs;
+}
+
+function knownShortcutNames() {
+  const names = new Set([DEFAULT_DISPLAY_NAME, currentDisplayName, "酒店服务平台"]);
+  const map = loadDisplayNames();
+  for (const value of Object.values(map)) {
+    if (typeof value === "string" && value.trim()) names.add(value.trim());
+  }
+  return [...names];
+}
+
+function updateWindowsShortcuts(displayName, iconPath) {
+  if (process.platform !== "win32") return;
+  const exe = process.execPath;
+  const icon = iconPath && existsSync(iconPath) ? iconPath : exe;
+  for (const dir of shortcutDirs()) {
+    if (!dir || !existsSync(dir)) continue;
+    let entries = [];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      continue;
+    }
+    const hits = entries.filter((name) => name.toLowerCase().endsWith(".lnk") && knownShortcutNames().includes(name.slice(0, -4)));
+    const targets = hits.length ? hits : existsSync(join(dir, `${displayName}.lnk`)) ? [`${displayName}.lnk`] : [];
+    for (const file of targets) {
+      const from = join(dir, file);
+      const to = join(dir, `${displayName}.lnk`);
+      const script = [
+        "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([string]$args[0])",
+        "if (-not $s.TargetPath) { $s.TargetPath = [string]$args[2] }",
+        "$s.IconLocation = ([string]$args[3] + ',0')",
+        "$s.Save()",
+        "if ([string]$args[0] -ne [string]$args[1]) { Copy-Item -LiteralPath $args[0] -Destination $args[1] -Force; if (Test-Path -LiteralPath $args[0]) { Remove-Item -LiteralPath $args[0] -Force } }",
+      ].join("; ");
+      try {
+        spawn("powershell.exe", ["-NoProfile", "-Command", script, from, to, exe, icon], {
+          windowsHide: true,
+          stdio: "ignore",
+        });
+      } catch {
+        /* 快捷方式改不成也不挡开 App */
+      }
+    }
+  }
+}
+
+function applyBrandChrome(iconPath) {
+  currentDisplayName = displayNameForLocale(app.getLocale());
+  if (iconPath) currentIconPath = iconPath;
+  if (mainWindow) {
+    mainWindow.setTitle(currentDisplayName);
+    if (currentIconPath && existsSync(currentIconPath)) mainWindow.setIcon(currentIconPath);
+  }
+  updateWindowsShortcuts(currentDisplayName, currentIconPath);
+}
 
 function createWindow() {
+  currentDisplayName = displayNameForLocale(app.getLocale());
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 840,
     minWidth: 960,
     minHeight: 640,
-    title: "酒店服务平台",
+    title: currentDisplayName,
+    ...(currentIconPath && existsSync(currentIconPath) ? { icon: currentIconPath } : {}),
     autoHideMenuBar: false,
     webPreferences: {
       preload: join(__dirname, "preload.cjs"),
@@ -144,7 +264,7 @@ function createWindow() {
 
   const menu = Menu.buildFromTemplate([
     {
-      label: "酒店服务平台",
+      label: currentDisplayName,
       submenu: [
         { label: "设置服务器地址", click: () => openSetup() },
         { label: "重新加载", click: () => loadApp() },
@@ -158,6 +278,7 @@ function createWindow() {
     },
   ]);
   Menu.setApplicationMenu(menu);
+  applyBrandChrome(currentIconPath);
   loadApp();
 }
 
@@ -198,6 +319,18 @@ app.whenReady().then(() => {
     loadApp();
     return saved;
   });
+  ipcMain.handle("hotel:apply-brand-icon", async (_event, icon) => {
+    const raw = String(icon?.url || "");
+    const url = raw.startsWith("http://") || raw.startsWith("https://") ? raw : `${currentServerUrl()}${raw.startsWith("/") ? raw : `/${raw}`}`;
+    const res = await net.fetch(url, { bypassCustomProtocolHandlers: true });
+    if (!res.ok) throw new Error("图标下载失败");
+    const png = Buffer.from(await res.arrayBuffer());
+    if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("图标不是 PNG");
+    mkdirSync(app.getPath("userData"), { recursive: true });
+    const ico = join(app.getPath("userData"), "brand-icon.ico");
+    writeFileSync(ico, pngToIco(png));
+    applyBrandChrome(ico);
+  });
   ipcMain.handle("hotel:install-update", async (_event, pkg) => {
     const raw = String(pkg?.url || "");
     const url = raw.startsWith("http://") || raw.startsWith("https://") ? raw : `${currentServerUrl()}${raw}`;
@@ -215,6 +348,8 @@ app.whenReady().then(() => {
     app.quit();
   });
 
+  const savedIcon = join(app.getPath("userData"), "brand-icon.ico");
+  currentIconPath = existsSync(savedIcon) ? savedIcon : defaultIconPath();
   createWindow();
 });
 

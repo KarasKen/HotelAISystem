@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { mapHttpError } from "@hotel/api-client";
 import { api, authorizedFetch, getApiBaseUrl } from "../../lib/client";
 
@@ -12,15 +12,54 @@ async function readErrorMessage(res: Response, fallback: string) {
   }
 }
 
+function bumpPatch(version: string) {
+  const parts = version.split(".");
+  const last = Number(parts[parts.length - 1]);
+  if (!Number.isInteger(last) || last < 0) return "0.0.1";
+  parts[parts.length - 1] = String(last + 1);
+  return parts.join(".");
+}
+
+type LatestRelease = {
+  latest_version?: string;
+  min_version?: string;
+};
+
 export function AppReleasePage() {
   const [platform, setPlatform] = useState<"mobile" | "desktop">("mobile");
-  const [version, setVersion] = useState("0.0.2");
+  const [published, setPublished] = useState<string | null>(null);
+  const [version, setVersion] = useState("0.0.1");
   const [minVersion, setMinVersion] = useState("0.0.1");
   const [force, setForce] = useState(false);
   const [notes, setNotes] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  async function loadLatest(nextPlatform: "mobile" | "desktop", isCancelled?: () => boolean) {
+    const res = await fetch(
+      `${getApiBaseUrl()}/v1/app/release?platform=${encodeURIComponent(nextPlatform)}&version=0.0.0`,
+    );
+    if (!res.ok) throw new Error(await readErrorMessage(res, "读取当前发布版本失败"));
+    const latest = (await res.json()) as LatestRelease;
+    if (isCancelled?.()) return;
+    const current = latest.latest_version && latest.latest_version !== "0.0.0" ? latest.latest_version : null;
+    setPublished(current);
+    setVersion(current ? bumpPatch(current) : "0.0.1");
+    if (latest.min_version) setMinVersion(latest.min_version);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    setPublished(null);
+    setVersion("0.0.1");
+    void loadLatest(platform, () => cancelled).catch((err: unknown) => {
+      if (!cancelled) setMessage(err instanceof Error ? err.message : "读取当前发布版本失败");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [platform]);
 
   async function publish(event: FormEvent) {
     event.preventDefault();
@@ -53,7 +92,10 @@ export function AppReleasePage() {
           notes: notes.trim() || undefined,
         },
       });
+      setFile(null);
+      setNotes("");
       setMessage(`已发布 ${platform === "mobile" ? "手机" : "电脑"} ${version.trim()}`);
+      await loadLatest(platform);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "发布失败");
     } finally {
@@ -62,9 +104,14 @@ export function AppReleasePage() {
   }
 
   return (
-    <form onSubmit={(event) => void publish(event)}>
+    <form className="panel" onSubmit={(event) => void publish(event)}>
       <h2>发布安装包</h2>
-      <p>上传后，已安装的新版本 App 会自己检查。手机上仍需在系统提示里确认安装。版本号必须和安装包内部版本一致，打包时会自动加一号。</p>
+      <p>上传后，已安装的新版本 App 会自己检查并自动下载。手机上仍需在系统提示里确认安装。版本号必须和安装包内部版本一致，打包时会自动加一号。</p>
+      <p>
+        {published
+          ? `当前已发布 ${platform === "mobile" ? "手机" : "电脑"} ${published}，下面已填好下一版 ${version}。`
+          : `这一端还没有发布过，下面从 ${version} 开始。`}
+      </p>
       <label>
         平台
         <select value={platform} onChange={(event) => setPlatform(event.target.value as "mobile" | "desktop")}>

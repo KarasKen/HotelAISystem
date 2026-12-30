@@ -4,6 +4,7 @@ import { AccountRole, ErrorReasonCode } from "@hotel/domain";
 import { PersistenceError } from "../../common/persistence/errors";
 import { AuditActions, AuditService } from "../audit/audit.service";
 import { PrismaService } from "../../prisma/prisma.service";
+import { DEFAULT_BRANCH_TIMEZONE, formatHotelClock, safeBranchTimeZone } from "../../common/timezone";
 
 export type PolicyKind = "service" | "forbidden" | "rule";
 export type PolicyScope = "hotel" | "vp" | "branch";
@@ -391,17 +392,13 @@ export class ServicePolicyService {
   }
 
   /** 拼给模型看的「本分店设置」，放在每次判断之前 */
-  buildPromptContext(policy: BranchPolicy, now = new Date()): string {
+  buildPromptContext(policy: BranchPolicy, now = new Date(), timeZone = DEFAULT_BRANCH_TIMEZONE): string {
     const fmt = (item: { title: string; note: string }) => (item.note ? `${item.title}（${item.note}）` : item.title);
-    const clock = new Intl.DateTimeFormat("zh-CN", {
-      timeZone: "Asia/Shanghai",
-      dateStyle: "medium",
-      timeStyle: "short",
-      hour12: false,
-    }).format(now);
+    const tz = safeBranchTimeZone(timeZone);
+    const clock = formatHotelClock(now, tz);
     const lines = [
       "【本分店服务设置】回答客人、判断是否下任务之前必须先对照：",
-      `当前时间（北京时间）：${clock}`,
+      `当前时间（酒店当地时间，${tz}）：${clock}`,
       `可提供的服务类目（只看方向，不必逐字相同）：${[...BASELINE_SERVICE_CATEGORIES, ...policy.services.map(fmt)].join("；")}`,
       `明令禁止的服务：${policy.forbidden.length ? policy.forbidden.map(fmt).join("；") : "（无）"}`,
       `酒店规矩：${policy.rules.length ? policy.rules.map((r, i) => `${i + 1}. ${fmt(r)}`).join(" ") : "（无）"}`,

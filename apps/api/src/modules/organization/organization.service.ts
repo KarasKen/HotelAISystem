@@ -14,6 +14,7 @@ import { ensurePublicHotelId, generatePublicHotelId, isPublicHotelIdConflict } f
 import { canAccessBranch, isHotelElevated, managedBranchIds } from "../access-control/branch-scope";
 import { isAccountOnline } from "../auth/account-presence";
 import { parseAiProfile, parseRoomNumber, type ParsedAiProfile } from "./ai-profile";
+import { normalizeBranchTimeZone, safeBranchTimeZone } from "../../common/timezone";
 
 @Injectable()
 export class OrganizationService implements OnModuleInit {
@@ -574,6 +575,7 @@ export class OrganizationService implements OnModuleInit {
   async createBranch(actor: AuthPrincipal, input: {
     hotel_id: string;
     display_name: string;
+    timezone?: string;
   }) {
     const hotel = await this.prisma.hotel.findUnique({ where: { id: input.hotel_id } });
     if (!hotel) throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Hotel not found");
@@ -589,6 +591,7 @@ export class OrganizationService implements OnModuleInit {
         hotelOwnerId: hotel.hotelOwnerId,
         hotelId: hotel.id,
         displayName: input.display_name,
+        timezone: this.parseTimezoneOrThrow(input.timezone),
         // 副总自建分店初始归自己管；老板建的先不挂副总
         managedByAccountId: actor.role === AccountRole.HOTEL_VP ? actor.account_id : null,
         status: AccountStatus.ACTIVE,
@@ -605,6 +608,7 @@ export class OrganizationService implements OnModuleInit {
       targetId: branch.id,
       afterSummary: {
         display_name: branch.displayName,
+        timezone: safeBranchTimeZone(branch.timezone),
         managed_by_account_id: branch.managedByAccountId,
       },
     });
@@ -734,6 +738,8 @@ export class OrganizationService implements OnModuleInit {
     hotel_id: string;
     branch_id?: string | null;
     branch_display_name?: string;
+    /** 新建分店时的 IANA 时区；不传则默认 Asia/Shanghai */
+    branch_timezone?: string;
     department_id?: string | null;
     /** 仅 AI 账号：对客 TTS 音色 speaker id */
     voice_speaker?: string | null;
@@ -930,6 +936,7 @@ export class OrganizationService implements OnModuleInit {
             hotelOwnerId: hotel.hotelOwnerId,
             hotelId: hotel.id,
             displayName: branchName,
+            timezone: this.parseTimezoneOrThrow(input.branch_timezone),
             managedByAccountId: actor.role === AccountRole.HOTEL_VP ? actor.account_id : null,
             status: AccountStatus.ACTIVE,
           },
@@ -1952,12 +1959,21 @@ export class OrganizationService implements OnModuleInit {
     };
   }
 
+  private parseTimezoneOrThrow(input?: string | null): string {
+    try {
+      return normalizeBranchTimeZone(input);
+    } catch {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请填写有效的 IANA 时区，例如 Asia/Tokyo");
+    }
+  }
+
   private branchDto(branch: {
     id: string;
     displayName: string;
     hotelOwnerId: string;
     hotelId: string;
     managedByAccountId?: string | null;
+    timezone?: string | null;
     status: string;
     createdAt: Date;
     updatedAt: Date;
@@ -1969,6 +1985,7 @@ export class OrganizationService implements OnModuleInit {
       hotel_id: branch.hotelId,
       branch_id: branch.id,
       managed_by_account_id: branch.managedByAccountId ?? null,
+      timezone: safeBranchTimeZone(branch.timezone),
       status: branch.status,
       created_at: branch.createdAt.toISOString(),
       updated_at: branch.updatedAt.toISOString(),
