@@ -54,6 +54,30 @@ export class AppReleaseController {
 
   @Get("package")
   download(@Query("platform") platform = "", @Query("version") version = "", @Res() res: Response) {
+    this.sendPackage(platform, version, res);
+  }
+
+  /** 网页登录页的稳定下载地址：始终指向该端当前已发布的安装包。 */
+  @Get("download")
+  async downloadLatest(@Query("os") os = "", @Res() res: Response) {
+    if (os === "ios") {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "iOS 版即将推出");
+    }
+    const platform = os === "android" ? "mobile" : os === "windows" ? "desktop" : "";
+    if (!platform) {
+      throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "请选择安卓或 Windows");
+    }
+    const latest = await this.prisma.appRelease.findFirst({
+      where: { platform },
+      orderBy: { publishedAt: "desc" },
+    });
+    if (!latest) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "暂未发布安装包");
+    }
+    this.sendPackage(latest.platform, latest.version, res);
+  }
+
+  private sendPackage(platform: string, version: string, res: Response) {
     const file = openPackage(platform, version);
     res.setHeader("Content-Type", "application/octet-stream");
     res.setHeader("Content-Length", String(file.size));

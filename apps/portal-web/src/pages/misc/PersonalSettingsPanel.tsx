@@ -2,6 +2,7 @@ import { personalSettingsSummary, t, type Session } from "@hotel/client-core";
 import { LanguagePanel } from "../../LanguagePicker";
 import { AvatarPanel } from "./AvatarPanel";
 import { ChangePasswordPanel } from "./ChangePasswordPanel";
+import { ContactBindPanel } from "./ContactBindPanel";
 
 export function PersonalSettingsPanel(props: { session: Session; onBack?: () => void }) {
   const summary = personalSettingsSummary(props.session);
@@ -18,6 +19,7 @@ export function PersonalSettingsPanel(props: { session: Session; onBack?: () => 
       </section>
       <LanguagePanel />
       <AvatarPanel session={props.session} />
+      <ContactBindPanel session={props.session} />
       <ChangePasswordPanel session={props.session} />
     </>
   );

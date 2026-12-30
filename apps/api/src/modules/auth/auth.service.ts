@@ -8,6 +8,9 @@ import {
   parseContract,
   changePasswordRequestSchema,
   verifyPasswordRequestSchema,
+  bindSendSchema,
+  bindEmailSchema,
+  bindPhoneSchema,
   loginOtpRequestSchema,
   loginRequestSchema,
   recoverConfirmSchema,
@@ -207,17 +210,27 @@ export class AuthService {
     if (taken) {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该邮箱或手机号已被使用");
     }
-    await this.verification.assertCode("email", email, "register", input.email_code);
-    await this.verification.assertCode("sms", phone, "register", input.phone_code);
-    await this.verification.consume("email", email, "register", input.email_code);
-    await this.verification.consume("sms", phone, "register", input.phone_code);
+    const emailCode = typeof input.email_code === "string" ? input.email_code.trim() : "";
+    const phoneCode = typeof input.phone_code === "string" ? input.phone_code.trim() : "";
+    if (emailCode) await this.verification.assertCode("email", email, "register", emailCode);
+    if (phoneCode) await this.verification.assertCode("sms", phone, "register", phoneCode);
+    if (emailCode) await this.verification.consume("email", email, "register", emailCode);
+    if (phoneCode) await this.verification.consume("sms", phone, "register", phoneCode);
 
     const passwordHash = await this.passwords.hash(input.password);
     const displayName = input.display_name?.trim() || email;
     const hotelDisplayName = input.hotel_display_name?.trim() || "未命名酒店";
     let account;
     try {
-      account = await this.createRegisteredOwner(email, phone, passwordHash, displayName, hotelDisplayName);
+      account = await this.createRegisteredOwner(
+        email,
+        phone,
+        passwordHash,
+        displayName,
+        hotelDisplayName,
+        Boolean(emailCode),
+        Boolean(phoneCode),
+      );
     } catch (err) {
       if (typeof err === "object" && err && "code" in err && (err as { code?: string }).code === "P2002") {
         throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该邮箱或手机号已被使用");
@@ -235,7 +248,7 @@ export class AuthService {
     }
     const phone = await this.verification.consume("sms", input.phone_e164, "login", input.code);
     const account = await this.prisma.account.findFirst({
-      where: { phoneE164: phone, role: AccountRole.HOTEL_OWNER },
+      where: { phoneE164: phone, role: AccountRole.HOTEL_OWNER, phoneVerifiedAt: { not: null } },
     });
     if (!account) {
       throw new PersistenceError(ErrorReasonCode.UNAUTHENTICATED, "账号、验证码不正确");
@@ -250,8 +263,8 @@ export class AuthService {
     const account = await this.prisma.account.findFirst({
       where:
         input.channel === "email"
-          ? { email: target, role: AccountRole.HOTEL_OWNER }
-          : { phoneE164: target, role: AccountRole.HOTEL_OWNER },
+          ? { email: target, role: AccountRole.HOTEL_OWNER, emailVerifiedAt: { not: null } }
+          : { phoneE164: target, role: AccountRole.HOTEL_OWNER, phoneVerifiedAt: { not: null } },
     });
     // 无论账号是否存在都返回成功，避免被用来探测注册信息。
     if (account) {
@@ -266,8 +279,8 @@ export class AuthService {
     const account = await this.prisma.account.findFirst({
       where:
         input.channel === "email"
-          ? { email: target, role: AccountRole.HOTEL_OWNER }
-          : { phoneE164: target, role: AccountRole.HOTEL_OWNER },
+          ? { email: target, role: AccountRole.HOTEL_OWNER, emailVerifiedAt: { not: null } }
+          : { phoneE164: target, role: AccountRole.HOTEL_OWNER, phoneVerifiedAt: { not: null } },
     });
     if (!account) {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "验证码无效或已过期");
@@ -291,6 +304,8 @@ export class AuthService {
     passwordHash: string,
     displayName: string,
     hotelDisplayName: string,
+    emailVerified: boolean,
+    phoneVerified: boolean,
   ) {
     for (let attempt = 0; attempt < 8; attempt += 1) {
       try {
@@ -333,9 +348,9 @@ export class AuthService {
               displayName,
               loginName: email,
               email,
-              emailVerifiedAt: now,
+              emailVerifiedAt: emailVerified ? now : null,
               phoneE164: phone,
-              phoneVerifiedAt: now,
+              phoneVerifiedAt: phoneVerified ? now : null,
               passwordHash,
               createdByAdminId: null,
               status: AccountStatus.ACTIVE,
@@ -527,6 +542,108 @@ export class AuthService {
       throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "密码不正确");
     }
     return { ok: true };
+  }
+
+  async contacts(accountId: string) {
+    const account = await this.requireOwnerAccount(accountId);
+    return {
+      email: account.email,
+      email_verified: Boolean(account.emailVerifiedAt),
+      phone_e164: account.phoneE164,
+      phone_verified: Boolean(account.phoneVerifiedAt),
+    };
+  }
+
+  async sendBindCode(accountId: string, raw: unknown) {
+    const account = await this.requireOwnerAccount(accountId);
+    const input = parseContract(bindSendSchema, raw, "绑定验证码请求不完整");
+    const target = input.channel === "email" ? normalizeEmail(input.target) : normalizePhone(input.target);
+    await this.assertContactAvailable(account.id, input.channel, target);
+    await this.verification.send({ channel: input.channel, target, purpose: "bind" });
+    return { ok: true, expires_in: 600 };
+  }
+
+  async bindEmail(accountId: string, raw: unknown) {
+    const account = await this.requireOwnerAccount(accountId);
+    const input = parseContract(bindEmailSchema, raw, "绑定邮箱信息不完整");
+    const email = normalizeEmail(input.email);
+    await this.assertContactAvailable(account.id, "email", email);
+    await this.verification.consume("email", email, "bind", input.code);
+    const now = new Date();
+    const loginName = !account.loginName || account.loginName === account.email ? email : account.loginName;
+    try {
+      const updated = await this.prisma.account.update({
+        where: { id: account.id },
+        data: { email, emailVerifiedAt: now, loginName },
+      });
+      return this.contactsPayload(updated);
+    } catch (err) {
+      if (typeof err === "object" && err && "code" in err && (err as { code?: string }).code === "P2002") {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该邮箱已被使用");
+      }
+      throw err;
+    }
+  }
+
+  async bindPhone(accountId: string, raw: unknown) {
+    const account = await this.requireOwnerAccount(accountId);
+    const input = parseContract(bindPhoneSchema, raw, "绑定手机信息不完整");
+    const phone = normalizePhone(input.phone_e164);
+    await this.assertContactAvailable(account.id, "sms", phone);
+    await this.verification.consume("sms", phone, "bind", input.code);
+    try {
+      const updated = await this.prisma.account.update({
+        where: { id: account.id },
+        data: { phoneE164: phone, phoneVerifiedAt: new Date() },
+      });
+      return this.contactsPayload(updated);
+    } catch (err) {
+      if (typeof err === "object" && err && "code" in err && (err as { code?: string }).code === "P2002") {
+        throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "该手机号已被使用");
+      }
+      throw err;
+    }
+  }
+
+  private contactsPayload(account: {
+    email: string | null;
+    emailVerifiedAt: Date | null;
+    phoneE164: string | null;
+    phoneVerifiedAt: Date | null;
+  }) {
+    return {
+      email: account.email,
+      email_verified: Boolean(account.emailVerifiedAt),
+      phone_e164: account.phoneE164,
+      phone_verified: Boolean(account.phoneVerifiedAt),
+    };
+  }
+
+  private async requireOwnerAccount(accountId: string) {
+    const account = await this.prisma.account.findUnique({ where: { id: accountId } });
+    if (!account) {
+      throw new PersistenceError(ErrorReasonCode.NOT_FOUND, "Account not found");
+    }
+    this.assertAccountActive(account);
+    if (account.role !== AccountRole.HOTEL_OWNER) {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "只有酒店老板可以绑定手机和邮箱");
+    }
+    return account;
+  }
+
+  private async assertContactAvailable(accountId: string, channel: "email" | "sms", target: string) {
+    const taken = await this.prisma.account.findFirst({
+      where: {
+        id: { not: accountId },
+        ...(channel === "email" ? { OR: [{ email: target }, { loginName: target }] } : { phoneE164: target }),
+      },
+    });
+    if (taken) {
+      throw new PersistenceError(
+        ErrorReasonCode.VALIDATION_FAILED,
+        channel === "email" ? "该邮箱已被使用" : "该手机号已被使用",
+      );
+    }
   }
 
   async changePassword(accountId: string, raw: unknown): Promise<{ ok: true }> {

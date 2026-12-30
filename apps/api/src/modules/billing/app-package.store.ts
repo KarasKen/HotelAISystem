@@ -49,7 +49,36 @@ function findAapt(): string | null {
       if (existsSync(exe)) return exe;
     }
   }
+  for (const candidate of ["/usr/bin/aapt", "/usr/local/bin/aapt"]) {
+    if (existsSync(candidate)) return candidate;
+  }
   return null;
+}
+
+function readUtf16Z(buf: Buffer, start: number): string {
+  let end = start;
+  while (end + 1 < buf.length && !(buf[end] === 0 && buf[end + 1] === 0)) end += 2;
+  return buf.subarray(start, end).toString("utf16le").trim();
+}
+
+/** Linux 等非 Windows 环境从 PE 资源里读电脑安装包版本。 */
+function readPeProductVersion(filePath: string): string {
+  const buf = readFileSync(filePath);
+  for (const key of ["ProductVersion", "FileVersion"]) {
+    const needle = Buffer.from(key, "utf16le");
+    let from = 0;
+    while (from < buf.length) {
+      const idx = buf.indexOf(needle, from);
+      if (idx < 0) break;
+      let pos = idx + needle.length;
+      if (pos + 1 < buf.length && buf[pos] === 0 && buf[pos + 1] === 0) pos += 2;
+      pos = (pos + 3) & ~3;
+      const value = readUtf16Z(buf, pos);
+      if (/^\d+(\.\d+){1,3}/.test(value)) return normalizeVersionName(value);
+      from = idx + 2;
+    }
+  }
+  throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "读不到安装包内部版本号");
 }
 
 function normalizeVersionName(raw: string): string {
@@ -78,7 +107,7 @@ export function readPackageVersionName(platform: string, filePath: string): stri
     if (!version) throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "读不到安装包内部版本号");
     return version;
   }
-  throw new PersistenceError(ErrorReasonCode.VALIDATION_FAILED, "当前系统无法核对电脑安装包版本");
+  return readPeProductVersion(filePath);
 }
 
 export function readPackage(platform: string, version: string): (StoredPackage & { path: string }) | null {

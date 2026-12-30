@@ -1,5 +1,6 @@
 export * from "./useMiscLoad";
 export * from "./password";
+export * from "./contactBind";
 export * from "./home";
 export * from "./rooms";
 export * from "./finance";

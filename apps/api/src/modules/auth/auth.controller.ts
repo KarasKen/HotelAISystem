@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Header, HttpCode, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import type { AuthPrincipal } from "@hotel/contracts";
+import { ErrorReasonCode } from "@hotel/domain";
+import { PersistenceError } from "../../common/persistence/errors";
 import { AuthService } from "./auth.service";
 import { VerificationService } from "./verification.service";
 import { AuthGuard, type AuthedRequest } from "./auth.guard";
@@ -132,7 +134,37 @@ export class AuthController {
   @Post("verification/send")
   @HttpCode(200)
   sendVerification(@Body() body: unknown) {
+    if (body && typeof body === "object" && "purpose" in body && (body as { purpose?: unknown }).purpose === "bind") {
+      throw new PersistenceError(ErrorReasonCode.FORBIDDEN, "绑定验证码请登录后再发送");
+    }
     return this.verification.send(body);
+  }
+
+  @Get("contacts")
+  @UseGuards(AuthGuard)
+  contacts(@CurrentPrincipal() principal: AuthPrincipal) {
+    return this.auth.contacts(principal.account_id);
+  }
+
+  @Post("bind/send")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  sendBindCode(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: unknown) {
+    return this.auth.sendBindCode(principal.account_id, body);
+  }
+
+  @Post("bind/email")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  bindEmail(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: unknown) {
+    return this.auth.bindEmail(principal.account_id, body);
+  }
+
+  @Post("bind/phone")
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  bindPhone(@CurrentPrincipal() principal: AuthPrincipal, @Body() body: unknown) {
+    return this.auth.bindPhone(principal.account_id, body);
   }
 
   @Post("login-otp")
